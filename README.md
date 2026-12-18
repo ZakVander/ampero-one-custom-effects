@@ -116,9 +116,10 @@ documented in `docs/custom-effects.md`.
   the original prototypes (`.m` files).
 - The official **Ampero One firmware V3.1** from Hotone. The SHA-256 of the
   expected file is listed in `firmware/LATEST_VERSION.md`.
-- For flashing: the **Ampero Editor** on a **real Windows PC**. Flashing
-  from Wine or from a virtual machine with USB redirection hangs (see
-  `docs/recovery.md`).
+- For flashing: the **Ampero Editor**. Flashing was tested from a **real
+  Windows PC**; from Wine or from a virtual machine with USB redirection it
+  hangs (see `docs/recovery.md`). The macOS version of the editor has not
+  been tested.
 
 ### Build the firmware, step by step
 
@@ -165,9 +166,10 @@ five effects) is the one tested on the pedal.
 ### Adapt the Ampero Editor (optional)
 
 The pedal works without this step, but the Ampero Editor keeps showing the
-original effects in the replaced slots. The editor only exists for
-Windows; the script that adapts it runs anywhere, and you paste its output
-into the editor on the Windows PC.
+original effects in the replaced slots. The script that adapts it runs
+anywhere. The editor exists for Windows and macOS, but these steps were
+tested only with the Windows version: you paste the script's output into
+the editor on the Windows PC.
 
 The editor's files belong to Hotone and are not included: the script
 reads them from the ZIP you download from Hotone (Ampero Editor V1.6.0).
@@ -198,7 +200,10 @@ Nothing else is needed.
 
 The script also accepts the installer `.exe` or the `Resource\Ampero`
 folder of an installed editor instead of the ZIP. It checks that the files
-are the V1.6.0 originals and stops with a clear message otherwise.
+are the V1.6.0 originals and stops with a clear message otherwise. On
+macOS (untested), if the installed editor has a `Resource/Ampero` folder,
+you can pass that folder to the script; whether the macOS editor accepts
+the generated files has not been verified.
 
 ### Flash and recover
 

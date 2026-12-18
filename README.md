@@ -157,22 +157,40 @@ modifications. `python3 -B tools/build_firmware.py -h` lists the rest,
 including experimental pedal variants. Only the combination above (all
 five effects) is the one tested on the pedal.
 
-### Adapt the Ampero Editor
+### Adapt the Ampero Editor (optional)
 
-The editor's resource files belong to Hotone and are not included. Point
-the tool at the `Resource/Ampero` folder of an installed (or extracted)
-Ampero Editor V1.6.0, with the same effect options as the firmware:
+The pedal works without this step, but the Ampero Editor keeps showing the
+original effects in the replaced slots. The editor only exists for
+Windows; the tool that adapts it runs anywhere, and its output is copied
+into the editor on the Windows PC.
 
-```bat
-py -B tools\editor_xml.py "<path to Resource\Ampero>" -o work\editor --bazz --fuzz --tone-bender
-```
-(`python3 -B tools/editor_xml.py ...` on macOS or Linux.) This step is only
-for the editor: the pedal works without it, but the editor keeps showing
-the original effects in the replaced slots.
+The editor's files belong to Hotone and are not included: the tool needs
+the `Resource/Ampero` folder of Ampero Editor V1.6.0.
 
-On Windows, back up `File\algorithm.xml` and `File\description_en.xml` and
-copy the contents of `work/editor` over the editor's `Resource\Ampero`
-folder. Reinstalling the editor undoes the change.
+1. **Find `Resource/Ampero`.** On Windows, it is inside the folder where
+   the editor is installed. On Linux or macOS, extract it from the
+   installer with 7-Zip (`7z`):
+   ```bash
+   mkdir -p work/installer
+   unzip "Ampero Editor Setup V1.6.0 for Windows"*.zip -d work/installer
+   7z x -y -owork/installer/files "work/installer/Ampero Editor Setup V1.6.0 for Windows.exe"
+   ```
+   The folder is then `work/installer/files/Resource/Ampero`.
+2. **Generate the files**, with the same effect options as the firmware:
+
+   Windows:
+   ```bat
+   py -B tools\editor_xml.py "<path to Resource\Ampero>" -o work\editor --bazz --fuzz --tone-bender
+   ```
+   macOS / Linux:
+   ```bash
+   python3 -B tools/editor_xml.py work/installer/files/Resource/Ampero \
+       -o work/editor --bazz --fuzz --tone-bender
+   ```
+3. **Install them** on the Windows PC: back up `File\algorithm.xml` and
+   `File\description_en.xml` of the editor's `Resource\Ampero` folder and
+   copy the contents of `work/editor` over it. Reinstalling the editor
+   undoes the change.
 
 ### Flash and recover
 

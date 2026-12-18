@@ -15,6 +15,8 @@ main                     versiones estables (probadas en la pedalera)
 
 - Las ramas de trabajo salen de `develop` y se integran a `develop`.
 - `develop` pasa a `main` solo cuando hay una versión probada.
+- El remoto es `origin` (github.com/ZakVander/ampero-one-custom-effects),
+  por el alias SSH `github-zak`.
 
 ## Listar lo hecho
 
@@ -65,7 +67,7 @@ git merge --no-ff feature/<nombre>   # --no-ff conserva el commit de merge
 
 ## Publicar en el remoto
 
-Comandos:
+El push lo ejecuta el usuario (ver abajo). Comandos:
 
 ```bash
 git push -u origin feature/<nombre>   # primera vez (fija upstream)
@@ -75,5 +77,10 @@ git push origin develop main          # subir varias ramas
 
 ## Reglas de este proyecto
 
+- **El remoto lo modifica solo el usuario.** Claude puede hacer commits y
+  merges locales, pero nunca `push`, `push --force`, borrar ramas remotas ni
+  abrir PRs.
 - Los binarios de Hotone (`firmware/original/`, `*.zip`, `*.bin`, `*.dxe`) y
   los temporales (`work/`) están en `.gitignore` y no se versionan.
+- Atribución en los mensajes de commit: la que indique el entorno en cada
+  momento.

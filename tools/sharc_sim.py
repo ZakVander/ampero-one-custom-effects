@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""Mini simulador de SHARC para probar módulos antes de flashearlos.
+"""Mini SHARC simulator to test modules before flashing them.
 
-Ejecuta el código de 48 bits de un programa ensamblado (sharc_asm) a partir
-del texto que da sharc_disasm.decode, así que simula los bits reales que
-irán al firmware. Cubre solo el subconjunto que usan nuestros módulos;
-cualquier otra instrucción da SimError (nunca se ignora en silencio).
+Runs the 48-bit code of an assembled program (sharc_asm) from the text
+produced by sharc_disasm.decode, so it simulates the real bits that will
+go into the firmware. It only covers the subset our modules use; any other
+instruction raises SimError (it is never silently ignored).
 
-Semántica:
-- Una instrucción con varias partes ("F2 = F1 * F0, R2 = DM(I4,M5)") lee
-  todos los registros antes de escribir ninguno, como el SHARC.
-- Float: float32 con redondeo al más cercano y subnormales a cero (en las
-  entradas y en los resultados), como el SHARC en modo de 32 bits.
-- Banderas: solo la ALU fija AZ y AN (las que leen EQ, NE, LT, GE, GT, LE);
-  el multiplicador no las toca; el desplazador fija SZ.
-- DM(Ii,Mm) y DM(Ii,n) usan Ii y después le suman el modificador;
-  DM(Mm,Ii), DM(n,Ii) suman sin actualizar Ii. Direccionamiento lineal.
-- Saltos con (DB): se ejecutan las 2 instrucciones siguientes antes de
-  saltar. Bucles DO ... UNTIL LCE con pila de bucles. CALL guarda la
-  dirección de vuelta (después de las 2 demoradas si lleva (DB)) en la pila
-  de PC y RTS la saca.
+Semantics:
+- An instruction with several parts ("F2 = F1 * F0, R2 = DM(I4,M5)") reads
+  every register before writing any, like the SHARC.
+- Float: float32 with round to nearest and subnormals to zero (on inputs
+  and results), like the SHARC in 32-bit mode.
+- Flags: only the ALU sets AZ and AN (the ones read by EQ, NE, LT, GE, GT,
+  LE); the multiplier does not touch them; the shifter sets SZ.
+- DM(Ii,Mm) and DM(Ii,n) use Ii and then add the modifier to it;
+  DM(Mm,Ii), DM(n,Ii) add without updating Ii. Linear addressing.
+- Jumps with (DB): the next 2 instructions run before jumping. DO ...
+  UNTIL LCE loops with a loop stack. CALL saves the return address (after
+  the 2 delayed ones if it has (DB)) on the PC stack and RTS pops it.
 
-call() reproduce la llamada del programa base (argumentos en R4, R8, R12 y
-en la pila, marco en I6/I7, retorno con JUMP (M14,I12)) y al volver
-comprueba el ABI: I6 e I7 restaurados, registros no temporales intactos y
-pila de bucles vacía.
+call() reproduces the base program's call (arguments in R4, R8, R12 and on
+the stack, frame in I6/I7, return with JUMP (M14,I12)) and on return checks
+the ABI: I6 and I7 restored, non-scratch registers intact and an empty
+loop stack.
 """
 
 import re
@@ -33,13 +32,13 @@ import sharc_disasm as sd
 
 MASK = 0xFFFFFFFF
 MIN_NORMAL = 2.0 ** -126
-# Registros que una función puede pisar sin guardarlos (ABI de C).
+# Registers a function may clobber without saving them (C ABI).
 SCRATCH = {"R0", "R1", "R2", "R4", "R8", "R12", "I4", "I12", "M4", "M12"}
-# Modificadores fijos del entorno de C.
+# Fixed modifiers of the C environment.
 C_MODIFIERS = {"M5": 0, "M6": 1, "M7": -1, "M13": 0, "M14": 1, "M15": -1}
 STACK_TOP = 0x0F0000
 CALLER_FRAME = 0x0F8000
-RETURN = 0xFFFFF0           # dirección de retorno ficticia
+RETURN = 0xFFFFF0           # dummy return address
 CONDITIONS = {
     "EQ": lambda f: f["AZ"], "NE": lambda f: not f["AZ"],
     "LT": lambda f: f["AN"], "GE": lambda f: not f["AN"],
@@ -54,18 +53,18 @@ class SimError(Exception):
 
 
 class _Writes(dict):
-    """Escrituras de una instrucción: dos partes no pueden escribir el
-    mismo registro o la misma dirección."""
+    """Writes of an instruction: two parts cannot write the same register
+    or the same address."""
 
     def __setitem__(self, key, value):
         if key in self:
             name = key if isinstance(key, str) else f"0x{key:X}"
-            raise SimError(f"dos escrituras a {name} en una instrucción")
+            raise SimError(f"two writes to {name} in one instruction")
         super().__setitem__(key, value)
 
 
 def sharc_float(x):
-    """Redondea a float32 y pasa los subnormales a cero (con signo)."""
+    """Rounds to float32 and flushes subnormals to zero (with sign)."""
     x = struct.unpack("<f", struct.pack("<f", x))[0]
     return x if abs(x) >= MIN_NORMAL or x == 0.0 else 0.0 * x
 
@@ -84,7 +83,7 @@ def _signed(w):
 
 
 def _split(text):
-    """Separa las partes de una instrucción por las comas de nivel 0."""
+    """Splits the parts of an instruction at the level-0 commas."""
     parts, depth, cur = [], 0, ""
     for ch in text:
         depth += ch == "("
@@ -110,7 +109,7 @@ class Machine:
         self.loops, self.steps, self.pcstack = [], 0, []
         self._decoded = {}
 
-    # --- memoria y registros -------------------------------------------
+    # --- memory and registers ------------------------------------------
 
     def read(self, addr):
         return self.mem.get(addr & MASK, 0)
@@ -130,29 +129,29 @@ class Machine:
             return bits_to_float(self.reg["R" + name[1:]])
         if name in self.reg:
             return self.reg[name]
-        raise SimError(f"registro no soportado: {name}")
+        raise SimError(f"unsupported register: {name}")
 
     def _int(self, tok):
         if re.fullmatch(r"-?(0x[0-9A-Fa-f]+|\d+)", tok):
             return int(tok, 0)
         if tok in self.reg:
             return _signed(self.reg[tok])
-        raise SimError(f"operando no soportado: {tok}")
+        raise SimError(f"unsupported operand: {tok}")
 
-    # --- direcciones ---------------------------------------------------
+    # --- addresses -----------------------------------------------------
 
     def _address(self, inner):
-        """(dirección, actualización de I o None) de DM(a,b) o DM(a)."""
+        """(address, I update or None) of DM(a,b) or DM(a)."""
         args = [a.strip() for a in inner.split(",")]
         if len(args) == 1:
             return self._int(args[0]) & MASK, None
         a, b = args
-        if re.fullmatch(r"I\d+", a):                   # post-modificación
+        if re.fullmatch(r"I\d+", a):                   # post-modify
             base = self.reg[a]
             return base, (a, (base + self._int(b)) & MASK)
-        return (self.reg[b] + self._int(a)) & MASK, None  # pre-modificación
+        return (self.reg[b] + self._int(a)) & MASK, None  # pre-modify
 
-    # --- operaciones ---------------------------------------------------
+    # --- operations ----------------------------------------------------
 
     def _alu_flags(self, value, is_float):
         if is_float:
@@ -160,7 +159,7 @@ class Machine:
         return {"AZ": value & MASK == 0, "AN": bool(value & 0x80000000)}
 
     def _eval(self, dest, expr):
-        """(valor, banderas) de 'dest = expr'; valor en bits de 32."""
+        """(value, flags) of 'dest = expr'; value as 32 bits."""
         fl = dest.startswith("F")
         m = re.fullmatch(r"DM\((.*)\)", expr)
         if m:
@@ -201,7 +200,7 @@ class Machine:
             if m:
                 val, kind = fn(*m.groups())
                 return sharc_float(val), kind
-        raise SimError(f"operación float no soportada: {expr}")
+        raise SimError(f"unsupported float operation: {expr}")
 
     def _fixed_op(self, expr):
         g = self._get
@@ -224,16 +223,16 @@ class Machine:
             if m:
                 val, kind = fn(*m.groups())
                 return val & MASK, kind
-        raise SimError(f"operación entera no soportada: {expr}")
+        raise SimError(f"unsupported integer operation: {expr}")
 
     @staticmethod
     def _fix(x):
-        n = int(round(x))   # redondeo al par más cercano, como RND32
+        n = int(round(x))   # round to nearest even, like RND32
         return max(-(1 << 31), min((1 << 31) - 1, n))
 
     @staticmethod
     def _trunc(x):
-        n = int(x)          # hacia cero
+        n = int(x)          # toward zero
         return max(-(1 << 31), min((1 << 31) - 1, n))
 
     @staticmethod
@@ -241,11 +240,11 @@ class Machine:
         v &= MASK
         return (v << n) & MASK if n >= 0 else v >> -n
 
-    # --- una instrucción -----------------------------------------------
+    # --- one instruction -----------------------------------------------
 
     def _decode(self, pc):
         if pc not in self.code:
-            raise SimError(f"PC fuera del código: 0x{pc:X}")
+            raise SimError(f"PC outside the code: 0x{pc:X}")
         if pc not in self._decoded:
             self._decoded[pc] = sd.decode(self.code[pc], pc)
         return self._decoded[pc]
@@ -255,11 +254,11 @@ class Machine:
         if not m:
             return True, text
         if m.group(1) not in CONDITIONS:
-            raise SimError(f"condición no soportada: {m.group(1)}")
+            raise SimError(f"unsupported condition: {m.group(1)}")
         return CONDITIONS[m.group(1)](self.flags), m.group(2)
 
     def _part(self, part, pc, regs, mem, flags, ctl):
-        """Calcula el efecto de una parte con el estado viejo."""
+        """Computes the effect of one part with the old state."""
         if part == "NOP":
             return
         if part == "RFRAME":
@@ -269,7 +268,7 @@ class Machine:
         m = re.fullmatch(r"RTS( \(DB\))?", part)
         if m:
             if not self.pcstack:
-                raise SimError(f"0x{pc:X}: RTS con la pila de PC vacía")
+                raise SimError(f"0x{pc:X}: RTS with an empty PC stack")
             ctl["jump"] = (self.pcstack[-1], bool(m.group(1)))
             ctl["pop"] = True
             return
@@ -319,10 +318,10 @@ class Machine:
             if upd:
                 regs[upd[0]] = upd[1]
             return
-        raise SimError(f"0x{pc:X}: instrucción no soportada: {part}")
+        raise SimError(f"0x{pc:X}: unsupported instruction: {part}")
 
     def step(self, pc):
-        """Ejecuta la instrucción en pc. Devuelve (salto o None)."""
+        """Runs the instruction at pc. Returns (jump or None)."""
         ok, body = self._condition(self._decode(pc))
         regs, mem, flags, ctl = _Writes(), _Writes(), {}, {}
         if ok:
@@ -338,18 +337,18 @@ class Machine:
             self.pcstack.pop()
         if "do" in ctl:
             if ctl.get("lcntr", 1) <= 0:
-                raise SimError(f"0x{pc:X}: bucle con LCNTR = 0")
+                raise SimError(f"0x{pc:X}: loop with LCNTR = 0")
             self.loops.append([pc + 1, ctl["do"], ctl.get("lcntr")])
         self.steps += 1
         return ctl.get("jump")
 
-    # --- ejecución -----------------------------------------------------
+    # --- execution -----------------------------------------------------
 
     def run(self, pc, stop, max_steps=1_000_000):
-        pending = None          # (destino, instrucciones que faltan)
+        pending = None          # (target, remaining instructions)
         while pc != stop:
             if self.steps >= max_steps:
-                raise SimError("demasiados pasos (¿bucle infinito?)")
+                raise SimError("too many steps (infinite loop?)")
             jump = self.step(pc)
             nxt = pc + 1
             if self.loops and pc == self.loops[-1][1]:
@@ -364,7 +363,7 @@ class Machine:
                     nxt, pending = pending[0], None
             if jump:
                 if pending:
-                    raise SimError(f"0x{pc:X}: salto dentro de un (DB)")
+                    raise SimError(f"0x{pc:X}: jump inside a (DB)")
                 if jump[1]:
                     pending = (jump[0], 2)
                 else:
@@ -373,8 +372,8 @@ class Machine:
 
     def call(self, entry, r4=0, r8=0, r12=0, stack_args=(),
              max_steps=1_000_000):
-        """Llama a la función en entry como el programa base. Los
-        argumentos de stack_args quedan en DM(1,I6), DM(2,I6), ..."""
+        """Calls the function at entry like the base program does. The
+        stack_args arguments end up at DM(1,I6), DM(2,I6), ..."""
         i7 = STACK_TOP
         for arg in reversed(stack_args):
             self.write(i7, arg)
@@ -382,7 +381,7 @@ class Machine:
         self.reg.update(R4=r4 & MASK, R8=r8 & MASK, R12=r12 & MASK,
                         I6=CALLER_FRAME, I7=i7)
         before = dict(self.reg)
-        self.write(i7, CALLER_FRAME)          # DM(I7,M7) = R2 (marco viejo)
+        self.write(i7, CALLER_FRAME)          # DM(I7,M7) = R2 (old frame)
         self.write(i7 - 1, RETURN - 1)        # DM(I7,M7) = PC
         self.reg.update(I6=i7, I7=i7 - 2)
         self.run(entry, RETURN, max_steps)
@@ -392,8 +391,8 @@ class Machine:
         changed = sorted(k for k in before
                          if self.reg[k] != before[k] and k not in SCRATCH)
         if changed:
-            raise SimError(f"la función no restauró: {', '.join(changed)}")
+            raise SimError(f"the function did not restore: {', '.join(changed)}")
         if self.loops:
-            raise SimError("la pila de bucles no quedó vacía")
+            raise SimError("the loop stack was not left empty")
         if self.pcstack:
-            raise SimError("la pila de PC no quedó vacía")
+            raise SimError("the PC stack was not left empty")

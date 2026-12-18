@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Ensamblador mínimo de SHARC (ADSP-214xx), capa 1: codificador.
+"""Minimal SHARC assembler (ADSP-214xx), layer 1: encoder.
 
-encode(texto, pc) devuelve la palabra de 48 bits (ISA) de una instrucción
-escrita con la misma sintaxis que imprime sharc_disasm.py. No genera VISA.
-Las tablas de mnemónicos se toman del desensamblador (una sola fuente).
+encode(text, pc) returns the 48-bit word (ISA) of an instruction written
+with the same syntax that sharc_disasm.py prints. It does not generate
+VISA. The mnemonic tables are taken from the disassembler (a single source).
 
-Cuando un texto admite varias codificaciones:
-- "JUMP/CALL 0xADDR" sin cómputo usa la forma absoluta de 24 bits (tipo 8);
-  con cómputo, la relativa de 6 bits (tipo 9).
-- "DM(n,Ii)" con n decimal usa el modificador de 6 bits (tipo 4); con n en
-  hexadecimal o fuera de rango, el desplazamiento de 32 bits (tipo 15).
-- "F" se acepta como alias de "R" en movimientos (DM(I0,M0) = F2).
+When a text admits several encodings:
+- "JUMP/CALL 0xADDR" without a compute uses the 24-bit absolute form (type
+  8); with a compute, the 6-bit relative one (type 9).
+- "DM(n,Ii)" with a decimal n uses the 6-bit modifier (type 4); with n in
+  hexadecimal or out of range, the 32-bit offset (type 15).
+- "F" is accepted as an alias of "R" in moves (DM(I0,M0) = F2).
 """
 
 import collections
@@ -21,17 +21,17 @@ import sharc_disasm as sd
 
 
 class AsmError(ValueError):
-    """Instrucción que no se puede codificar."""
+    """Instruction that cannot be encoded."""
 
 
-# --- Texto canónico ----------------------------------------------------------
+# --- Canonical text ----------------------------------------------------------
 
 _PUNCT = re.compile(r"\s*([,()=+\-*/:<>])\s*")
 _NUM = r"[+-]?(?:0X[0-9A-F]+|\d+)"
 
 
 def canon(text, upper=True):
-    """Mayúsculas, espacios simples y sin espacios junto a la puntuación."""
+    """Upper case, single spaces and no spaces next to punctuation."""
     s = " ".join(text.split())
     return _PUNCT.sub(r"\1", s.upper() if upper else s)
 
@@ -40,9 +40,9 @@ def num(text, lo, hi):
     try:
         v = int(text, 0)
     except ValueError:
-        raise AsmError(f"número inválido: {text}") from None
+        raise AsmError(f"invalid number: {text}") from None
     if not lo <= v <= hi:
-        raise AsmError(f"{text} fuera de rango [{lo}, {hi}]")
+        raise AsmError(f"{text} out of range [{lo}, {hi}]")
     return v
 
 
@@ -51,7 +51,7 @@ def _u32(text):
 
 
 def _split_top(s):
-    """Separa por comas que no estén dentro de paréntesis."""
+    """Splits at commas that are not inside parentheses."""
     parts, depth, cur = [], 0, ""
     for ch in s:
         depth += (ch == "(") - (ch == ")")
@@ -63,7 +63,7 @@ def _split_top(s):
     return parts + [cur]
 
 
-# --- Registros ---------------------------------------------------------------
+# --- Registers ---------------------------------------------------------------
 
 _UREG = {sd.ureg(c): c for c in range(128) if not sd.ureg(c).startswith("?")}
 
@@ -72,14 +72,14 @@ def ureg_code(name):
     if re.fullmatch(r"F\d+", name):
         name = "R" + name[1:]
     if name not in _UREG:
-        raise AsmError(f"registro desconocido: {name}")
+        raise AsmError(f"unknown register: {name}")
     return _UREG[name]
 
 
 def _regnum(name, letters, lo=0, hi=15):
     m = re.fullmatch(f"[{letters}](\\d+)", name)
     if not m or not lo <= int(m[1]) <= hi:
-        raise AsmError(f"se esperaba {letters[0]}{lo}-{letters[0]}{hi}: "
+        raise AsmError(f"expected {letters[0]}{lo}-{letters[0]}{hi}: "
                        f"{name}")
     return int(m[1]) - lo
 
@@ -89,7 +89,7 @@ def _dreg(name):
 
 
 def _idx(space, iname, mname=None):
-    """(g, i, m) de un acceso DM (I0-I7, M0-M7) o PM (I8-I15, M8-M15)."""
+    """(g, i, m) of a DM access (I0-I7, M0-M7) or PM (I8-I15, M8-M15)."""
     g = int(space == "PM")
     lo = 8 * g
     i = _regnum(iname, "I", lo, lo + 7)
@@ -98,10 +98,10 @@ def _idx(space, iname, mname=None):
     return g, i, _regnum(mname, "M", lo, lo + 7)
 
 
-# --- Campo de cómputo (23 bits) ----------------------------------------------
+# --- Compute field (23 bits) -------------------------------------------------
 
 def _template(t, pats=None):
-    """Regex de una plantilla del desensamblador ("R{n} = R{x} + R{y}")."""
+    """Regex of a disassembler template ("R{n} = R{x} + R{y}")."""
     t = canon(t, upper=False)
     out, seen, pos = [], set(), 0
     for m in re.finditer(r"\{(\w+)\}", t):
@@ -123,7 +123,7 @@ def _val(g, name, lo=0, hi=15):
         return 0
     v = int(g[name])
     if not lo <= v <= hi:
-        raise AsmError(f"registro {v} fuera de rango ({lo}-{hi}) en {name}")
+        raise AsmError(f"register {v} out of range ({lo}-{hi}) in {name}")
     return v - lo
 
 
@@ -162,7 +162,7 @@ def _compute_table():
 
     def add(t, build):
         key = canon(t, upper=False)
-        if key not in seen:  # si dos opcodes imprimen igual, gana el primero
+        if key not in seen:  # if two opcodes print the same, the first wins
             seen.add(key)
             tab.append((_template(t), build))
 
@@ -207,14 +207,14 @@ _SHIFTIM = _shiftim_table()
 
 @functools.lru_cache(maxsize=None)
 def encode_compute(s):
-    """Campo de cómputo de 23 bits a partir de su texto canónico."""
+    """23-bit compute field from its canonical text."""
     if s in ("", "NOP"):
         return 0
     for rx, build in _COMPUTE:
         m = rx.fullmatch(s)
         if m:
             return build(m.groupdict())
-    raise AsmError(f"cómputo no reconocido: {s}")
+    raise AsmError(f"unrecognized compute: {s}")
 
 
 def _shiftim_data(kind, y):
@@ -223,12 +223,12 @@ def _shiftim_data(kind, y):
         return pos | (length << 6)
     if kind == "wide":
         return num(y, 0, 4095)
-    return num(y, -128, 127) & 0xFFF  # DATAEX lleva la extensión de signo
+    return num(y, -128, 127) & 0xFFF  # DATAEX carries the sign extension
 
 
 @functools.lru_cache(maxsize=None)
 def encode_shiftim(s):
-    """(campo SHIFTIM de 23 bits, DATAEX de 4 bits) de un shift inmediato."""
+    """(23-bit SHIFTIM field, 4-bit DATAEX) of an immediate shift."""
     for rx, op, kind in _SHIFTIM:
         m = rx.fullmatch(s)
         if m:
@@ -236,10 +236,10 @@ def encode_shiftim(s):
             c = (((op >> 2) << 16) | ((d12 & 0xFF) << 8) |
                  (_val(g, "n") << 4) | _val(g, "x"))
             return c, d12 >> 8
-    raise AsmError(f"cómputo no reconocido: {s}")
+    raise AsmError(f"unrecognized compute: {s}")
 
 
-# --- Formas fijas (sin condición ni cómputo) ---------------------------------
+# --- Fixed forms (no condition or compute) -----------------------------------
 
 _FIXED = {"NOP": 0, "IDLE": 1 << 39, "EMUIDLE": 1 << 38, "RFRAME": 0x19 << 40}
 _BIT_RX = re.compile(rf"({'|'.join(sd.BOP.values())}) (\w+) ({_NUM})")
@@ -259,7 +259,7 @@ def _bit_or_stack(s):
     if m:
         bop = {v: k for k, v in sd.BOP.items()}[m[1]]
         if m[2] not in sd._SREG:
-            raise AsmError(f"registro de sistema desconocido: {m[2]}")
+            raise AsmError(f"unknown system register: {m[2]}")
         return ((0x14 << 40) | (bop << 37) | (sd._SREG.index(m[2]) << 32) |
                 _u32(m[3]))
     ops = s.split(",")
@@ -270,11 +270,11 @@ def _bit_or_stack(s):
 
 
 def _special(s, pc):
-    """Instrucciones de forma fija; None si s no es una de ellas."""
+    """Fixed-form instructions; None if s is not one of them."""
     if s in _FIXED:
         return _FIXED[s]
     m = _CJUMP_RX.fullmatch(s)
-    if m:  # el bit 34 está encendido en todos los CJUMP del firmware
+    if m:  # bit 34 is set in every CJUMP of the firmware
         return ((0x18 << 40) | (bool(m[1]) << 38) | (1 << 34) |
                 num(m[2], 0, 0xFFFFFF))
     m = _MODIMM_RX.fullmatch(s)
@@ -291,7 +291,7 @@ def _special(s, pc):
     m = _DO_RX.fullmatch(s)
     if m:
         if m[2] not in sd.TERM:
-            raise AsmError(f"condición de fin desconocida: {m[2]}")
+            raise AsmError(f"unknown termination condition: {m[2]}")
         return (0x0E << 40) | (sd.TERM.index(m[2]) << 33) | _rel24(m[1], pc)
     m = _UIMM_RX.fullmatch(s)
     if m:
@@ -299,7 +299,7 @@ def _special(s, pc):
     return _bit_or_stack(s)
 
 
-# --- Saltos y retornos -------------------------------------------------------
+# --- Jumps and returns -------------------------------------------------------
 
 _COND_RX = re.compile(
     "IF (" + "|".join(re.escape(c) for c in
@@ -322,31 +322,31 @@ def _mods(text, allowed):
     names = text.split(",") if text else []
     bad = [n for n in names if n not in allowed]
     if bad:
-        raise AsmError(f"modificador no válido aquí: {', '.join(bad)}")
+        raise AsmError(f"modifier not valid here: {', '.join(bad)}")
     return {n: int(n in names) for n in allowed}
 
 
 def _target6(m, pc):
-    """(campo de 6 bits, es_relativo) de un destino (Mx,Iy) o PC+desp."""
+    """(6-bit field, is_relative) of a (Mx,Iy) or PC+offset target."""
     if m["mi"]:
         mm, ii = m["mi"].split(",")
         return (_regnum(ii, "I", 8, 15) << 3) | _regnum(mm, "M", 8, 15), False
     off = num(m["num"], 0, 0xFFFFFF) - pc
     if not -32 <= off <= 31:
-        raise AsmError(f"destino a {off} palabras: fuera del salto relativo "
-                       "de 6 bits (usa la forma sin cómputo)")
+        raise AsmError(f"target {off} words away: outside the 6-bit "
+                       "relative jump (use the form without a compute)")
     return off & 0x3F, True
 
 
 def _jump_move(cond, m, mods, tgt, rel):
-    """Tipo 10: IF c JUMP destino, ELSE cómputo, movimiento DM."""
+    """Type 10: IF c JUMP target, ELSE compute, DM move."""
     parts = _split_top(m["rest"])
     mv = _T10_MOVE_RX.fullmatch(parts[-1])
     if not mv:
         return None
     if m["op"] == "CALL" or any(mods.values()):
-        raise AsmError("la forma con ELSE y movimiento solo admite JUMP "
-                       "sin modificadores")
+        raise AsmError("the form with ELSE and a move only admits JUMP "
+                       "without modifiers")
     d = int(mv[1] is not None)
     i, mm, r = (mv[1], mv[2], mv[3]) if d else (mv[5], mv[6], mv[4])
     _, i, mm = _idx("DM", i, mm)
@@ -360,7 +360,7 @@ def _jump(cond, m, pc):
     mods = _mods(m["mods"], ("DB", "LA", "CI"))
     flags = (call << 39) | (mods["LA"] << 38) | (cond << 33) | \
         (mods["DB"] << 26) | (mods["CI"] << 24)
-    if m["num"] is not None and not rest:  # tipo 8, absoluto
+    if m["num"] is not None and not rest:  # type 8, absolute
         return (0x06 << 40) | flags | num(m["num"], 0, 0xFFFFFF)
     tgt, rel = _target6(m, pc)
     if rest and els:
@@ -384,7 +384,7 @@ def _branch(cond, body, pc):
     return None
 
 
-# --- Movimientos -------------------------------------------------------------
+# --- Moves ------------------------------------------------------------------
 
 _MEM_FORMS = [
     (re.compile(r"(DM|PM)\((I\d+),(M\d+)\)"), "im"),
@@ -416,7 +416,7 @@ def parse_move(p):
         r, s = p.split("<->")
         return Move("swap", a=r, b=s)
     if "=" not in p:
-        raise AsmError(f"movimiento no reconocido: {p}")
+        raise AsmError(f"unrecognized move: {p}")
     lhs, rhs = p.split("=", 1)
     for mem, other, d in ((lhs, rhs, 1), (rhs, lhs, 0)):
         pm = _parse_mem(mem)
@@ -424,13 +424,13 @@ def parse_move(p):
             space, mode, a, b = pm
             return Move("mem", space, mode, a, b, d, other, int(lw))
     if lw:
-        raise AsmError("(LW) solo aplica a accesos a memoria")
+        raise AsmError("(LW) only applies to memory accesses")
     return Move("copy", a=lhs, b=rhs)
 
 
 def _plain(cond, comp, what):
     if cond != 31 or comp:
-        raise AsmError(f"{what} no admite condición ni cómputo")
+        raise AsmError(f"{what} admits neither a condition nor a compute")
 
 
 def _type5(cond, comp, mv):
@@ -443,7 +443,7 @@ def _type5(cond, comp, mv):
 
 def _type4(cond, comp, mv):
     if mv.lw:
-        raise AsmError("(LW) no existe con modificador inmediato")
+        raise AsmError("(LW) does not exist with an immediate modifier")
     off_text, i_name = (mv.b, mv.a) if mv.mode == "in" else (mv.a, mv.b)
     g, i = _idx(mv.space, i_name)
     data = num(off_text, -32, 31)
@@ -453,7 +453,7 @@ def _type4(cond, comp, mv):
 
 
 def _type14_15(cond, comp, mv):
-    _plain(cond, comp, "el acceso con dirección de 32 bits")
+    _plain(cond, comp, "the access with a 32-bit address")
     reg = ureg_code(mv.other) << 32
     if mv.mode == "abs":
         return ((0b100 << 42) | ((mv.space == "PM") << 41) | (mv.d << 40) |
@@ -464,14 +464,14 @@ def _type14_15(cond, comp, mv):
 
 
 def _mem_im(cond, comp, mv):
-    """Tipos 3, 6 y 16: acceso con registros I y M."""
+    """Types 3, 6 and 16: access with I and M registers."""
     i_name, m_name = (mv.a, mv.b) if mv.mode == "im" else (mv.b, mv.a)
     g, i, m = _idx(mv.space, i_name, m_name)
     u = int(mv.mode == "im")
-    if re.fullmatch(_NUM, mv.other):  # tipo 16: DM(Ii,Mm) = dato
-        _plain(cond, comp, "DM(Ii,Mm) = dato")
+    if re.fullmatch(_NUM, mv.other):  # type 16: DM(Ii,Mm) = data
+        _plain(cond, comp, "DM(Ii,Mm) = data")
         if not (u and mv.d and not mv.lw):
-            raise AsmError("solo existe DM(Ii,Mm) = dato de 32 bits")
+            raise AsmError("only DM(Ii,Mm) = 32-bit data exists")
         return ((4 << 45) | (1 << 44) | (i << 41) | (m << 38) | (g << 37) |
                 _u32(mv.other))
     loc = (i << 41) | (m << 38) | (cond << 33) | (g << 32) | (mv.d << 31)
@@ -480,7 +480,7 @@ def _mem_im(cond, comp, mv):
     except AsmError:
         if not u or mv.lw:
             raise
-        c, dataex = encode_shiftim(comp)  # tipo 6
+        c, dataex = encode_shiftim(comp)  # type 6
         return (4 << 45) | loc | (dataex << 27) | (_dreg(mv.other) << 23) | c
     return ((2 << 45) | (u << 44) | loc | (mv.lw << 30) |
             (ureg_code(mv.other) << 23) | c)
@@ -505,15 +505,15 @@ def _single(cond, comp, mv):
 
 
 def _dual(cond, comp, moves):
-    """Tipo 1: cómputo + DM(Ii,Mm) y PM(Ii,Mm) con registros R."""
+    """Type 1: compute + DM(Ii,Mm) and PM(Ii,Mm) with R registers."""
     if cond != 31:
-        raise AsmError("el doble movimiento no admite condición")
+        raise AsmError("the double move does not admit a condition")
     by_space = {mv.space: mv for mv in moves if mv.kind == "mem"}
     if set(by_space) != {"DM", "PM"} or any(
             mv.mode != "im" or mv.lw or not re.fullmatch("[RF]\\d+", mv.other)
             for mv in by_space.values()):
-        raise AsmError("doble movimiento: se espera un DM(Ii,Mm) y un "
-                       "PM(Ii,Mm) con registros R")
+        raise AsmError("double move: expected a DM(Ii,Mm) and a "
+                       "PM(Ii,Mm) with R registers")
     dm, pm = by_space["DM"], by_space["PM"]
     _, dmi, dmm = _idx("DM", dm.a, dm.b)
     _, pmi, pmm = _idx("PM", pm.a, pm.b)
@@ -533,7 +533,7 @@ def _with_moves(cond, comp, moves):
         return _single(cond, comp, moves[0])
     if len(moves) == 2:
         return _dual(cond, comp, moves)
-    raise AsmError("demasiados movimientos")
+    raise AsmError("too many moves")
 
 
 def _is_compute(comp):
@@ -547,8 +547,8 @@ def _is_compute(comp):
 
 
 def _general(cond, body):
-    """Cómputo seguido de 0, 1 o 2 movimientos. Si nada encaja, informa el
-    error de la división con el cómputo válido más largo."""
+    """Compute followed by 0, 1 or 2 moves. If nothing fits, it reports the
+    error of the split with the longest valid compute."""
     parts, err = _split_top(body), None
     for k in range(len(parts), -1, -1):
         comp = ",".join(parts[:k])
@@ -558,15 +558,15 @@ def _general(cond, body):
         except AsmError as e:
             if err is None and _is_compute(comp):
                 err = e
-    raise AsmError(f"instrucción no reconocida: {body}"
+    raise AsmError(f"unrecognized instruction: {body}"
                    + (f" ({err})" if err else ""))
 
 
 def encode(text, pc=0):
-    """Palabra de 48 bits de una instrucción (pc: su dirección)."""
+    """48-bit word of an instruction (pc: its address)."""
     s = canon(text)
     if not s:
-        raise AsmError("instrucción vacía")
+        raise AsmError("empty instruction")
     w = _special(s, pc)
     if w is not None:
         return w
@@ -575,10 +575,10 @@ def encode(text, pc=0):
     return w if w is not None else _general(cond, body)
 
 
-# --- Prueba de ida y vuelta con el firmware ----------------------------------
+# --- Round-trip test with the firmware ---------------------------------------
 
 def isa_words(fw):
-    """Conjunto de (pc, palabra) de todo el código ISA del firmware."""
+    """Set of (pc, word) of all the firmware's ISA code."""
     core = sd.core_image(fw)
     images = [(core, 0, len(core))]
     images += [(fw, o, s) for tab in sd.module_table(fw) for o, s in tab]
@@ -595,7 +595,7 @@ def isa_words(fw):
 
 
 def roundtrip(fw):
-    """(total, desconocidas, exactas, [(pc, w, texto, w2 o error)])."""
+    """(total, unknown, exact, [(pc, w, text, w2 or error)])."""
     total = unknown = exact = 0
     fails = []
     for pc, w in sorted(isa_words(fw)):

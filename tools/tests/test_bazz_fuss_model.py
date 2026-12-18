@@ -1,10 +1,10 @@
-"""Pruebas del modelo de referencia del Bazz Fuss (bazz_fuss_model).
+"""Tests of the Bazz Fuss reference model (bazz_fuss_model).
 
-Estrictas: perillas (M7), robustez (M8), calibración (M2), arranque (M11) y
-el solucionador contra un análisis lineal hecho de otra forma. La
-comparación con ngspice (M1, M3-M6) es informativa: tools/bazz_report.py.
+Strict: knobs (M7), robustness (M8), calibration (M2), start-up (M11) and
+the solver against a linear analysis done another way. The comparison
+with ngspice (M1, M3-M6) is informative: tools/bazz_report.py.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bazz_fuss_model as bm  # noqa: E402
 
 CHAR_PATH = os.path.join(bm.ROOT, "effects", "bazz-fuss", "spice", "ref",
-                         "caracterizacion.json")
+                         "characterization.json")
 FS = 44100 * 8
 
 
@@ -54,7 +54,7 @@ class TestKnobs(unittest.TestCase):
 
 
 class TestRobustness(unittest.TestCase):
-    """M8: escala completa con A = 10 sin fallas ni valores absurdos."""
+    """M8: full scale with A = 10 without failures or absurd values."""
 
     def _check(self, x):
         m = bm.BazzFuss(FS)
@@ -76,7 +76,7 @@ class TestRobustness(unittest.TestCase):
 
 
 class TestCalibration(unittest.TestCase):
-    """M2: el transistor equivalente sigue al macromodelo del MPSA13."""
+    """M2: the equivalent transistor follows the MPSA13 macromodel."""
 
     @classmethod
     def setUpClass(cls):
@@ -85,8 +85,8 @@ class TestCalibration(unittest.TestCase):
         cls.dev = bm.load_device()
 
     def test_forward_vbe_near_operating_point(self):
-        """n_f = 2 sigue al macromodelo cerca del punto de operación (a
-        corrientes de µA se aparta hasta ~90 mV: decisión documentada)."""
+        """n_f = 2 follows the macromodel near the operating point (at
+        µA currents it departs by up to ~90 mV: documented decision)."""
         d, worst = self.dev, 0.0
         for vbe, ic in zip(self.dev_ref["vbe"], self.dev_ref["ic"]):
             if 0.3e-3 < ic < 0.9e-3:
@@ -115,7 +115,7 @@ class TestCalibration(unittest.TestCase):
 class TestSolver(unittest.TestCase):
 
     def test_start_is_silent(self):
-        """M11: con entrada nula la salida queda en cero desde la muestra 0."""
+        """M11: with zero input the output stays at zero from sample 0."""
         m = bm.BazzFuss(FS)
         for _ in range(3000):
             self.assertLess(abs(m.step(0.0)), 1e-9)
@@ -131,8 +131,8 @@ class TestSolver(unittest.TestCase):
             self.assertLess(abs(i_d + ic + m.gc * vc - t), 1e-12)
 
     def test_small_signal_gain(self):
-        """Ganancia a 1 kHz contra el análisis lineal en el punto de
-        operación (fasores, sin discretización)."""
+        """Gain at 1 kHz against the linear analysis at the operating
+        point (phasors, no discretization)."""
         fs, f = 44100 * 4, 1000.0
         m = bm.BazzFuss(fs)
         expected = abs(bm.small_signal_gain(m, f))
@@ -146,7 +146,7 @@ class TestSolver(unittest.TestCase):
                                20 * math.log10(expected), delta=0.05)
 
     def test_oversampling_converges(self):
-        """La discretización cambia poco entre 4x y 16x."""
+        """The discretization changes little between 4x and 16x."""
         f, dur = 1000.0, 0.02
         outs = []
         for os_ in (4, 16):

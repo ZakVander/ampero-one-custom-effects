@@ -1,33 +1,33 @@
 #!/usr/bin/env python3
-"""Ajuste del modelo híbrido del Fuzz Factory (plan B, fase B1).
+"""Fit of the Fuzz Factory hybrid model (plan B, phase B1).
 
-Lee ref/caracterizacion.json (fuzz_char.py, ngspice) y escribe
-ref/hibrido.json con las tablas de fuzz_hybrid_model.py:
+Reads ref/characterization.json (fuzz_char.py, ngspice) and writes
+ref/hybrid.json with the tables of fuzz_hybrid_model.py:
 
-1. AC: por punto de Gate × Comp × Drive, dos pasa-altos y dos pasa-bajos
-   de 1.er orden (fl1, fl2, fh1, fh2) y la ganancia A0 contra la respuesta
-   de pequeña señal (con fp = FP_SMALL, el del nivel más bajo).
-2. Notas: el núcleo (b0, Vp, Vn, fp, la sujeción r, τc, τd y los flancos
-   ke, fe) de todos los puntos y niveles (NOTE_AMPS) a la vez, con
-   fuzz_hybrid_batch (numpy): steady_note vectorizado y una estrategia
-   evolutiva (CEM) contra RMS, armónicos, pares/impares y la polaridad
-   (fase de H2 relativa a la fundamental; sin ella, puntos vecinos eligen
-   formas de onda invertidas y la interpolación entre ellos falla); luego
-   un refinamiento por coordenadas en el que cada punto queda atado al
-   promedio de sus vecinos en la grilla (Gate, Comp, Drive, Stab, nivel),
-   para que las tablas se puedan interpolar. En el nivel más bajo fp queda fijo en FP_SMALL y
-   sin flancos: la pequeña señal (que usa ese nivel) depende solo del
-   paso 1.
-3. Gating: τr global del detector de nivel (τa = τr/ENV_RATIO) contra el
-   momento de corte, con el modelo por muestra.
-4. Oscilador de Stab: las tablas son las mediciones de ngspice (sin
-   ajuste; ver fuzz_hybrid_model.interp_osc).
+1. AC: per Gate × Comp × Drive point, two 1st-order high-passes and two
+   low-passes (fl1, fl2, fh1, fh2) and the gain A0 against the
+   small-signal response (with fp = FP_SMALL, the one of the lowest level).
+2. Notes: the core (b0, Vp, Vn, fp, the clamp r, τc, τd and the edges ke,
+   fe) of all points and levels (NOTE_AMPS) at once, with
+   fuzz_hybrid_batch (numpy): vectorized steady_note and an evolution
+   strategy (CEM) against RMS, harmonics, even/odd and polarity (phase of
+   H2 relative to the fundamental; without it, neighboring points choose
+   inverted waveforms and the interpolation between them fails); then a
+   coordinate refinement in which each point is tied to the average of its
+   neighbors on the grid (Gate, Comp, Drive, Stab, level), so that the
+   tables can be interpolated. At the lowest level fp stays fixed at
+   FP_SMALL and without edges: the small signal (which uses that level)
+   depends only on step 1.
+3. Gating: global τr of the level detector (τa = τr/ENV_RATIO) against
+   the cutoff time, with the per-sample model.
+4. Stab oscillator: the tables are the ngspice measurements (no fitting;
+   see fuzz_hybrid_model.interp_osc).
 
-AC con Nelder-Mead (nelder_mead.py). Al final imprime cuántos casos
-cumplen H1-H4 y H7 (con los evaluadores rápidos; las pruebas de
-tests/test_fuzz_hybrid.py usan el modelo por muestra).
-Necesita numpy: correr dentro del contenedor (distrobox enter dsp_ubuntu).
-Uso:
+AC with Nelder-Mead (nelder_mead.py). At the end it prints how many cases
+meet H1-H4 and H7 (with the fast evaluators; the tests in
+tests/test_fuzz_hybrid.py use the per-sample model).
+Needs numpy: run inside the container (distrobox enter dsp_ubuntu).
+Usage:
   fuzz_hybrid_fit.py
 """
 
@@ -43,24 +43,24 @@ import nelder_mead
 
 CHAR_PATH = fc.OUT_PATH
 ENV_RATIO = 10.0
-# τr ≥ 20 ms: el detector de nivel tiene que ser suave frente al periodo de
-# la nota; con τr de pocos ms el nivel oscila dentro de cada periodo y el
-# modelo por muestra se aparta del de régimen permanente.
+# τr ≥ 20 ms: the level detector has to be smooth compared with the period
+# of the note; with a τr of a few ms the level oscillates within each period
+# and the per-sample model departs from the steady-state one.
 TAU_R_CANDIDATES = (0.02, 0.05, 0.1, 0.2, 0.5)
 FP_SMALL = 19000.0
-OSC_VPP_MIN = 0.05         # V: por debajo, ngspice no oscila
-OSC_GATE_P = (4.0, 6.0)    # pendientes candidatas del apagado por la nota
-LOCK_FREE_DB = -6.0        # enganche: no armónica sobre esto = oscilación
-                           # libre (la suelta)
-LOCK_STABS = (0.02, 0.05, 0.3, 0.5, 1.0)   # Stab de la tabla del enganche
+OSC_VPP_MIN = 0.05         # V: below it, ngspice does not oscillate
+OSC_GATE_P = (4.0, 6.0)    # candidate slopes of the turn-off by the note
+LOCK_FREE_DB = -6.0        # lock: non-harmonic above this = free
+                           # oscillation (it let go)
+LOCK_STABS = (0.02, 0.05, 0.3, 0.5, 1.0)   # Stab values of the lock table
 LOCK_BITS = 4
-LOCK_DROP_DB = 6.0         # enganche: la salida sigue a menos de esto del
-                           # máximo justo antes de la suelta
+LOCK_DROP_DB = 6.0         # lock: the output stays within this of the
+                           # maximum right before letting go
 AC_BAND = (50.0, 8000.0)
-HARM_SIGNIFICANT = -40.0   # dB re 1 V (criterio de H2)
-HARM_RANGE = 40.0          # dB bajo la fundamental: piso del ajuste
-PHASE_WEIGHT = 20.0        # polaridad: invertirla cuesta 2·PHASE_WEIGHT
-PHASE_RANGE = 30.0         # H2 cuenta para la fase si está a < 30 dB de H1
+HARM_SIGNIFICANT = -40.0   # dB re 1 V (H2 criterion)
+HARM_RANGE = 40.0          # dB below the fundamental: floor of the fit
+PHASE_WEIGHT = 20.0        # polarity: inverting it costs 2·PHASE_WEIGHT
+PHASE_RANGE = 30.0         # H2 counts for the phase if within 30 dB of H1
 BOUNDS = {"fl1": (1.0, 3000.0), "fl2": (1.0, 3000.0),
           "fh1": (300.0, 20000.0), "fh2": (300.0, 20000.0),
           "vp": (0.02, 5.0), "vn": (0.02, 5.0),
@@ -68,16 +68,16 @@ BOUNDS = {"fl1": (1.0, 3000.0), "fl2": (1.0, 3000.0),
           "td": (2e-4, 0.1), "fe": (500.0, 20000.0)}
 RESTARTS = 2
 KE_MAX = 2.0
-RANDOM_STARTS = 1024       # muestreo aleatorio inicial por punto y nivel
-CEM_POP, CEM_ELITE, CEM_ITERS = 32, 8, 60    # exploración (CEM)
-REFINE_ITERS = 150         # refinamiento por coordenadas
-SMOOTH_WEIGHT = 32.0       # atadura al promedio de los vecinos (crudo)
+RANDOM_STARTS = 1024       # initial random sampling per point and level
+CEM_POP, CEM_ELITE, CEM_ITERS = 32, 8, 60    # exploration (CEM)
+REFINE_ITERS = 150         # coordinate refinement
+SMOOTH_WEIGHT = 32.0       # tie to the average of the neighbors (raw)
 
 
 def _bounded(name, raw):
-    """Mapa suave (sin mesetas) de un real a [lo, hi] en escala log."""
+    """Smooth map (no plateaus) from a real number to [lo, hi] in log scale."""
     lo, hi = BOUNDS[name]
-    t = 0.5 * (1.0 + math.tanh(0.5 * raw))     # sigmoide sin desborde
+    t = 0.5 * (1.0 + math.tanh(0.5 * raw))     # sigmoid without overflow
     return lo * (hi / lo) ** t
 
 
@@ -88,7 +88,7 @@ def _raw(name, value):
 
 
 def _minimize(cost, x0, step, max_eval):
-    """Nelder-Mead con reinicios desde el mejor punto."""
+    """Nelder-Mead with restarts from the best point."""
     best = (x0, cost(x0), 0)
     for _ in range(RESTARTS):
         best = nelder_mead.minimize(cost, best[0], step, max_eval)
@@ -96,7 +96,7 @@ def _minimize(cost, x0, step, max_eval):
 
 
 def _key(k):
-    """Punto de las tablas: (Gate, Comp, Drive, Stab)."""
+    """Point of the tables: (Gate, Comp, Drive, Stab)."""
     return (k["gate_r"], k["comp_r"], k["drive_x"], k.get("stab_r", 0.0))
 
 
@@ -115,7 +115,7 @@ def _lp1(f, fp):
 
 
 def ac_residual(p, freq, mag_db, fp=None):
-    """(A0 en dB, residuos en dB) de pre·LP1(fp) contra la medición."""
+    """(A0 in dB, residuals in dB) of pre·LP1(fp) against the measurement."""
     shape = [fhm._db(fhm.analog_shape(f, p) * _lp1(f, fp)) for f in freq]
     w = _ac_weights(freq)
     a0 = sum(wi * (m - s) for wi, m, s in zip(w, mag_db, shape)) / sum(w)
@@ -147,15 +147,16 @@ def _fit_ac_small(entry):
 
 
 def canon_ac(p):
-    """Los dos polos de cada par son intercambiables: se ordenan (fl1 ≥ fl2,
-    fh1 ≤ fh2) para que puntos vecinos no interpolen entre permutaciones."""
+    """The two poles of each pair are interchangeable: they are sorted
+    (fl1 ≥ fl2, fh1 ≤ fh2) so neighboring points do not interpolate between
+    permutations."""
     p = dict(p)
     p["fl1"], p["fl2"] = max(p["fl1"], p["fl2"]), min(p["fl1"], p["fl2"])
     p["fh1"], p["fh2"] = min(p["fh1"], p["fh2"]), max(p["fh1"], p["fh2"])
     return p
 
 
-# --- 2. Notas ---------------------------------------------------------------
+# --- 2. Notes ---------------------------------------------------------------
 
 def _a_min(ac):
     return min(fc.NOTE_AMPS) * fhm.analog_shape(fc.NOTE_F, ac)
@@ -173,10 +174,10 @@ def _batch_cfg():
 
 
 def fit_cores(acs, char, pool):
-    """Núcleo de todos los puntos y niveles a la vez (fuzz_hybrid_batch:
-    numpy + CEM, con la atadura a los vecinos en la grilla). Devuelve
-    {punto: [parámetros por nivel ascendente]}."""
-    import fuzz_hybrid_batch as fb   # numpy: solo hace falta para ajustar
+    """Core of all points and levels at once (fuzz_hybrid_batch: numpy +
+    CEM, with the tie to the neighbors on the grid). Returns
+    {point: [parameters per ascending level]}."""
+    import fuzz_hybrid_batch as fb   # numpy: only needed for fitting
     grids, levels = char["grids"], sorted(fc.NOTE_AMPS)
     notes = [n for n in char["notes"] if _key(n["knobs"]) in acs]
     keys = [_key(n["knobs"]) for n in notes]
@@ -213,7 +214,7 @@ def _gate_job(job):
 
 
 def fit_gate(params, cases, pool):
-    """τr global (τa = τr/ENV_RATIO) que mejor reproduce los cortes."""
+    """Global τr (τa = τr/ENV_RATIO) that best reproduces the cutoffs."""
     jobs = [(dict(params, tau_r=t, tau_a=t / ENV_RATIO), c["knobs"])
             for t in TAU_R_CANDIDATES for c in cases]
     flat = pool.map(_gate_job, jobs)
@@ -228,12 +229,12 @@ def fit_gate(params, cases, pool):
     return TAU_R_CANDIDATES[k], results[k]
 
 
-# --- 4. Oscilador ----------------------------------------------------------
+# --- 4. Oscillator ---------------------------------------------------------
 
 def osc_tables(char):
-    """Tablas del oscilador de Stab, tal como las mide ngspice ("osc"):
-    log f, Vpp en dB y ciclo de trabajo sobre Stab × Gate × Comp × Drive;
-    None donde no oscila (Vpp < OSC_VPP_MIN o sin frecuencia)."""
+    """Tables of the Stab oscillator, as ngspice measures them ("osc"):
+    log f, Vpp in dB and duty cycle over Stab × Gate × Comp × Drive; None
+    where it does not oscillate (Vpp < OSC_VPP_MIN or no frequency)."""
     grids = char["osc_grids"]
     cases = {tuple(e["knobs"][n] for n in ("stab_r", "gate_r", "comp_r",
                                            "drive_x")): e
@@ -254,10 +255,11 @@ def osc_tables(char):
 
 
 def fit_osc_gate(char):
-    """L0 y p globales de fuzz_hybrid_model.osc_gate contra osc_note: la
-    oscilación que sobrevive a la nota (energía no armónica re la de la
-    oscilación sin nota, en dB, con piso de −40 dB). El umbral real varía
-    mucho entre perillas (0.3 a 13 mV); el corte es abrupto (p ≥ 4)."""
+    """Global L0 and p of fuzz_hybrid_model.osc_gate against osc_note: the
+    oscillation that survives the note (non-harmonic energy re that of the
+    oscillation without a note, in dB, with a −40 dB floor). The actual
+    threshold varies a lot between knobs (0.3 to 13 mV); the cutoff is
+    abrupt (p ≥ 4)."""
     names = ("stab_r", "gate_r", "comp_r", "drive_x")
     osc = {tuple(e["knobs"][n] for n in names): e for e in char["osc"]}
     pts = []
@@ -275,14 +277,14 @@ def fit_osc_gate(char):
     return min(cands, key=lambda c: err(*c))
 
 
-# --- Informe y salida -------------------------------------------------------
+# --- Report and output ------------------------------------------------------
 
 def lock_release(entry, amp, theta, drop=LOCK_DROP_DB):
-    """Nivel de entrada (V pico) en que se suelta el enganche en un caso
-    de lock_grid/osc_lock (con Stab), o None si no hubo: la suelta es el
-    primer bloque con oscilación libre (no armónica > LOCK_FREE_DB)
-    después de la nota, y hubo enganche si el bloque anterior seguía a
-    menos de `drop` dB del máximo."""
+    """Input level (peak V) at which the lock lets go in a lock_grid/
+    osc_lock case (with Stab), or None if there was none: letting go is
+    the first block with free oscillation (non-harmonic > LOCK_FREE_DB)
+    after the note, and there was a lock if the previous block was still
+    within `drop` dB of the maximum."""
     step = round(fc.OSC_NOTE_BLOCK / fc.GATE_BLOCK)
     e = entry["env_db"]
     env = [sum(e[k * step:(k + 1) * step]) / step
@@ -296,13 +298,13 @@ def lock_release(entry, amp, theta, drop=LOCK_DROP_DB):
 
 
 def lock_table(char):
-    """Tabla del enganche: l_rel de lock_release sobre LOCK_STABS × Gate ×
-    Comp × Drive de LOCK_GRIDS (LOCK_HOLD, sin enganche, donde no se
-    engancha o no oscila), cuantizada a LOCK_BITS en log entre el menor
-    valor y LOCK_HOLD. 5 puntos de Stab y 4 bits dan lo mismo que la
-    tabla completa contra ngspice (LockTest); sin 0.05 baja mucho. Stab
-    1.0 sí lleva valores: ahí la nota pasa a la oscilación libre a nivel
-    pleno y l_rel marca cuándo."""
+    """Lock table: l_rel from lock_release over LOCK_STABS × Gate × Comp ×
+    Drive of LOCK_GRIDS (LOCK_HOLD, no lock, where it does not lock or
+    does not oscillate), quantized to LOCK_BITS in log between the
+    smallest value and LOCK_HOLD. 5 Stab points and 4 bits give the same
+    as the full table against ngspice (LockTest); without 0.05 it drops a
+    lot. Stab 1.0 does carry values: there the note goes into free
+    oscillation at full level and l_rel marks when."""
     grids = char["lock_grids"]
     theta = char["lock_decays"][-1][0]
     names = ("stab_r", "gate_r", "comp_r", "drive_x")
@@ -322,8 +324,8 @@ def lock_table(char):
             "log_lo": lo, "q": q, "bits": LOCK_BITS}
 
 def _tables(grids, points, names, depth):
-    """Tablas anidadas sobre las grillas (y por nivel si depth es mayor que
-    la cantidad de grillas): tabla[i0][i1]...[nivel]."""
+    """Nested tables over the grids (and per level if depth is larger than
+    the number of grids): table[i0][i1]...[level]."""
     def cell(key, name):
         v = points[tuple(key)]
         return [lv[name] for lv in v] if depth > len(grids) else v[name]
@@ -337,7 +339,7 @@ def _tables(grids, points, names, depth):
 
 
 def steady_scores(params, char):
-    """Casos de las notas que cumplen H1, H2 y H3 (régimen permanente)."""
+    """Note cases that meet H1, H2 and H3 (steady state)."""
     h1 = h2 = h3 = 0
     for n in char["notes"]:
         k = n["knobs"]
@@ -352,7 +354,7 @@ def steady_scores(params, char):
 
 
 def small_signal_scores(params, char, os_factor=2):
-    """Casos de AC que cumplen H7 con la respuesta digital del modelo."""
+    """AC cases that meet H7 with the model's digital response."""
     ok = 0
     for e in char["ac"]:
         m = fhm.FuzzHybrid(char["fs"], e["knobs"], params, os_factor)
@@ -370,22 +372,22 @@ def gate_scores(cuts, cases):
 def report(params, char, cuts):
     n = len(char["notes"])
     h1, h2, h3 = steady_scores(params, char)
-    print(f"H1 nivel ±1 dB:         {h1}/{n}")
-    print(f"H2 armónicos ±3 dB:     {h2}/{n}")
-    print(f"H3 pares/impares ±3 dB: {h3}/{n}")
+    print(f"H1 level ±1 dB:         {h1}/{n}")
+    print(f"H2 harmonics ±3 dB:     {h2}/{n}")
+    print(f"H3 even/odd ±3 dB:      {h3}/{n}")
     if "offgrid" in char:
         o1, o2, o3 = steady_scores(params, dict(char, notes=char["offgrid"]))
-        print(f"fuera de grilla H1/H2/H3: {o1}/{o2}/{o3} de "
+        print(f"off grid H1/H2/H3: {o1}/{o2}/{o3} of "
               f"{len(char['offgrid'])}")
-    print(f"H4 corte ±20 %:         {gate_scores(cuts, char['gate'])}/"
+    print(f"H4 cutoff ±20 %:        {gate_scores(cuts, char['gate'])}/"
           f"{len(cuts)}  (τr = {params['tau_r']} s)")
     print(f"H7 AC ±1.5 dB:          {small_signal_scores(params, char)}/"
           f"{len(char['ac'])}")
 
 
 def update_lock():
-    """Solo la tabla del enganche, sobre el hibrido.json existente (no
-    reajusta el resto)."""
+    """Only the lock table, on the existing hybrid.json (it does not refit
+    the rest)."""
     with open(CHAR_PATH, encoding="ascii") as f:
         char = json.load(f)
     params = fhm.load_params()
@@ -394,12 +396,12 @@ def update_lock():
         json.dump(params, f, indent=1)
     top = (1 << LOCK_BITS) - 1
     flat = [v for a in params["lock"]["q"] for b in a for c in b for v in c]
-    print(f"escrito {os.path.relpath(fhm.PARAMS_PATH)}: enganche en "
-          f"{sum(v < top for v in flat)} de {len(flat)} puntos")
+    print(f"wrote {os.path.relpath(fhm.PARAMS_PATH)}: lock at "
+          f"{sum(v < top for v in flat)} of {len(flat)} points")
 
 
 def main():
-    if sys.argv[1:] == ["--solo-enganche"]:
+    if sys.argv[1:] == ["--lock-only"]:
         update_lock()
         return
     with open(CHAR_PATH, encoding="ascii") as f:
@@ -422,7 +424,7 @@ def main():
     params.update(tau_r=tau_r, tau_a=tau_r / ENV_RATIO)
     with open(fhm.PARAMS_PATH, "w", encoding="ascii") as f:
         json.dump(params, f, indent=1)
-    print("escrito", os.path.relpath(fhm.PARAMS_PATH))
+    print("wrote", os.path.relpath(fhm.PARAMS_PATH))
     report(params, char, cuts)
 
 

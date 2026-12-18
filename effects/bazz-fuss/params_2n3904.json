@@ -7,5 +7,5 @@
  "n_r": 1.0945649720065722,
  "is_r": 1.1547302306584008e-13,
  "beta_r": 1.905955851479657,
- "_origen": "tools/bazz_fit.py contra el modelo del 2N3904 (ngspice); no editar a mano"
+ "_source": "tools/bazz_fit.py against the 2N3904 model (ngspice); do not edit by hand"
 }

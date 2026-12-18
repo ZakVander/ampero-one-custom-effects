@@ -1,14 +1,14 @@
-; Tone Bender MK III a 4x: un paso del circuito reducido y sus
-; subrutinas. Lo incluye tb4_core.inc. Cada rutina sigue la homónima de
-; tools/tb4_sharc_model.py (SharcToneBender4) con el MISMO ORDEN DE
-; OPERACIONES, para coincidir bit a bit en el simulador.
+; Tone Bender MK III at 4x: one step of the reduced circuit and its
+; subroutines. Included by tb4_core.inc. Each routine follows the one of
+; the same name in tools/tb4_sharc_model.py (SharcToneBender4) with the
+; SAME ORDER OF OPERATIONS, to match bit for bit in the simulator.
 ;
-; Invariantes: I0 = exp2_c, I1 = kconst + KBIAS (constantes, DM(K_x,I1)),
-; I3 = tw (13 palabras de Tone, rf3, gs, irn e ia en DM(13..16,I3)),
-; I5 = vb0 (estado st_* y temporales s_*, DM(x-vb0,I5)).
+; Invariants: I0 = exp2_c, I1 = kconst + KBIAS (constants, DM(K_x,I1)),
+; I3 = tw (13 Tone words, rf3, gs, irn and ia at DM(13..16,I3)),
+; I5 = vb0 (st_* state and s_* temporaries, DM(x-vb0,I5)).
 
-; step: F0 = x (unidades de la Ampero) -> F0 = w [V]. Pisa R0-R15 e I2.
-step:                                     ; R4 = K_kv (ranura del llamado)
+; step: F0 = x (Ampero units) -> F0 = w [V]. Clobbers R0-R15 and I2.
+step:                                     ; R4 = K_kv (the caller's slot)
         F0 = F0 * F4, R4 = DM(K_kvin,I1)          ; vin
         F4 = F0 * F4, R5 = DM(st_dh1-vb0,I5)
         R6 = DM(st_dh4-vb0,I5)
@@ -58,7 +58,7 @@ step:                                     ; R4 = K_kv (ranura del llamado)
         F7 = F7 + F8, R8 = DM(K_A0,I1)
         R9 = DM(st_dc12-vb0,I5)
         F8 = F8 * F9, R10 = DM(st_dh4-vb0,I5)
-        F8 = F10 + F8, R10 = DM(st_die-vb0,I5)    ; die del paso anterior
+        F8 = F10 + F8, R10 = DM(st_die-vb0,I5)    ; die of the previous step
         F7 = F7 - F8, R8 = DM(st_dh7-vb0,I5)      ; acc
         F7 = F0 * F7, R11 = DM(K_r7p,I1)
         F7 = F7 + F9                              ; dp
@@ -71,7 +71,7 @@ step:                                     ; R4 = K_kv (ranura del llamado)
         F14 = F11 + F10, R12 = DM(13,I3)          ; vth ; rf3
         F15 = F0 + F12, R11 = DM(K_q_nom,I1)      ; rth
         F12 = F0 - F11, DM(s_lim-vb0,I5) = R8     ; dq
-; Sin saturar: Q3 con el Thevenin de la etapa 1 (q en serie con rf3).
+; Not saturated: Q3 with the Thevenin of stage 1 (q in series with rf3).
         CALL solve_q3n (DB)
         DM(s_vth-vb0,I5) = R14
         DM(s_dq-vb0,I5) = R12
@@ -96,8 +96,8 @@ step:                                     ; R4 = K_kv (ranura del llamado)
         JUMP st_tone (DB)
         F7 = F7 + F8, DM(s_dc12-vb0,I5) = R6      ; db1
         DM(s_db1-vb0,I5) = R7
-; Etapa 1 saturada: c12 en el tope, Q3 con rf3 y el lazo del emisor con
-; la base.
+; Stage 1 saturated: c12 at the limit, Q3 with rf3 and the emitter loop
+; with the base.
 st_sat:
         R10 = DM(s_h2-vb0,I5)
         R11 = DM(K_b3o,I1)
@@ -140,10 +140,11 @@ st_sat:
         DM(st_die-vb0,I5) = R5
         DM(s_de2-vb0,I5) = R6
         DM(s_db1-vb0,I5) = R7
-; c3 (el colector de Q3) y la red del colector (Tone) con u = c3: du, δh3 y δh5 en F0-F2 y los
-; coeficientes en F4-F6 (multifunción), y luego las historias.
+; c3 (the Q3 collector) and the collector network (Tone) with u = c3: du,
+; δh3 and δh5 in F0-F2 and the coefficients in F4-F6 (multifunction), and
+; then the histories.
 st_tone:
-        CALL collector (DB)                       ; c3 dado b3
+        CALL collector (DB)                       ; c3 given b3
         R10 = DM(st_vb-vb0,I5)
         R4 = DM(K_k_f,I1)
         DM(st_u-vb0,I5) = R11
@@ -184,9 +185,9 @@ st_tone:
         DM(st_ibr-vb0,I5) = R10
         F0 = PASS F11
 
-; loop1: lazo del emisor en forma cerrada, z = rs·ism·e^(κ(vx − z)):
-; κz = W0(y) con y = ism·κrs·2^(k_be1·vx) (serie o tabla w0_t).
-; F13 = vx, F14 = ism, F15 = κ·rs -> F12 = z. Pisa R0-R9, R12 e I2.
+; loop1: emitter loop in closed form, z = rs·ism·e^(κ(vx − z)):
+; κz = W0(y) with y = ism·κrs·2^(k_be1·vx) (series or w0_t table).
+; F13 = vx, F14 = ism, F15 = κ·rs -> F12 = z. Clobbers R0-R9, R12 and I2.
 loop1:
         R4 = DM(K_k_be1,I1)
         CALL exp2 (DB)
@@ -194,7 +195,7 @@ loop1:
         F5 = F14 * F15
         F0 = F5 * F0, R4 = DM(K_w0_series,I1)     ; y
         COMP(F0, F4)
-        IF GE JUMP w0look (DB)                    ; tabla: w0look vuelve
+        IF GE JUMP w0look (DB)                    ; table: w0look returns
         R5 = DM(K_c_w4,I1)
         R6 = DM(K_c_w3,I1)
         F5 = F0 * F5
@@ -207,9 +208,9 @@ loop1:
         F12 = F0 * F4
         NOP
 
-; solve_q3n: c0 en q_c0 y b3 de tab_n con la corrección de q, en st_vb
-; (el colector se resuelve una vez, después de decidir la saturación).
-; F14 = vth; s_dq = q − q_nom. Pisa R0-R10, R12 e I2.
+; solve_q3n: c0 in q_c0 and b3 from tab_n with the q correction, in st_vb
+; (the collector is solved once, after deciding the saturation).
+; F14 = vth; s_dq = q − q_nom. Clobbers R0-R10, R12 and I2.
 solve_q3n:
         R4 = DM(st_dh3-vb0,I5)                    ; c0 = (δh3·t1 + t3)
         R5 = DM(1,I3)                             ;      + δh5·t2
@@ -246,7 +247,7 @@ solve_q3n:
         F0 = F8 * F0
         F0 = F5 + F0
         F0 = F8 * F0
-        F0 = F4 + F0                              ; v0 de la tabla
+        F0 = F4 + F0                              ; v0 from the table
         F9 = F9 * F3
         F9 = F8 * F9
         F2 = F2 + F2
@@ -261,8 +262,8 @@ solve_q3n:
         F10 = F0 - F4                             ; b3
         DM(st_vb-vb0,I5) = R10
 
-; solve_q3s: b3 de tab_s (etapa 1 saturada) en st_vb. F14 = vth. Pisa
-; R0-R9, R12 e I2.
+; solve_q3s: b3 from tab_s (stage 1 saturated) in st_vb. F14 = vth.
+; Clobbers R0-R9, R12 and I2.
 solve_q3s:
         R6 = DM(K_ihb,I1)
         R7 = DM(K_kb_b,I1)
@@ -298,10 +299,10 @@ solve_q3s:
         F0 = F4 + F0                              ; b3
         DM(st_vb-vb0,I5) = R0
 
-; collector: F10 = b3 -> F11 = c3. Activo: w cerrado; saturado: un paso
-; de Newton en el exceso B-C x con w = W(x) (w_t) y w final lineal
-; (w + dw·dx). Pisa R0-R9, R11-R15 e I2 (F10 se conserva).
-collector:                                ; R4 = K_k_f (ranura del llamado)
+; collector: F10 = b3 -> F11 = c3. Active: closed-form w; saturated: one
+; Newton step on the B-C excess x with w = W(x) (w_t) and a linear final w
+; (w + dw·dx). Clobbers R0-R9, R11-R15 and I2 (F10 is kept).
+collector:                                ; R4 = K_k_f (the caller's slot)
         CALL exp2 (DB)
         F0 = F10 * F4
         R4 = DM(K_IS,I1)
@@ -322,9 +323,9 @@ collector:                                ; R4 = K_k_f (ranura del llamado)
         F0 = F5 * F0                              ; wa
         COMP(F0, F4)
         IF LT RTS (DB)
-        F11 = F10 + F0                            ; activo: c3 = b3 + wa
+        F11 = F10 + F0                            ; active: c3 = b3 + wa
         R4 = DM(K_wsat,I1)
-col_sat:                                  ; saturado
+col_sat:                                  ; saturated
         F0 = MIN(F0, F4)                          ; wc
         R5 = DM(c_f-vb0,I5)
         R4 = DM(K_iVAF,I1)
@@ -356,15 +357,15 @@ col_sat:                                  ; saturado
         R4 = DM(K_x_min,I1)
         F0 = F8 * F0
         F12 = F7 - F0
-        F12 = MAX(F12, F4)                        ; x nuevo
+        F12 = MAX(F12, F4)                        ; new x
         F15 = F12 - F7                            ; dx
         RTS (DB), F13 = F13 * F15                 ; w final = w + dw·dx
         F11 = F11 + F13
         F11 = F10 + F11
 
-; wlook: W(x) de w_t (por intervalo de u': c0..c3 del valor y d0..d2 de
-; la derivada por 2^e). F0 = x > 0 -> F0 = W(x), F1 = dW/dx. Pisa R0-R9,
-; R12 e I2.
+; wlook: W(x) from w_t (per u' interval: c0..c3 of the value and d0..d2 of
+; the derivative times 2^e). F0 = x > 0 -> F0 = W(x), F1 = dW/dx. Clobbers
+; R0-R9, R12 and I2.
 wlook:
         F12 = FLOAT R0, R4 = DM(K_bka,I1)
         F12 = F12 * F4, R4 = DM(K_kb_w,I1)
@@ -379,7 +380,7 @@ wlook:
         R3 = w_t
         R1 = R1 + R3
         I2 = R1
-        R9 = LSHIFT R0 BY -23                     ; exponente sesgado
+        R9 = LSHIFT R0 BY -23                     ; biased exponent
         R3 = 254
         R9 = R3 - R9, R4 = DM(3,I2)               ; c3
         R9 = LSHIFT R9 BY 23                      ; 2^−e
@@ -396,9 +397,9 @@ wlook:
         F6 = F4 + F6
         F1 = F6 * F9
 
-; w0look: final de loop1 por la tabla (se llega con un salto): W0(y) de
-; w0_t (c0..c3 por intervalo de u') y z = W0(y)/κ. F0 = y > 0 -> F12 = z.
-; Pisa R0-R8, R12 e I2.
+; w0look: end of loop1 through the table (reached with a jump): W0(y) from
+; w0_t (c0..c3 per u' interval) and z = W0(y)/κ. F0 = y > 0 -> F12 = z.
+; Clobbers R0-R8, R12 and I2.
 w0look:
         F12 = FLOAT R0, R4 = DM(K_bka,I1)
         F12 = F12 * F4, R4 = DM(K_kb_w0,I1)
@@ -422,11 +423,11 @@ w0look:
         F12 = F0 * F6
         NOP
 
-; build_point: un paso de Newton del punto en armado de las tablas de la
-; base (tab_n hasta NB, luego tab_s). Cada punto parte del anterior y
-; toma BUILD_ITERS pasos (BUILD_FIRST desde v_start en el primero de cada
-; tabla); b_it cuenta los que faltan (0: el punto aún no empezó).
-; Pisa R0-R15 e I2.
+; build_point: one Newton step of the point being built in the base
+; tables (tab_n up to NB, then tab_s). Each point starts from the previous
+; one and takes BUILD_ITERS steps (BUILD_FIRST from v_start in the first of
+; each table); b_it counts the ones left (0: the point has not started yet).
+; Clobbers R0-R15 and I2.
 build_point:
         R0 = DM(b_k)
         R1 = NB2
@@ -493,8 +494,8 @@ bp_it:
         DM(b_k) = R1
         NOP
 
-; base_current: F10 = b3 -> F6 = corriente que sale de b3 (Q3 activo),
-; F7 = su derivada. Pisa R0-R9 y R12-R14.
+; base_current: F10 = b3 -> F6 = current leaving b3 (Q3 active),
+; F7 = its derivative. Clobbers R0-R9 and R12-R14.
 base_current:
         R4 = DM(K_k_d,I1)
         R5 = DM(K_k_f,I1)
@@ -522,10 +523,10 @@ base_current:
         F7 = F6 + F0                              ; di
         F6 = PASS F8
 
-; --- Funciones (las de la variante 8x: exp2, exp2x2, recip) --------------
+; --- Functions (the ones of the 8x variant: exp2, exp2x2, recip) ---------
 
-; exp2: F0 = y -> F0 = 2^y, y recortado a [exp_min, exp_max]; 2^n se suma
-; al exponente y 2^f sale de un polinomio de grado 4. Pisa R1-R3.
+; exp2: F0 = y -> F0 = 2^y, y clipped to [exp_min, exp_max]; 2^n is added
+; to the exponent and 2^f comes from a degree-4 polynomial. Clobbers R1-R3.
 exp2:
         R1 = DM(K_exp_min,I1)
         F0 = MAX(F0, F1), R1 = DM(K_exp_max,I1)
@@ -544,8 +545,8 @@ exp2:
         R1 = LSHIFT R1 BY 23
         R0 = R2 + R1
 
-; exp2x2: dos exp2 a la vez (Horner intercalado en multifunción). F0 = yA,
-; F1 = yB -> F0 = 2^yA, F1 = 2^yB. Pisa R2-R5, R8, R9 y R12-R14.
+; exp2x2: two exp2 at once (Horner interleaved in multifunction). F0 = yA,
+; F1 = yB -> F0 = 2^yA, F1 = 2^yB. Clobbers R2-R5, R8, R9 and R12-R14.
 exp2x2:
         R2 = DM(K_exp_min,I1)
         F0 = MAX(F0, F2), R3 = DM(K_exp_max,I1)
@@ -573,7 +574,7 @@ exp2x2:
         R1 = R1 + R14
         NOP
 
-; recip: 1/x para x > 0 (semilla mágica y 3 pasos de Newton). Pisa R1-R3.
+; recip: 1/x for x > 0 (magic seed and 3 Newton steps). Clobbers R1-R3.
 recip:
         R1 = 0x7EF311C3
         R1 = R1 - R0, R3 = DM(K_two,I1)

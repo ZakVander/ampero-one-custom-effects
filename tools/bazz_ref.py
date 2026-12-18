@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Genera la caracterización de ngspice del Bazz Fuss (fase 1).
+"""Generates the ngspice characterization of the Bazz Fuss (phase 1).
 
-Corre el circuito de effects/bazz-fuss/spice/bazz_fuss.cir con el
-macromodelo del MPSA13 y guarda:
-  ref/caracterizacion.json  punto de operación, curvas del dispositivo,
-                            respuesta en frecuencia, métricas de los senos
-                            y de la ráfaga
-  ref/ondas.npz             formas de onda a 44.1 kHz (senos y ráfaga)
+Runs the circuit in effects/bazz-fuss/spice/bazz_fuss.cir with the MPSA13
+macromodel and saves:
+  ref/characterization.json  operating point, device curves, frequency
+                            response, metrics of the sines and of the
+                            burst
+  ref/waves.npz             waveforms at 44.1 kHz (sines and burst)
 
-Es una referencia INFORMATIVA: las ecuaciones del modelo suponen un solo
-transistor equivalente y no se espera que coincidan (ver modelo.md).
+It is an INFORMATIVE reference: the model equations assume a single
+equivalent transistor and they are not expected to match (see model.md).
 
-Necesita ngspice y numpy (correr dentro del contenedor dsp_ubuntu).
-Uso:
-  bazz_ref.py                    caracterización completa con el MPSA13
-  bazz_ref.py --device 2N3904    solo punto de operación y curvas del
-                                 dispositivo (para bazz_fit.py), en
-                                 ref/caracterizacion_2n3904.json
+Needs ngspice and numpy (run inside the dsp_ubuntu container).
+Usage:
+  bazz_ref.py                    full characterization with the MPSA13
+  bazz_ref.py --device 2N3904    only operating point and device curves
+                                 (for bazz_fit.py), in
+                                 ref/characterization_2n3904.json
 """
 
 import concurrent.futures
@@ -33,25 +33,25 @@ SPICE_DIR = os.path.join(ROOT, "effects", "bazz-fuss", "spice")
 REF_DIR = os.path.join(SPICE_DIR, "ref")
 FS = 44100
 OS = 8
-# abstol=1e-15 atasca la ráfaga después del corte; abstol y vntol por
-# defecto con reltol=1e-6 dan lo mismo en los senos (< 1 mV).
+# abstol=1e-15 stalls the burst after the cutoff; default abstol and vntol
+# with reltol=1e-6 give the same on the sines (< 1 mV).
 OPTIONS = ".options reltol=1e-6 temp=27 tnom=27"
 
 SINE_FREQS = [100.0, 1000.0]
-SINE_AMPS = [0.1, 0.5]  # V en la entrada del pedal (antes de A)
+SINE_AMPS = [0.1, 0.5]  # V at the pedal input (before A)
 GAINS = [0.1, 1.0, 10.0]
 SINE_DUR = 0.2
 BURST = {"freq": 1000.0, "amp": 0.5, "gain": 10.0, "on": 0.1, "dur": 0.6}
 
 
 def _ngspice(deck, files):
-    """Corre ngspice en lote en un directorio temporal; devuelve los
-    archivos pedidos como arreglos de numpy."""
+    """Runs ngspice in batch mode in a temporary directory; returns the
+    requested files as numpy arrays."""
     if not shutil.which("ngspice"):
-        raise SystemExit("ngspice no está en el PATH (usar dsp_ubuntu)")
+        raise SystemExit("ngspice is not in PATH (use dsp_ubuntu)")
     with tempfile.TemporaryDirectory() as tmp:
         for name in ("bazz_fuss.cir", "mpsa13.sub", "2n3904.sub",
-                     "diodos.lib"):
+                     "diodes.lib"):
             if not os.path.exists(os.path.join(SPICE_DIR, name)):
                 continue
             shutil.copy(os.path.join(SPICE_DIR, name), tmp)
@@ -72,23 +72,23 @@ def _deck(source, control):
 
 
 def operating_point():
-    """Punto de operación de DC (C1 y C2 abiertos)."""
+    """DC operating point (C1 and C2 open)."""
     (d,) = _ngspice(_deck("VIN in 0 0",
                           "op\nwrdata op.txt v(b) v(c) i(VCC)"), ["op.txt"])
     vb, vc, ivcc = d[0, 1], d[0, 3], -d[0, 5]
     return {"vb": vb, "vc": vc, "i_r1": (9.0 - vc) / 10e3, "i_vcc": ivcc}
 
 
-# Dispositivos: archivo del subcircuito y barrido de V_BE para Ic(Vbe).
+# Devices: subcircuit file and V_BE sweep for Ic(Vbe).
 DEVICES = {"MPSA13": ("mpsa13.sub", "0.7 1.3 0.005"),
            "2N3904": ("2n3904.sub", "0.4 0.9 0.0025")}
 
 
 def device_operating_point(name):
-    """Punto de operación del circuito con otro transistor."""
+    """Operating point of the circuit with another transistor."""
     sub = DEVICES[name][0]
     deck = ("* Bazz Fuss, " + name + "\n.include " + sub +
-            "\n.include diodos.lib\n" + OPTIONS +
+            "\n.include diodes.lib\n" + OPTIONS +
             "\nVCC vcc 0 9\nVIN in 0 0\nC1 in b 2.2u\nD1 c b D1N914\n"
             "R1 vcc c 10k\nX1 c b 0 " + name + "\nC2 c a 0.1u\nRP a 0 100k"
             "\n.control\nop\nwrdata op.txt v(b) v(c) i(VCC)\n.endc\n.end\n")
@@ -98,7 +98,7 @@ def device_operating_point(name):
 
 
 def device_curves(name="MPSA13"):
-    """Ic(Vbe) a Vce = 5 V y saturación con R1 = 10 k a 9 V (M2)."""
+    """Ic(Vbe) at Vce = 5 V and saturation with R1 = 10 k at 9 V (M2)."""
     sub, sweep = DEVICES[name]
     dc = ("* Ic(Vbe)\n.include " + sub + "\n" + OPTIONS +
           "\nVC c 0 5\nVB b 0 1\nX1 c b 0 " + name + "\n.control\n"
@@ -118,7 +118,7 @@ def device_curves(name="MPSA13"):
 
 
 def ac_response():
-    """Respuesta de pequeña señal de v(a) / (A·Vi), de 10 Hz a 20 kHz."""
+    """Small-signal response of v(a) / (A·Vi), from 10 Hz to 20 kHz."""
     (d,) = _ngspice(_deck("VIN in 0 DC 0 AC 1",
                           "ac dec 20 10 20k\nwrdata ac.txt v(a)"),
                     ["ac.txt"])
@@ -129,7 +129,7 @@ def ac_response():
 
 
 def _tran(source, dur):
-    """Transitorio a FS·OS; devuelve (t, v(a), v(b), v(c))."""
+    """Transient at FS·OS; returns (t, v(a), v(b), v(c))."""
     step = 1.0 / (FS * OS)
     ctrl = (f"set interpolate\noption interp\ntran {step:.6e} {dur} 0 "
             f"{step:.6e}\nwrdata tr.txt v(a) v(b) v(c)")
@@ -140,8 +140,8 @@ def _tran(source, dur):
 
 
 def _harmonics(x, freq, rate, count=10):
-    """Amplitud (dB re 1 V) de los armónicos 1..count sobre un número entero
-    de períodos al final de x."""
+    """Amplitude (dB re 1 V) of harmonics 1..count over a whole number of
+    periods at the end of x."""
     periods = int(len(x) * freq / rate) // 2
     n = int(round(periods * rate / freq))
     seg = x[-n:] - np.mean(x[-n:])
@@ -167,10 +167,10 @@ def sine_case(freq, amp, gain):
 
 
 def burst_case():
-    """Ráfaga y silencio: corrimiento de la polarización (M6)."""
+    """Burst and silence: bias shift (M6)."""
     b = BURST
-    # Ventana suave (0.1 ms): la condición "time < t ? : " deja al
-    # simulador con pasos diminutos después del corte.
+    # Soft window (0.1 ms): the "time < t ? : " condition leaves the
+    # simulator with tiny steps after the cutoff.
     src = (f"BIN in 0 V = {b['gain'] * b['amp']}*sin(2*pi*{b['freq']}*time)"
            f"*(1 - 1/(1 + exp(-(time - {b['on']})/1e-4)))")
     _, va, vb, vc = _tran(src, b["dur"])
@@ -185,7 +185,7 @@ def burst_case():
 def main_device(name):
     out = {"device_name": name, "op": device_operating_point(name),
            "device": device_curves(name)}
-    path = os.path.join(REF_DIR, f"caracterizacion_{name.lower()}.json")
+    path = os.path.join(REF_DIR, f"characterization_{name.lower()}.json")
     with open(path, "w") as f:
         json.dump(out, f, indent=1)
     print(json.dumps(out["op"], indent=1))
@@ -211,9 +211,9 @@ def main():
     out = {"fs": FS, "op": res["op"], "device": res["device"],
            "ac": res["ac"], "sines": [m for m, _ in sine_res],
            "burst": res["burst"][0]}
-    with open(os.path.join(REF_DIR, "caracterizacion.json"), "w") as f:
+    with open(os.path.join(REF_DIR, "characterization.json"), "w") as f:
         json.dump(out, f, indent=1)
-    np.savez_compressed(os.path.join(REF_DIR, "ondas.npz"), **waves)
+    np.savez_compressed(os.path.join(REF_DIR, "waves.npz"), **waves)
     print(json.dumps(out["op"], indent=1))
 
 

@@ -1,7 +1,7 @@
-; Wave shaper en la casilla FX2: Sound Clone 5 (FX2, alg. 90).
+; Wave Shaper in the FX2 block.
 ;   python3 -B tools/sharc_patch.py firmware.bin FX2 90 \
-;       effects/wave-shaper/ws_fx2.asm -o salida.bin
-; Mismas direcciones que el gate en FX2 (zonas de la casilla).
+;       effects/wave-shaper/ws_fx2.asm -o output.bin
+; Same addresses as the gate in FX2 (the block's areas).
 
         .equ CODE_BASE, 0xAD7B7
         .equ PTRS_BASE, 0xB4000

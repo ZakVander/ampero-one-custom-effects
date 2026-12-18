@@ -1,185 +1,181 @@
-# Estudio: un efecto propio en una ranura de Sound Clone
+# Study: a custom effect in a Sound Clone slot
 
-Objetivo: agregar un efecto sin quitar ninguno de los efectos de fábrica,
-usando una de las ranuras de Sound Clone (FX1/FX2 86–90, AMP 79–83).
-Análisis estático del firmware V3.1 y del Ampero Editor V1.6.0 (2026-12-05);
-nada probado en el equipo.
+Goal: add an effect without removing any of the stock effects, by using one
+of the Sound Clone slots (FX1/FX2 86–90, AMP 79–83). Static analysis of
+firmware V3.1 and Ampero Editor V1.6.0 (2026-12-05); nothing tested on the
+device at the time of the analysis.
 
-## Conclusión
+> The current firmware no longer uses Sound Clone slots for effects (see
+> `slots.md`), but it still relies on the Sound Clone modules being
+> identical to free space for the custom DSP modules.
 
-**Es factible y el riesgo es moderado.** Para el firmware, una ranura de
-Sound Clone es casi un efecto normal: tiene 5 parámetros en las tablas de
-siempre y un módulo propio en el SHARC. Lo especial se reduce a tres cosas:
+## Conclusion
 
-1. el **nombre** sale del archivo de clon guardado en la flash;
-2. al elegirla, el ARM **envía al DSP los datos del clon** (8 KB);
-3. el **editor** tiene una pantalla propia para importar clones.
+**It is feasible and the risk is moderate.** For the firmware, a Sound
+Clone slot is almost a normal effect: it has 5 parameters in the usual
+tables and its own module on the SHARC. What is special comes down to three
+things:
 
-Ninguna de las tres impide poner otro módulo. Usar **Sound Clone 5** de FX
-(FX1 90 y FX2 90) cuesta **una de las 5 posiciones de clon de FX**. Las 5 de
-AMP (6–10) no se tocan.
+1. the **name** comes from the clone file stored in flash;
+2. when it is selected, the ARM **sends the clone data to the DSP** (8 KB);
+3. the **editor** has its own screen to import clones.
 
-## Las 10 posiciones de clon
+None of the three prevents putting another module there. Using **Sound
+Clone 5** of FX (FX1 90 and FX2 90) costs **one of the 5 FX clone
+positions**. The 5 AMP positions (6–10) are not touched.
 
-- En la flash, en `0x660000 + n · 0x2020` (`n` = 0–9): 32 bytes de nombre y
-  8 KB de datos (`FUN_000254e0` lee el nombre; `FlashDataProcess.c`).
-- **FX1 y FX2 comparten las posiciones 1–5:** la ranura `86 + k` de
-  cualquiera de los dos bloques usa la posición `k`. **AMP usa la 6–10:**
-  la ranura `79 + k` usa la posición `5 + k` (el código resta `0x4A`).
-- El editor borra una posición por SysEx (`FUN_0000b314`, llamada desde el
-  despachador `FUN_0002c18c`).
+## The 10 clone positions
+
+- In flash, at `0x660000 + n · 0x2020` (`n` = 0–9): 32 bytes of name and
+  8 KB of data (`FUN_000254e0` reads the name; `FlashDataProcess.c`).
+- **FX1 and FX2 share positions 1–5:** slot `86 + k` of either block uses
+  position `k`. **AMP uses 6–10:** slot `79 + k` uses position `5 + k` (the
+  code subtracts `0x4A`).
+- The editor erases a position over SysEx (`FUN_0000b314`, called from the
+  dispatcher `FUN_0002c18c`).
 
 ## ARM
 
-### Nombre del efecto (`FUN_00015a68`)
+### Effect name (`FUN_00015a68`)
 
-Despacha por tipo de bloque (tabla en `0x803657D8 + 0xCC`). Casos: FX1
+It dispatches by block type (table at `0x803657D8 + 0xCC`). Cases: FX1
 `0x15C28`, FX2 `0x15CE8`, AMP `0x15B24`.
 
 ```
-si algoritmo < 86 (AMP: < 79):  nombre = tabla de nombres [algoritmo]
-si no:
-    lee los 32 bytes de nombre de la posición de clon
-    si el primer byte es 0xFF (posición vacía):
-        nombre = "Sound Clone k"         (cadenas en la ITCM, junto al código)
-    si no:
-        nombre = el del archivo de clon  (bytes 0xFF → 0)
+if algorithm < 86 (AMP: < 79):  name = name table [algorithm]
+else:
+    read the 32 name bytes of the clone position
+    if the first byte is 0xFF (empty position):
+        name = "Sound Clone k"         (strings in the ITCM, next to the code)
+    else:
+        name = the one from the clone file  (bytes 0xFF → 0)
 ```
 
-Cadenas "Sound Clone 1…5" (16 bytes cada una): FX1 en `0x15C98`, FX2 en
-`0x15D5C`; AMP ("Sound Clone 6…10") en `0x15B98`.
+"Sound Clone 1…5" strings (16 bytes each): FX1 at `0x15C98`, FX2 at
+`0x15D5C`; AMP ("Sound Clone 6…10") at `0x15B98`.
 
-### Elegir el efecto o cargar un preset
+### Selecting the effect or loading a preset
 
-`FUN_00004b54` (elegir algoritmo), `FUN_00029234` (también llamada por el
-despachador SysEx) y `FUN_00023fb4` (cargar preset) hacen lo de siempre:
-guardar el algoritmo, preparar los parámetros y enviarlos al DSP. Además, si
-el algoritmo es ≥ 86 (FX) o ≥ 79 (AMP), llaman a `FUN_00029cf4`:
+`FUN_00004b54` (select algorithm), `FUN_00029234` (also called by the SysEx
+dispatcher) and `FUN_00023fb4` (load preset) do the usual work: store the
+algorithm, prepare the parameters and send them to the DSP. In addition, if
+the algorithm is ≥ 86 (FX) or ≥ 79 (AMP), they call `FUN_00029cf4`:
 
-- copia los 8 KB de datos de la posición de clon a un búfer, o ceros si la
-  posición está vacía;
-- si el efecto está encendido, los envía al DSP (`FUN_0000304c`, con
-  reintentos).
+- it copies the 8 KB of data of the clone position to a buffer, or zeros if
+  the position is empty;
+- if the effect is on, it sends them to the DSP (`FUN_0000304c`, with
+  retries).
 
-`FUN_00029234` repite el envío aunque el algoritmo no haya cambiado.
+`FUN_00029234` repeats the transmission even if the algorithm did not
+change.
 
-### Parámetros
+### Parameters
 
-Sin casos especiales: 5 parámetros (Gain, VOL, Bass, Middle, Treble) en la
-tabla plana de nombres, cantidad en `0x80366374` y máximo por defecto (100).
-Los nombres se cambian igual que los de Screamood (`arm_names.py`: punteros
-de FX1 y la rutina del caso FX2, que habría que extender a otro algoritmo).
+No special cases: 5 parameters (Gain, VOL, Bass, Middle, Treble) in the
+flat name table, count at `0x80366374` and default maximum (100). The names
+are changed the same way as Screamood's (`arm_names.py`: FX1 pointers and
+the FX2 case routine, which would have to be extended to another
+algorithm).
 
 ## DSP (SHARC)
 
-- Cada ranura tiene su propio módulo (`0x6B50` bytes, idéntico en las 5 de
-  cada bloque), con las mismas zonas de memoria que el resto de su bloque.
-  El gate ocupa 9172 bytes: cabe de sobra.
-- El programa base le pasa a `init` un segundo argumento `ctx = 0x200400`
-  (los datos del clon) en lugar de `0x200000`. Un módulo propio puede
-  ignorarlo.
-- Los 8 KB que envía el ARM no van a la zona del módulo.
+- Each slot has its own module (`0x6B50` bytes, identical in the 5 slots of
+  each block), with the same memory areas as the rest of its block. The gate
+  takes 9172 bytes: it fits easily.
+- The base program passes `init` a second argument `ctx = 0x200400` (the
+  clone data) instead of `0x200000`. A custom module can ignore it.
+- The 8 KB sent by the ARM do not go to the module area.
 
 ## Ampero Editor
 
-- `algorithm.xml`: "Sound Clone 1…5" son FX1/FX2 `Index` 86–90 con las 5
-  perillas. Se pueden renombrar como hicimos con Screamood.
-- El ejecutable tiene **lógica propia** para los clones, que no sale del
-  XML: el botón "Import Sound Clone File" (`.clo`, `.nam`, `.tone`), el
-  diálogo "Select a position to import your sound clone file", que arma la
-  lista de posiciones por bloque (FX1, FX2, AMP) con el prefijo
-  `"Sound Clone "`, y la imagen fija `/Sound Clone.png`.
-- Sin probar: si al renombrar la entrada 90 el editor la sigue tratando como
-  clon (imagen, botón de importar), y si el diálogo de importación sigue
-  ofreciendo la posición 5.
+- `algorithm.xml`: "Sound Clone 1…5" are FX1/FX2 `Index` 86–90 with the 5
+  knobs. They can be renamed as was done with Screamood.
+- The executable has **its own logic** for clones, which does not come from
+  the XML: the "Import Sound Clone File" button (`.clo`, `.nam`, `.tone`),
+  the "Select a position to import your sound clone file" dialog, which
+  builds the list of positions per block (FX1, FX2, AMP) with the prefix
+  `"Sound Clone "`, and the fixed image `/Sound Clone.png`.
+- Untested at the time: whether, after renaming entry 90, the editor still
+  treats it as a clone (image, import button), and whether the import
+  dialog still offers position 5.
 
-## Variante de prueba: copia del gate en Sound Clone 5
+## Test variant: copy of the gate in Sound Clone 5
 
-Implementada para validar la ranura con un módulo que ya funciona. Ya no
-está en las herramientas: la ranura la ocupa el wave shaper
-(`effects/wave-shaper/descripcion.md`). Se genera desde el commit
-`61eea8c`:
+Implemented to validate the slot with a module that already worked. It is
+no longer in the tools: the slot was later taken by the Wave Shaper (see
+`effects/wave-shaper/description.md`), and today no effect uses Sound Clone
+slots.
 
-```
-python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
-    --sound-clone5 -o work/patched/ampero_cfw_clone5.bin
-python3 -B tools/editor_xml.py work/editor/nsis/Resource/Ampero \
-    --sound-clone5 -o work/editor-asym-gate-clone5
-```
-
-- **DSP:** los mismos `gate_fx1.asm`/`gate_fx2.asm` en FX1 90 y FX2 90 (las
-  zonas de memoria son las de la casilla, no las del algoritmo). La imagen
-  conserva la cabecera `eh_ges` y el `FINAL_INIT` de Sound Clone: la
-  cabecera difiere de la de Screamood en una palabra (`0x10` en lugar de
-  `0x20`), de significado desconocido.
+- **DSP:** the same `gate_fx1.asm`/`gate_fx2.asm` in FX1 90 and FX2 90 (the
+  memory areas belong to the block, not to the algorithm). The image keeps
+  the Sound Clone `eh_ges` header and `FINAL_INIT`: the header differs from
+  Screamood's in one word (`0x10` instead of `0x20`), of unknown meaning.
 - **ARM:**
-  - nombre "Asym Gate 2" en las cadenas "Sound Clone 5" de FX1 y FX2;
-  - entradas de FX1 90 → las mismas cadenas que FX1 33;
-  - la rutina de FX2 acepta los algoritmos 4 y 90 (36 de los 40 bytes
-    libres):
+  - name "Asym Gate 2" in the "Sound Clone 5" strings of FX1 and FX2;
+  - FX1 90 entries → the same strings as FX1 33;
+  - the FX2 routine accepts algorithms 4 and 90 (36 of the 40 free bytes):
 
     ```
-    cmp r1,#4 ; beq tabla ; cmp r1,#90 ; bne 0x17700 ; tabla: adr ; ldr.w ; bx lr
+    cmp r1,#4 ; beq table ; cmp r1,#90 ; bne 0x17700 ; table: adr ; ldr.w ; bx lr
     ```
 
-  Verificado en el emulador de Ghidra (`EmuNames.java`, que ahora también
-  ejecuta a mano `pop {…, pc}`): de 2202 nombres solo cambian los de FX1 33
-  y 90 y FX2 4 y 90.
-- **Rango de los parámetros** (emulando `GetParaMaxVal`): en Sound Clone 5
-  los 5 van de 0 a 100. En Screamood, Fat y Air tienen máximo 1
-  (interruptores). Por eso Octave up y Aggressive se ven como **perillas**
-  en la ranura 90: el módulo las toma como apagadas en 0 y encendidas con
-  cualquier otro valor.
-- **Editor:** "Asym Gate 2" con 5 perillas, ayuda propia e imagen.
+  Verified in the Ghidra emulator (`EmuNames.java`, which now also executes
+  `pop {…, pc}` by hand): out of 2202 names only those of FX1 33 and 90 and
+  FX2 4 and 90 change.
+- **Parameter range** (emulating `GetParaMaxVal`): in Sound Clone 5 all 5
+  go from 0 to 100. In Screamood, Fat and Air have a maximum of 1
+  (switches). That is why Octave up and Aggressive showed up as **knobs** in
+  slot 90: the module treats them as off at 0 and on at any other value.
+- **Editor:** "Asym Gate 2" with 5 knobs, its own help text and image.
 
-### Qué probar
+### What to test
 
-1. Arranque normal; Asym Gate (Screamood) sigue funcionando en FX1 y FX2.
-2. En la lista de FX1 y FX2, "Sound Clone 5" se llama "Asym Gate 2" (con la
-   posición de clon 5 vacía) y sus parámetros tienen los nombres nuevos.
-3. Asym Gate 2 suena igual que Asym Gate; Octave up y Aggressive se
-   encienden con cualquier valor mayor que 0.
-4. Sound Clone 1–4 siguen funcionando, y también los clones de AMP.
-5. Editor: cómo se ve Asym Gate 2, si mantiene la imagen o el botón de
-   clon, y qué ofrece el diálogo de importación para la posición 5.
+1. Normal boot; Asym Gate (Screamood) still works in FX1 and FX2.
+2. In the FX1 and FX2 lists, "Sound Clone 5" is called "Asym Gate 2" (with
+   clone position 5 empty) and its parameters have the new names.
+3. Asym Gate 2 sounds the same as Asym Gate; Octave up and Aggressive turn
+   on with any value greater than 0.
+4. Sound Clone 1–4 still work, and so do the AMP clones.
+5. Editor: how Asym Gate 2 looks, whether it keeps the clone image or
+   button, and what the import dialog offers for position 5.
 
-### Resultado (2026-12-05)
+### Result (2026-12-05)
 
-`ampero_cfw_clone5.bin` (checksum `0xD8`) en la pedalera y
-`editor-asym-gate-clone5` en el editor:
+`ampero_cfw_clone5.bin` (checksum `0xD8`) on the pedal and
+`editor-asym-gate-clone5` in the editor:
 
-1. Arranque normal; Asym Gate sigue funcionando en FX1 y FX2. **Bien.**
-2. "Asym Gate 2" aparece en FX1 y FX2 con los nombres nuevos. **Bien.**
-3. Suena igual que Asym Gate. **Bien.**
-4. Sound Clone 1–4 y los clones de AMP siguen funcionando. **Bien.**
+1. Normal boot; Asym Gate still works in FX1 and FX2. **OK.**
+2. "Asym Gate 2" shows up in FX1 and FX2 with the new names. **OK.**
+3. It sounds the same as Asym Gate. **OK.**
+4. Sound Clone 1–4 and the AMP clones still work. **OK.**
 5. Editor:
-   - muestra la imagen (la copia de la de Screamood) y **sigue mostrando
-     el botón "Import Sound Clone File"**: esa lógica va por número de
-     ranura, en el ejecutable;
-   - el diálogo de importación **sigue ofreciendo la posición 5**;
-   - mover una perilla desde el editor la cambia en la pedalera.
+   - it shows the image (the copy of Screamood's) and **still shows the
+     "Import Sound Clone File" button**: that logic goes by slot number, in
+     the executable;
+   - the import dialog **still offers position 5**;
+   - moving a knob from the editor changes it on the pedal.
 
-Conclusión: **la ranura funciona** para un efecto propio. Lo único que queda
-abierto es que el editor permite importar un clon en la posición 5. Si se
-hace, la pantalla mostraría el nombre del clon (el sonido seguiría siendo el
-del módulo propio).
+Conclusion: **the slot works** for a custom effect. The only open issue is
+that the editor allows importing a clone into position 5. If that is done,
+the display would show the clone's name (the sound would still be the
+custom module's).
 
-## Plan propuesto (Sound Clone 5 de FX)
+## Proposed plan (FX Sound Clone 5)
 
-| Parte | Qué hacer | Herramienta |
+| Part | What to do | Tool |
 |---|---|---|
-| DSP | Módulo propio en FX1 90 y FX2 90 | `sharc_patch.py` (como el gate) |
-| ARM: parámetros | Nombres de FX1 90 y FX2 90 | `arm_names.py`, generalizado |
-| ARM: nombre del efecto | Cambiar la cadena "Sound Clone 5" de FX1 y FX2 (máx. 15 caracteres) | Edición en el lugar |
-| Editor | Renombrar la entrada `Index` 90 de FX1 y FX2 | `editor_xml.py`, generalizado |
+| DSP | Custom module in FX1 90 and FX2 90 | `sharc_patch.py` (like the gate) |
+| ARM: parameters | Names of FX1 90 and FX2 90 | `arm_names.py`, generalized |
+| ARM: effect name | Change the "Sound Clone 5" string of FX1 and FX2 (max. 15 characters) | In-place edit |
+| Editor | Rename the `Index` 90 entry of FX1 and FX2 | `editor_xml.py`, generalized |
 
-Lo que queda por decidir o probar:
+What remained to decide or test:
 
-- **Si se importa un clon en la posición 5**, la pantalla mostraría su
-  nombre en lugar del nuestro, aunque el sonido seguiría siendo el del
-  módulo propio. Se puede evitar con un desvío de código (como el de FX2)
-  que ignore el clon en la ranura 90, o simplemente no usar esa posición.
-- Los presets que tengan Sound Clone 5 pasarían a sonar con el efecto
-  nuevo.
-- Hay que probar en el editor cómo se ve la ranura renombrada y qué ofrece
-  el diálogo de importación.
+- **If a clone is imported into position 5**, the display would show its
+  name instead of ours, although the sound would still be the custom
+  module's. It can be avoided with a code detour (like the FX2 one) that
+  ignores the clone in slot 90, or simply by not using that position.
+- Presets that contain Sound Clone 5 would start sounding with the new
+  effect.
+- How the renamed slot looks in the editor and what the import dialog
+  offers had to be tested.

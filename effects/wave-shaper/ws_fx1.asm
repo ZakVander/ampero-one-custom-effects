@@ -1,8 +1,8 @@
-; Wave shaper en la casilla FX1: Sound Clone 5 (FX1, alg. 90).
+; Wave Shaper in the FX1 block.
 ;   python3 -B tools/sharc_patch.py firmware.bin FX1 90 \
-;       effects/wave-shaper/ws_fx1.asm -o salida.bin
-; Mismas direcciones que el gate en FX1: las zonas de memoria son las de la
-; casilla, no las del algoritmo (docs/sound-clone.md).
+;       effects/wave-shaper/ws_fx1.asm -o output.bin
+; Same addresses as the gate in FX1: the memory areas belong to the
+; block, not to the algorithm (docs/sound-clone.md).
 
         .equ CODE_BASE, 0xAC262
         .equ PTRS_BASE, 0xB2000

@@ -1,8 +1,8 @@
-; Fuzz Factory (modelo híbrido) en la casilla FX1: Sound Clone 4 (alg. 89).
+; Fuzz Factory (hybrid model) in the FX1 block.
 ;   python3 -B tools/fuzz_sharc_model.py --data effects/fuzz-factory/ff_data.inc
-;   python3 -B tools/build_firmware.py firmware.bin -o salida.bin --fuzz
-; Zonas de la casilla FX1 (docs/custom-effects.md): código de 48 bits, datos
-; internos en 0xC0000 (estado y constantes) y SDRAM en 0x840000 (tablas).
+;   python3 -B tools/build_firmware.py firmware.bin -o output.bin --fuzz
+; FX1 block areas (docs/custom-effects.md): 48-bit code, internal data
+; at 0xC0000 (state and constants) and SDRAM at 0x840000 (tables).
 
         .equ CODE_BASE, 0xAC262
         .equ PTRS_BASE, 0xB2000

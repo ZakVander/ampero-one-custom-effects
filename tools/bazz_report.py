@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Informe del modelo del Bazz Fuss contra ngspice (M1, M3-M6).
+"""Report of the Bazz Fuss model against ngspice (M1, M3-M6).
 
-Es informativo: las ecuaciones suponen un solo transistor equivalente y el
-macromodelo del MPSA13 tiene dos NPN y un diodo interno C-E, así que no se
-espera que coincidan. Los casos corren en paralelo (un proceso por caso).
+It is informative: the equations assume a single equivalent transistor and
+the MPSA13 macromodel has two NPNs and an internal C-E diode, so they are
+not expected to match. The cases run in parallel (one process per case).
 
-Uso:
+Usage:
   bazz_report.py
 """
 
@@ -18,15 +18,15 @@ import os
 import bazz_fuss_model as bm
 
 CHAR_PATH = os.path.join(bm.ROOT, "effects", "bazz-fuss", "spice", "ref",
-                         "caracterizacion.json")
+                         "characterization.json")
 FS = 44100 * 8
 AC_FREQS = [10, 20, 50, 100, 1000, 5000, 20000]
 BURST_MS = [0, 50, 99, 101, 105, 110, 120, 150, 300, 599]
 
 
 def harmonics_db(x, freq, rate, count=3):
-    """Amplitud (dB re 1 V) de los armónicos 1..count al final de x (mismo
-    criterio que bazz_ref._harmonics)."""
+    """Amplitude (dB re 1 V) of harmonics 1..count at the end of x (same
+    criterion as bazz_ref._harmonics)."""
     periods = int(len(x) * freq / rate) // 2
     n = int(round(periods * rate / freq))
     seg = x[-n:]
@@ -75,10 +75,10 @@ def run_burst(b):
 
 def report_static(ref, model):
     vb, vc = model.operating_point()
-    print("M1 punto de operación      modelo    ngspice")
+    print("M1 operating point         model     ngspice")
     print(f"   V_B [V]               {vb:9.4f} {ref['op']['vb']:9.4f}")
     print(f"   V_C [V]               {vc:9.4f} {ref['op']['vc']:9.4f}")
-    print("M3 pequeña señal [dB]      modelo    ngspice")
+    print("M3 small signal [dB]       model     ngspice")
     fr, mag = ref["ac"]["freq"], ref["ac"]["mag_db"]
     for f in AC_FREQS:
         k = min(range(len(fr)), key=lambda i: abs(fr[i] - f))
@@ -87,9 +87,9 @@ def report_static(ref, model):
 
 
 def report_sines(ref, results):
-    print("M4/M5 senos (modelo / ngspice)")
-    print("   f     amp  A    | rms V_A       | V_C mín       | V_C máx"
-          "       | V_B media     | H2 dBc        | H3 dBc        | iter")
+    print("M4/M5 sines (model / ngspice)")
+    print("   f     amp  A    | rms V_A       | V_C min       | V_C max"
+          "       | V_B mean      | H2 dBc        | H3 dBc        | iter")
     for s, r in zip(ref["sines"], results):
         cols = [(r[k], s[k2]) for k, k2 in
                 (("rms_a", "rms_a"), ("vc_min", "vc_min"),
@@ -111,7 +111,7 @@ def main():
         burst = burst.get()
     report_static(ref, bm.BazzFuss(FS))
     report_sines(ref, sines)
-    print("M6 ráfaga: V_C media por ms (modelo / ngspice)")
+    print("M6 burst: mean V_C per ms (model / ngspice)")
     for ms in BURST_MS:
         print(f"   {ms:4d} ms  {burst[ms]:7.3f} / "
               f"{ref['burst']['vc_mean_ms'][ms]:7.3f}")

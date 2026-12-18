@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Estudio de tiempo real del Tone Bender MK III (exploratorio).
+"""Real-time study of the Tone Bender MK III (exploratory).
 
-  alias : aliasing tras bajar a 44.1 kHz según el sobremuestreo, contra
-          la referencia a 32x (misma medida que el Bazz Fuss)
-  notas : lo mismo con notas pulsadas (8x y 16x)
-  semibanda : energía inarmónica a 8x con las medias bandas del módulo
-          (tb_sharc_model.STAGES), contra Kaiser a 8x y a 32x
-  semibanda4 : lo mismo con la etapa 1 en 2 iteraciones: 8x (3 medias
-          bandas, Q3 con Q3_ITERS) contra 4x (las 2 primeras, Q3 con
-          TB_ITERS4, por defecto 2), y Kaiser a 32x con Newton completo
+  alias : aliasing after going down to 44.1 kHz depending on the
+          oversampling, against the 32x reference (same measure as the
+          Bazz Fuss)
+  notes : the same with plucked notes (8x and 16x)
+  halfband : non-harmonic energy at 8x with the module's half-band
+          filters (tb_sharc_model.STAGES), against Kaiser at 8x and 32x
+  halfband4 : the same with stage 1 in 2 iterations: 8x (3 half-band
+          filters, Q3 with Q3_ITERS) against 4x (the first 2, Q3 with
+          TB_ITERS4, default 2), and Kaiser at 32x with full Newton
 
-Usa tb_model (float64) con filtros de Kaiser polifásicos para subir y
-bajar (los de bazz_rt_study). Casos en paralelo.
+Uses tb_model (float64) with polyphase Kaiser filters to go up and down
+(the ones from bazz_rt_study). Cases in parallel.
 
-Necesita numpy y scipy (contenedor dsp_ubuntu). Uso:
+Needs numpy and scipy (dsp_ubuntu container). Usage:
   tb_rt_study.py alias
 """
 
@@ -58,7 +59,7 @@ def study_alias():
              for os_ in (4, 8, 16)]
     with multiprocessing.Pool(os.cpu_count()) as pool:
         res = pool.map(case_alias, cases)
-    print("f0     amp   rf  tn   OS  err.arm  aliasing  inarm.circuito (dB)")
+    print("f0     amp   rf  tn   OS  err.harm aliasing  inharm.circuit (dB)")
     for (f0, a, rf, tn, os_), e_h, e_nh, own in res:
         print(f"{f0:6g} {a:5.2f} {rf:3g} {tn:4g} {os_:3d} {e_h:8.1f} "
               f"{e_nh:9.1f} {own:9.1f}")
@@ -78,7 +79,7 @@ def case_alias_pluck(args):
 
 
 def _halfband(x, rf, tn):
-    """8x con la cascada de medias bandas del módulo (float64)."""
+    """8x with the module's cascade of half-band filters (float64)."""
     m = tm.ToneBender(FS * OS_HB, rf, tn, 1.0, iters=2)
     cas = hb.Cascade(sm.STAGES, exact=True)
     return np.array([cas.down([m.step(u) for u in cas.up(v)]) for v in x])
@@ -95,12 +96,12 @@ OS_HB = 2 ** len(sm.STAGES)
 
 
 def case_halfband(args):
-    """Energía inarmónica de cada salida por separado (no depende del
-    retardo de los filtros, que con más etapas es fraccionario): medias
-    bandas a 8x, Kaiser a 8x (ambos con 2 iteraciones) y Kaiser a 32x con
-    Newton completo."""
+    """Non-harmonic energy of each output separately (it does not depend
+    on the filters' delay, which is fractional with more stages): half-band
+    filters at 8x, Kaiser at 8x (both with 2 iterations) and Kaiser at 32x
+    with full Newton."""
     kind, f0, amp, rf, tn = args
-    if kind == "seno":
+    if kind == "sine":
         x = amp * np.sin(2 * np.pi * f0 * np.arange(int(0.15 * FS)) / FS)
         tail, f = int(0.1 * FS), f0
     else:
@@ -112,25 +113,25 @@ def case_halfband(args):
 
 
 def study_halfband():
-    cases = [("seno", f0, a, rf, tn) for f0 in (1000.0, 2500.0)
+    cases = [("sine", f0, a, rf, tn) for f0 in (1000.0, 2500.0)
              for a in (0.03, 0.3) for rf in (0.0, 1.0) for tn in (0.0, 0.5)]
-    cases += [("nota", f, 0.0, rf, tn) for f in (82.4, 196.0, 329.6, 659.3)
+    cases += [("note", f, 0.0, rf, tn) for f in (82.4, 196.0, 329.6, 659.3)
               for rf in (0.0, 1.0) for tn in (0.0, 0.5)]
     with multiprocessing.Pool(os.cpu_count()) as pool:
         res = pool.map(case_halfband, cases)
-    print("caso    f0     amp  rf  tn  inarmónico: semibanda 8x  Kaiser 8x  "
+    print("case    f0     amp  rf  tn  non-harmonic: halfband 8x  Kaiser 8x  "
           "Kaiser 32x (dB)")
     for (kind, f0, a, rf, tn), (h, k, r) in res:
         print(f"{kind:5s} {f0:7.1f} {a:5.2f} {rf:3g} {tn:4g} {h:13.1f} "
               f"{k:10.1f} {r:11.1f}")
 
 
-ITERS4 = int(os.environ.get("TB_ITERS4", "2"))   # iteraciones de Q3 a 4x
+ITERS4 = int(os.environ.get("TB_ITERS4", "2"))   # Q3 iterations at 4x
 
 
 def _halfband_rt(x, rf, tn, stages, iters):
-    """Con las medias bandas `stages` (2**len de sobremuestreo), 2
-    iteraciones en la etapa 1 e `iters` en Q3."""
+    """With the half-band filters `stages` (2**len oversampling), 2
+    iterations in stage 1 and `iters` in Q3."""
     m = tm.ToneBender(FS * 2 ** len(stages), rf, tn, 1.0, iters=iters)
     m.iters1 = 2
     cas = hb.Cascade(stages, exact=True)
@@ -139,7 +140,7 @@ def _halfband_rt(x, rf, tn, stages, iters):
 
 def case_halfband4(args):
     kind, f0, amp, rf, tn = args
-    if kind == "seno":
+    if kind == "sine":
         x = amp * np.sin(2 * np.pi * f0 * np.arange(int(0.15 * FS)) / FS)
         tail, f = int(0.1 * FS), f0
     else:
@@ -154,14 +155,14 @@ def case_halfband4(args):
 
 
 def study_halfband4():
-    cases = [("seno", f0, a, rf, tn) for f0 in (1000.0, 2500.0)
+    cases = [("sine", f0, a, rf, tn) for f0 in (1000.0, 2500.0)
              for a in (0.03, 0.3) for rf in (0.0, 1.0) for tn in (0.0, 0.5)]
-    cases += [("nota", f, 0.0, rf, tn) for f in (82.4, 196.0, 329.6, 659.3)
+    cases += [("note", f, 0.0, rf, tn) for f in (82.4, 196.0, 329.6, 659.3)
               for rf in (0.0, 1.0) for tn in (0.0, 0.5)]
     with multiprocessing.Pool(os.cpu_count()) as pool:
         res = pool.map(case_halfband4, cases)
-    print("caso    f0     amp  rf  tn  inarmónico: 8x    4x  Kaiser 32x (dB)"
-          "  nivel 4x-8x")
+    print("case    f0     amp  rf  tn  non-harmonic: 8x    4x  Kaiser 32x (dB)"
+          "  level 4x-8x")
     for (kind, f0, a, rf, tn), (h8, h4, r), dl in res:
         print(f"{kind:5s} {f0:7.1f} {a:5.2f} {rf:3g} {tn:4g} {h8:13.1f} "
               f"{h4:6.1f} {r:11.1f} {dl:+10.2f}")
@@ -172,7 +173,7 @@ def study_alias_pluck():
              for rf in (0.0, 1.0) for tn in (0.0, 0.5) for o in (8, 16)]
     with multiprocessing.Pool(os.cpu_count()) as pool:
         res = pool.map(case_alias_pluck, cases)
-    print("nota    rf  tn  aliasing 8x  16x   inarm.circuito (dB)")
+    print("note    rf  tn  aliasing 8x  16x   non-harm. circuit (dB)")
     for k in range(0, len(res), 2):
         (f, rf, tn, _), a8, own = res[k]
         a16 = res[k + 1][1]
@@ -181,6 +182,6 @@ def study_alias_pluck():
 
 if __name__ == "__main__":
     sys.setrecursionlimit(10000)
-    {"alias": study_alias, "notas": study_alias_pluck,
-     "semibanda": study_halfband,
-     "semibanda4": study_halfband4}[sys.argv[1]]()
+    {"alias": study_alias, "notes": study_alias_pluck,
+     "halfband": study_halfband,
+     "halfband4": study_halfband4}[sys.argv[1]]()

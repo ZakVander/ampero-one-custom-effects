@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Desensamblador mínimo de SHARC (ADSP-214xx: ISA de 48 bits y VISA).
+"""Minimal SHARC disassembler (ADSP-214xx: 48-bit ISA and VISA).
 
-Basado en el "SHARC Processor Programming Reference" (ADSP-2136x/2137x/214xx,
-rev. 2.4), capítulos 10 (opcodes) y 12 (cómputo). Las palabras de 48 bits se
-leen en little-endian (6 bytes por instrucción), como aparecen en el firmware
-de la Ampero One. Los bloques INIT_L16 se decodifican como VISA (unidades de
-16 bits; instrucciones de 16, 32 o 48 bits).
+Based on the "SHARC Processor Programming Reference" (ADSP-2136x/2137x/
+214xx, rev. 2.4), chapters 10 (opcodes) and 12 (compute). The 48-bit words
+are read in little-endian (6 bytes per instruction), as they appear in the
+Ampero One firmware. The INIT_L16 blocks are decoded as VISA (16-bit
+units; 16, 32 or 48-bit instructions).
 
-Uso:
-  sharc_disasm.py firmware.bin --module TIPO NUM [--no-kernel]
+Usage:
+  sharc_disasm.py firmware.bin --module TYPE NUM [--no-kernel]
   sharc_disasm.py firmware.bin --core [--no-kernel]
-  sharc_disasm.py archivo.bin --offset 0x1E --count 100 [--base ...]
+  sharc_disasm.py file.bin --offset 0x1E --count 100 [--base ...]
 """
 
 import argparse
 import struct
 import sys
 
-# --- Registros -------------------------------------------------------------
+# --- Registers -------------------------------------------------------------
 
 _SREG = ["USTAT1", "USTAT2", "MODE1", "MMASK", "MODE2", "FLAGS", "ASTATX",
          "ASTATY", "STKYX", "STKYY", "IRPTL", "IMASK", "IMASKP", "LRPTL",
@@ -36,7 +36,7 @@ TERM = COND[:15] + ["LCE"] + COND[16:31] + ["FOREVER"]
 
 
 def ureg(code):
-    """Nombre de un registro universal (código de 7 bits)."""
+    """Name of a universal register (7-bit code)."""
     grp, n = code >> 4, code & 0xF
     if grp < 6:
         return f"{_GROUPS[grp]}{n}"
@@ -55,7 +55,7 @@ def cond_prefix(c):
     return "" if c == 31 else f"IF {COND[c]} "
 
 
-# --- Campo de cómputo (23 bits) --------------------------------------------
+# --- Compute field (23 bits) -----------------------------------------------
 
 _ALU = {
     0x01: "R{n} = R{x} + R{y}", 0x02: "R{n} = R{x} - R{y}",
@@ -100,7 +100,7 @@ _SHIFT = {
     0x70: "R{n} = BFFWRP",
 }
 
-_MF = {  # Multifunción multiplicador + ALU (bits 21-16)
+_MF = {  # Multiplier + ALU multifunction (bits 21-16)
     0x04: ("R{m} = R{xm} * R{ym} (SSFR)", "R{a} = R{xa} + R{ya}"),
     0x05: ("R{m} = R{xm} * R{ym} (SSFR)", "R{a} = R{xa} - R{ya}"),
     0x06: ("R{m} = R{xm} * R{ym} (SSFR)", "R{a} = (R{xa} + R{ya})/2"),
@@ -130,12 +130,12 @@ _MR = {0: "MR0F", 1: "MR1F", 2: "MR2F", 4: "MR0B", 5: "MR1B", 6: "MR2B"}
 
 
 def _mul(op, n, x, y):
-    """Operaciones del multiplicador (CU = 01)."""
+    """Multiplier operations (CU = 01)."""
     if op == 0x30:
         return f"F{n} = F{x} * F{y}"
     kind, ys, xs, frac = op >> 6, (op >> 5) & 1, (op >> 4) & 1, (op >> 3) & 1
     dst, rnd = (op >> 1) & 3, op & 1
-    if kind == 0:  # SAT / RND / borrado
+    if kind == 0:  # SAT / RND / clear
         acc = "MRB" if dst & 1 else "MRF"
         out = acc if dst & 2 else f"R{n}"
         if (op >> 4) == 0:
@@ -159,7 +159,7 @@ def _mul(op, n, x, y):
 
 
 def _multifunc(c):
-    """Cómputo con bit 22 = 1 (multifunción o movimiento de MR)."""
+    """Compute with bit 22 = 1 (multifunction or MR move)."""
     if bits(c, 22, 17) == 0b100000:  # Rn <-> MRxF/B
         mr = _MR.get(bits(c, 15, 12), "MR?")
         r = f"R{bits(c, 11, 8)}"
@@ -167,7 +167,7 @@ def _multifunc(c):
     sel = bits(c, 21, 20)
     xm, ym, xa, ya = bits(c, 7, 6), 4 + bits(c, 5, 4), 8 + bits(c, 3, 2), \
         12 + bits(c, 1, 0)
-    if sel in (2, 3):  # multiplicador + ALU doble
+    if sel in (2, 3):  # multiplier + dual ALU
         s, m, a = bits(c, 19, 16), bits(c, 15, 12), bits(c, 11, 8)
         r = "F" if sel == 3 else "R"
         mul = f"{r}{m} = {r}{xm} * {r}{ym}" + ("" if r == "F" else " (SSFR)")
@@ -182,14 +182,14 @@ def _multifunc(c):
 
 
 def compute(c):
-    """Texto del campo de cómputo de 23 bits ('' si es NOP)."""
+    """Text of the 23-bit compute field ('' if it is a NOP)."""
     if c == 0:
         return ""
     if c >> 22:
         return _multifunc(c)
     cu, op = bits(c, 21, 20), bits(c, 19, 12)
     n, x, y = bits(c, 11, 8), bits(c, 7, 4), bits(c, 3, 0)
-    if cu == 0 and (op >> 4) in (0x7, 0xF):  # ALU doble
+    if cu == 0 and (op >> 4) in (0x7, 0xF):  # dual ALU
         r = "F" if op >> 7 else "R"
         return (f"{r}{n} = {r}{x} + {r}{y}, "
                 f"{r}{bits(c, 15, 12)} = {r}{x} - {r}{y}")
@@ -206,12 +206,12 @@ def compute(c):
     return f"?COMP 0x{c:06X}"
 
 
-SHIFT_FIELD_OPS = (0x44, 0x4C, 0x64, 0x6C, 0x40, 0x48)  # inmediato pos:len
-SHIFT_WIDE_OPS = (0x74, 0x50, 0x58)  # inmediato de 12 bits sin signo
+SHIFT_FIELD_OPS = (0x44, 0x4C, 0x64, 0x6C, 0x40, 0x48)  # pos:len immediate
+SHIFT_WIDE_OPS = (0x74, 0x50, 0x58)  # unsigned 12-bit immediate
 
 
 def shift_imm(c, dataex):
-    """Campo SHIFTIM del tipo 6 (shift inmediato)."""
+    """SHIFTIM field of type 6 (immediate shift)."""
     op = bits(c, 21, 16) << 2
     data, n, x = bits(c, 15, 8), bits(c, 7, 4), bits(c, 3, 0)
     t = _SHIFT.get(op)
@@ -227,7 +227,7 @@ def shift_imm(c, dataex):
     return t.format(n=n, x=x, y=y)
 
 
-# --- Tipos de instrucción --------------------------------------------------
+# --- Instruction types -----------------------------------------------------
 
 def _join(*parts):
     return ", ".join(p for p in parts if p)
@@ -238,7 +238,7 @@ def _mem(g, i, m, u):
     return f"{space}(I{i},M{m})" if u else f"{space}(M{m},I{i})"
 
 
-def _t1(w):  # cómputo + doble movimiento
+def _t1(w):  # compute + double move
     dmd, dmi, dmm = bits(w, 44, 44), bits(w, 43, 41), bits(w, 40, 38)
     pmd, dmr = bits(w, 37, 37), bits(w, 36, 33)
     pmi, pmm, pmr = 8 + bits(w, 32, 30), 8 + bits(w, 29, 27), bits(w, 26, 23)
@@ -249,7 +249,7 @@ def _t1(w):  # cómputo + doble movimiento
     return _join(compute(bits(w, 22, 0)), dm, pm)
 
 
-def _t3(w):  # cómputo + movimiento ureg <-> memoria
+def _t3(w):  # compute + ureg <-> memory move
     u, i, m, c = bits(w, 44, 44), bits(w, 43, 41), bits(w, 40, 38), \
         bits(w, 37, 33)
     g, d, lw, r = bits(w, 32, 32), bits(w, 31, 31), bits(w, 30, 30), \
@@ -260,7 +260,7 @@ def _t3(w):  # cómputo + movimiento ureg <-> memoria
     return cond_prefix(c) + _join(compute(bits(w, 22, 0)), mv)
 
 
-def _t4(w):  # cómputo + movimiento con modificador inmediato de 6 bits
+def _t4(w):  # compute + move with a 6-bit immediate modifier
     i, g, d, u = bits(w, 43, 41), bits(w, 40, 40), bits(w, 39, 39), \
         bits(w, 38, 38)
     c, data, r = bits(w, 37, 33), sext(bits(w, 32, 27), 6), bits(w, 26, 23)
@@ -280,7 +280,7 @@ def _t5(w):  # ureg = ureg
     return cond_prefix(c) + _join(compute(bits(w, 22, 0)), mv)
 
 
-def _t6(w):  # shift inmediato + movimiento
+def _t6(w):  # immediate shift + move
     i, m, c = bits(w, 43, 41), bits(w, 40, 38), bits(w, 37, 33)
     g, d, dataex, r = bits(w, 32, 32), bits(w, 31, 31), bits(w, 30, 27), \
         bits(w, 26, 23)
@@ -289,7 +289,7 @@ def _t6(w):  # shift inmediato + movimiento
     return cond_prefix(c) + _join(shift_imm(bits(w, 22, 0), dataex), mv)
 
 
-def _t10(w, pc, rel):  # salto + else cómputo + movimiento
+def _t10(w, pc, rel):  # jump + else compute + move
     d, dmi, dmm = bits(w, 44, 44), bits(w, 43, 41), bits(w, 40, 38)
     c, r = bits(w, 37, 33), bits(w, 26, 23)
     if rel:
@@ -339,9 +339,9 @@ def _t11(w, rti):
 
 
 def _group0(w, pc):
-    """Instrucciones con bits 47-45 = 000."""
+    """Instructions with bits 47-45 = 000."""
     op = bits(w, 44, 40)
-    if op >> 2 == 0b100:  # tipo 14: ureg <-> DM/PM(addr32)
+    if op >> 2 == 0b100:  # type 14: ureg <-> DM/PM(addr32)
         g, d, lw, r = bits(w, 41, 41), bits(w, 40, 40), bits(w, 39, 39), \
             bits(w, 38, 32)
         mem = f"{'PM' if g else 'DM'}(0x{bits(w, 31, 0):X})"
@@ -360,7 +360,7 @@ def _group0(w, pc):
         return cond_prefix(bits(w, 37, 33)) + shift_imm(bits(w, 22, 0),
                                                         bits(w, 30, 27))
     if op == 0x04:
-        if bits(w, 26, 24):  # Id = MODIFY(Is,M) del 214xx: sin confirmar
+        if bits(w, 26, 24):  # 214xx Id = MODIFY(Is,M): unconfirmed
             return f"?0x{w:012X}"
         g, i, m = bits(w, 38, 38), bits(w, 32, 30), bits(w, 29, 27)
         mod = f"MODIFY(I{i + 8 * g},M{m + 8 * g})"
@@ -397,7 +397,7 @@ def _group0b(w, op):
         sreg = _SREG[s] if s < len(_SREG) else f"?SREG{s}"
         return f"{bop} {sreg} 0x{bits(w, 31, 0):X}"
     if op == 0x16:
-        if bits(w, 37, 35):  # Id = MODIFY(Is,dato) del 214xx: sin confirmar
+        if bits(w, 37, 35):  # 214xx Id = MODIFY(Is,data): unconfirmed
             return f"?0x{w:012X}"
         g, i = bits(w, 38, 38), bits(w, 34, 32)
         name = "BITREV" if bits(w, 39, 39) else "MODIFY"
@@ -414,7 +414,7 @@ def _group0b(w, op):
 
 
 def decode(w, pc):
-    """Texto de una instrucción de 48 bits en la dirección pc."""
+    """Text of a 48-bit instruction at address pc."""
     top = bits(w, 47, 45)
     if top == 0:
         return _group0(w, pc)
@@ -425,12 +425,12 @@ def decode(w, pc):
     if top == 3:
         return _t5(w) if bits(w, 44, 44) else _t4(w)
     if top == 4:
-        if bits(w, 44, 44):  # tipo 16: DM(Ia,Mb) = data32
+        if bits(w, 44, 44):  # type 16: DM(Ia,Mb) = data32
             g, i, m = bits(w, 37, 37), bits(w, 43, 41), bits(w, 40, 38)
             return (f"{_mem(g, i + 8 * g, m + 8 * g, 1)} = "
                     f"0x{bits(w, 31, 0):X}")
         return _t6(w)
-    if top == 5:  # tipo 15: ureg <-> DM(data32, Ia)
+    if top == 5:  # type 15: ureg <-> DM(data32, Ia)
         g, i, d, lw, r = bits(w, 44, 44), bits(w, 43, 41), bits(w, 40, 40), \
             bits(w, 39, 39), bits(w, 38, 32)
         mem = f"{'PM' if g else 'DM'}(0x{bits(w, 31, 0):X},I{i + 8 * g})"
@@ -440,11 +440,11 @@ def decode(w, pc):
     return _t10(w, pc, top == 7)
 
 
-# --- VISA (espacio de palabra corta: instrucciones de 16, 32 o 48 bits) ----
+# --- VISA (short word space: 16, 32 or 48-bit instructions) ----------------
 #
-# La primera unidad de 16 bits contiene los bits 47-32 de la instrucción. Las
-# formas de 32 bits ("b") son las de 48 sin el campo de cómputo y llevan
-# 0111111 en los bits 22-16. Las de 16 bits ("c") tienen marcas propias.
+# The first 16-bit unit holds bits 47-32 of the instruction. The 32-bit
+# forms ("b") are the 48-bit ones without the compute field and carry
+# 0111111 in bits 22-16. The 16-bit ones ("c") have their own marks.
 
 _SHORT = ["R{n} = R{n} + R{x}", "R{n} = R{n} - R{x}", "R{n} = PASS R{x}",
           "COMP(R{n}, R{x})", "R{n} = NOT R{x}", "R{n} = R{x} + 1",
@@ -452,11 +452,11 @@ _SHORT = ["R{n} = R{n} + R{x}", "R{n} = R{n} - R{x}", "R{n} = PASS R{x}",
           "F{n} = F{n} - F{x}", "F{n} = FLOAT R{x}", "COMP(F{n}, F{x})",
           "R{n} = R{n} AND R{x}", "R{n} = R{n} OR R{x}",
           "R{n} = R{n} XOR R{x}", "F{n} = F{n} * F{x}"]
-_B_MARK = 0x3F  # bits 22-16 de una forma de 32 bits
+_B_MARK = 0x3F  # bits 22-16 of a 32-bit form
 
 
 def _visa16(p0):
-    """Instrucción de 16 bits, o None si no lo es."""
+    """16-bit instruction, or None if it is not one."""
     w = p0 << 32
     if p0 >> 12 == 0b1100:  # 2c
         return _SHORT[bits(p0, 11, 8)].format(n=bits(p0, 7, 4),
@@ -482,7 +482,7 @@ def _visa16(p0):
 
 
 def _visa32(p0, p1, pc):
-    """Instrucción de 32 bits, o None si no lo es."""
+    """32-bit instruction, or None if it is not one."""
     w = (p0 << 32) | (p1 << 16)
     top, op = bits(w, 47, 45), bits(w, 44, 40)
     if p0 >> 12 == 0b1001:
@@ -498,7 +498,7 @@ def _visa32(p0, p1, pc):
             m, g = bits(w, 40, 38), bits(w, 37, 37)
             return (f"{_mem(g, i + 8 * g, m + 8 * g, 1)} = "
                     f"0x{bits(w, 31, 16):X}")
-        return None  # sub = 000: tipo 16a de 48 bits (DM(Ia,Mb) = data32)
+        return None  # sub = 000: 48-bit type 16a (DM(Ia,Mb) = data32)
     if top == 0 and op == 0x01 and bits(w, 39, 39):  # 2b
         return compute(bits(w, 38, 16)) or "NOP"
     if top == 0 and op == 0x0F and bits(w, 39, 39):  # 17b
@@ -511,7 +511,7 @@ def _visa32(p0, p1, pc):
 
 
 def disassemble_visa(parcels, base):
-    """Desensambla una lista de unidades de 16 bits desde la dirección base."""
+    """Disassembles a list of 16-bit units from the base address."""
     k = 0
     while k < len(parcels):
         pc, p0 = base + k, parcels[k]
@@ -536,24 +536,24 @@ TYPES = ["FX1", "FX2", "AMP", "NR", "CAB", "EQ", "FX3", "DLY", "RVB"]
 
 
 def library_span(fw):
-    """(offset absoluto, tamaño) del bloque 2 (biblioteca de módulos), según
-    la cabecera de la sección SHARC."""
+    """(absolute offset, size) of block 2 (module library), from the
+    SHARC section header."""
     start, size = struct.unpack_from("<2I", fw, SEC2_OFFSET + 8)
     return SEC2_OFFSET + start, size
 
 
 def library_sum(fw):
-    """Suma de 32 bits de los bytes de la biblioteca después de su primera
-    palabra. Esa palabra (0x0E5DEAD7 en V3.1) no es una firma: el programa
-    base la compara con esta suma al arrancar y, si no coincide, reintenta
-    la carga para siempre (0x124C45-0x124E1A)."""
+    """32-bit sum of the library bytes after its first word. That word
+    (0x0E5DEAD7 in V3.1) is not a signature: the base program compares it
+    with this sum at boot and, if it does not match, retries the load
+    forever (0x124C45-0x124E1A)."""
     start, size = library_span(fw)
     return sum(fw[start + 4:start + size]) & 0xFFFFFFFF
 
 
 def module_entries(fw):
-    """Por tipo, lista de (posición de la entrada en la tabla, offset
-    absoluto del módulo, tamaño)."""
+    """Per type, list of (position of the entry in the table, absolute
+    offset of the module, size)."""
     base, _ = library_span(fw)
     pos, tables = base + 4, []
     for _ in TYPES:
@@ -569,7 +569,7 @@ def module_entries(fw):
 
 
 def module_table(fw):
-    """Lista por tipo de (offset absoluto, tamaño) de cada módulo."""
+    """Per-type list of (absolute offset, size) of each module."""
     return [[(o, s) for _, o, s in tab] for tab in module_entries(fw)]
 
 
@@ -580,11 +580,11 @@ def disassemble(data, base):
         print(f"{pc:06X}  {w:012X}  {decode(w, pc)}")
 
 
-# --- Imagen de arranque (.ldr) de cada módulo ------------------------------
+# --- Boot image (.ldr) of each module --------------------------------------
 #
-# Núcleo de 256 instrucciones (0x600 bytes, se carga en 0x8C000) y luego
-# bloques con cabecera de 3 palabras de 32 bits: etiqueta, cantidad,
-# dirección. FINAL_INIT (0) trae otras 256 instrucciones para 0x8C000.
+# 256-instruction kernel (0x600 bytes, loaded at 0x8C000) and then blocks
+# with a header of 3 32-bit words: tag, count, address. FINAL_INIT (0)
+# carries another 256 instructions for 0x8C000.
 
 KERNEL_SIZE = 0x600
 TAGS = {0: ("FINAL_INIT", 6), 1: ("ZERO_LDATA", 0), 2: ("ZERO_L48", 0),
@@ -593,18 +593,18 @@ TAGS = {0: ("FINAL_INIT", 6), 1: ("ZERO_LDATA", 0), 2: ("ZERO_L48", 0),
 
 
 def ldr_blocks(fw, start, size):
-    """Lista de (etiqueta, cantidad, dirección, offset de datos, bytes)."""
+    """List of (tag, count, address, data offset, bytes)."""
     pos, end, out = start + KERNEL_SIZE, start + size, []
     while pos + 12 <= end:
         tag, cnt, addr = struct.unpack_from("<3I", fw, pos)
         pos += 12
         if tag not in TAGS:
-            sys.exit(f"etiqueta desconocida 0x{tag:X} en 0x{pos - 12:X}")
+            sys.exit(f"unknown tag 0x{tag:X} at 0x{pos - 12:X}")
         if tag == 0:
             out.append((0, 256, 0x8C000, pos, KERNEL_SIZE))
             break
         length = TAGS[tag][1] * cnt
-        if tag == 5 and cnt % 2:  # INIT_L48 se rellena a pares
+        if tag == 5 and cnt % 2:  # INIT_L48 is padded to pairs
             length += 6
         length += -length % 4
         out.append((tag, cnt, addr, pos, length))
@@ -613,16 +613,16 @@ def ldr_blocks(fw, start, size):
 
 
 def show_module(fw, start, size, code_only):
-    print(f"; núcleo de arranque (0x8C000)")
+    print(f"; boot kernel (0x8C000)")
     if not code_only:
         disassemble(fw[start:start + KERNEL_SIZE], 0x8C000)
     for tag, cnt, addr, pos, length in ldr_blocks(fw, start, size):
         name = TAGS[tag][0]
-        print(f"; {name}: {cnt} palabras en 0x{addr:X} "
-              f"(módulo+0x{pos - start:X})")
+        print(f"; {name}: {cnt} words at 0x{addr:X} "
+              f"(module+0x{pos - start:X})")
         if tag in (0, 5):
             disassemble(fw[pos:pos + 6 * cnt], addr)
-        elif tag == 3:  # puede ser código VISA o datos de 16 bits
+        elif tag == 3:  # may be VISA code or 16-bit data
             parcels = struct.unpack_from(f"<{cnt}H", fw, pos)
             disassemble_visa(list(parcels), addr)
 
@@ -631,8 +631,8 @@ _BITREV = bytes(int(f"{b:08b}"[::-1], 2) for b in range(256))
 
 
 def core_image(fw):
-    """Bloque 1 de la sección SHARC (programa base), con los bits de cada
-    byte ya invertidos para que tenga el mismo formato que los módulos."""
+    """Block 1 of the SHARC section (base program), with the bits of each
+    byte already reversed so it has the same format as the modules."""
     start = SEC2_OFFSET + 0x10
     size = struct.unpack_from("<I", fw, SEC2_OFFSET + 4)[0]
     return fw[start:start + size].translate(_BITREV)
@@ -642,14 +642,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("file")
-    ap.add_argument("--module", nargs=2, metavar=("TIPO", "NUM"))
+    ap.add_argument("--module", nargs=2, metavar=("TYPE", "NUM"))
     ap.add_argument("--offset", type=lambda s: int(s, 0), default=0)
     ap.add_argument("--count", type=int, default=None)
     ap.add_argument("--base", type=lambda s: int(s, 0), default=0)
     ap.add_argument("--core", action="store_true",
-                    help="desensambla el programa base (bloque 1)")
+                    help="disassembles the base program (block 1)")
     ap.add_argument("--no-kernel", action="store_true",
-                    help="con --module/--core, omite el núcleo de arranque")
+                    help="with --module/--core, omits the boot kernel")
     a = ap.parse_args()
     with open(a.file, "rb") as f:
         fw = f.read()

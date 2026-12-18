@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Caracterización de ngspice del Tone Bender MK III (fase 1).
+"""ngspice characterization of the Tone Bender MK III (phase 1).
 
-Corre effects/tone-bender/spice/tone_bender.cir (OC44 de Holmes et al.,
-Q3 con más fuga) y guarda:
-  ref/caracterizacion.json  punto de operación, respuesta de pequeña
-                            señal, métricas de senos, notas y ráfaga
-  ref/ondas.npz             formas de onda a 44.1 kHz (salida y nodos
-                            internos c12, b3, c3)
+Runs effects/tone-bender/spice/tone_bender.cir (OC44 from Holmes et al.,
+Q3 with more leakage) and saves:
+  ref/characterization.json  operating point, small-signal response,
+                            metrics of sines, notes and burst
+  ref/waves.npz             waveforms at 44.1 kHz (output and internal
+                            nodes c12, b3, c3)
 
-Perillas en el circuito (0..1): rf = fracción del pot Fuzz en serie
-(0 = máximo fuzz), tn = cursor de Tone (0 = agudos, 1 = graves), vr =
-fracción de Volume en la pata inferior. Entrada en voltios.
+Knobs in the circuit (0..1): rf = fraction of the Fuzz pot in series
+(0 = maximum fuzz), tn = Tone wiper (0 = treble, 1 = bass), vr = fraction
+of Volume on the lower leg. Input in volts.
 
-Necesita ngspice y numpy (correr dentro del contenedor dsp_ubuntu).
+Needs ngspice and numpy (run inside the dsp_ubuntu container).
 """
 
 import concurrent.futures
@@ -41,12 +41,12 @@ BURST = {"freq": 196.0, "amp": 0.3, "on": 0.2, "dur": 0.6}
 
 
 def _ngspice(deck, files):
-    """Corre ngspice en lote en un directorio temporal; devuelve los
-    archivos pedidos como arreglos de numpy."""
+    """Runs ngspice in batch mode in a temporary directory; returns the
+    requested files as numpy arrays."""
     if not shutil.which("ngspice"):
-        raise SystemExit("ngspice no está en el PATH (usar dsp_ubuntu)")
+        raise SystemExit("ngspice is not in PATH (use dsp_ubuntu)")
     with tempfile.TemporaryDirectory() as tmp:
-        for name in ("tone_bender.cir", "modelos.lib"):
+        for name in ("tone_bender.cir", "models.lib"):
             shutil.copy(os.path.join(SPICE_DIR, name), tmp)
         with open(os.path.join(tmp, "deck.cir"), "w") as f:
             f.write(deck)
@@ -77,7 +77,7 @@ def operating_point():
 
 
 def ac_response(rf, tn):
-    """Pequeña señal de v(out)/v(in), Volume al máximo."""
+    """Small signal of v(out)/v(in), Volume at maximum."""
     (d,) = _ngspice(_deck((rf, tn, 1), "VIN in 0 DC 0 AC 1",
                           "ac dec 20 10 20k\nwrdata ac.txt v(out)"),
                     ["ac.txt"])
@@ -172,9 +172,9 @@ def main():
             waves[f"pluck_{m['rf']:g}_{n}"] = x
     for n, x in burst_res[1].items():
         waves["burst_" + n] = x
-    with open(os.path.join(REF_DIR, "caracterizacion.json"), "w") as f:
+    with open(os.path.join(REF_DIR, "characterization.json"), "w") as f:
         json.dump(out, f, indent=1)
-    np.savez_compressed(os.path.join(REF_DIR, "ondas.npz"), **waves)
+    np.savez_compressed(os.path.join(REF_DIR, "waves.npz"), **waves)
     print(json.dumps(out["op"], indent=1))
 
 

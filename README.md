@@ -1,51 +1,340 @@
-# Ampero One DSP SDK
+# Ampero One Custom Effects
 
-Herramientas y efectos de ejemplo para crear firmware custom para la Hotone
-Ampero One: ensamblador y cargador para el DSP SHARC, parches del ARM,
-generador del firmware, adaptación del Ampero Editor, modelos de referencia
-(Python y SPICE) y pruebas. Sirve como base para escribir efectos propios.
+Tools, documentation and example effects for building custom firmware for
+the **Hotone Ampero One** guitar multi-effects pedal: your own DSP effects
+running next to the stock ones, with their names and knobs on the pedal's
+display and in the Ampero Editor.
 
-> **Aviso.** Proyecto independiente, sin relación con Hotone ni respaldado
-> por Hotone; "Hotone" y "Ampero" son marcas de sus dueños. Este repositorio
-> no incluye ningún archivo de Hotone: las herramientas parchean el firmware
-> oficial V3.1, que cada quien debe obtener de Hotone. Flashear firmware
-> modificado puede dejar la pedalera inutilizable y anular la garantía:
-> hazlo bajo tu propio riesgo. El software se entrega sin garantía (ver
+The repository contains everything needed to go from an idea to a sound on
+the pedal: an assembler, simulator and patcher for the pedal's SHARC DSP,
+patches for its ARM controller, a firmware builder that applies everything
+to the official firmware, an adapter for the desktop editor, reference
+models in Python and SPICE, and a test suite that checks every step bit for
+bit before anything is flashed.
+
+> **Disclaimer.** This is an independent project, not affiliated with or
+> endorsed by Hotone; "Hotone" and "Ampero" are trademarks of their owners.
+> This repository contains **no Hotone files**: the tools patch the official
+> V3.1 firmware, which you must obtain from Hotone yourself. Flashing
+> modified firmware can leave the pedal unusable and may void the warranty:
+> do it at your own risk. The software is provided without warranty (see
 > `LICENSE`).
 
-## Firmware completo
+## Contents
 
-Las modificaciones probadas en la pedalera, aplicadas sobre el firmware
-oficial V3.1:
+- [What the firmware adds](#what-the-firmware-adds)
+- [How it works](#how-it-works)
+- [Getting started](#getting-started)
+- [Writing your own effect](#writing-your-own-effect)
+- [Repository layout](#repository-layout)
+- [Tests](#tests)
+- [Documentation index](#documentation-index)
+- [Status and known limitations](#status-and-known-limitations)
+- [Contributing](#contributing)
 
-| Modificación | Qué hace | Documentación |
-|---|---|---|
-| Pedal (whammy) | El pedal de expresión interno informa cambios de 4 cuentas en vez de 16 y los confirma 4 veces más rápido: el Classic PS se mueve de forma más continua y con menos latencia, sin oscilar con el pedal quieto | `docs/arm-analysis.md`, `docs/idea-contador-pedal.md` |
-| Asym Gate | Gate asimétrico con Octave up, en lugar de Custom Gate (FX1 y FX2) | `effects/gate-asimetrico/descripcion.md` |
-| Wave Shaper | Distorsión con una curva de 5 puntos ajustables, Gain y Pre-LP, en lugar de Behemoth M | `effects/wave-shaper/descripcion.md` |
-| Bazz Fuss (`--bazz`) | Fuzz de un transistor, en lugar de Smart Gate | `effects/bazz-fuss/modelo.md` |
-| Fuzz Factory (`--fuzz`) | Fuzz de germanio de 5 perillas, en lugar de Basshammer 1 | `effects/fuzz-factory/descripcion.md` |
-| Tone Bender (`--tone-bender`) | Tone Bender MK III, en lugar de Basshammer 2 | `effects/tone-bender-4x/modelo.md` |
+## What the firmware adds
 
-Screamood y los Sound Clone quedan como en fábrica. Ranuras y cómo se
-instalan: `docs/ranuras.md`.
+All modifications were tested on the pedal, on top of the official V3.1
+firmware. Each custom effect takes the slot of a stock effect in both FX1
+and FX2; every other stock effect, including Screamood and the five Sound
+Clone slots, is left as shipped.
 
-```bash
-python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
-    -o work/patched/ampero_cfw.bin --bazz --fuzz --tone-bender
-python3 -B tools/editor_xml.py <Resource/Ampero del editor> \
-    -o work/editor --bazz --fuzz --tone-bender   # para el Ampero Editor
+| Effect | What it does | Replaces | Build option | Documentation |
+|---|---|---|---|---|
+| **Asym Gate** | Asymmetric noise gate: separate thresholds for the positive and negative half of the wave, with an *Octave up* switch (full-wave rectification) and an *Aggressive* switch | Custom Gate | default | `effects/asym-gate/description.md` |
+| **Wave Shaper** | Waveshaping distortion: a degree-4 curve through 5 adjustable points, plus Gain and a pre-filter | Behemoth M | default | `effects/wave-shaper/description.md` |
+| **Bazz Fuss** | Circuit model of the classic single-transistor DIY fuzz, with switches for the collector resistor and the transistor (MPSA13 / 2N3904) | Smart Gate | `--bazz` | `effects/bazz-fuss/model.md` |
+| **Fuzz Factory** | Five-knob germanium fuzz with gating, compression and self-oscillation (hybrid model fitted to a SPICE simulation) | Basshammer 1 | `--fuzz` | `effects/fuzz-factory/description.md` |
+| **Tone Bender** | Circuit model of the three-knob Tone Bender MK III germanium fuzz | Basshammer 2 | `--tone-bender` | `effects/tone-bender-4x/model.md` |
+| Pedal (whammy) | The internal expression pedal reports changes of 4 counts instead of 16 and confirms them 4 times faster: Classic PS (the whammy-type effect) moves more smoothly and with less latency, without jitter when the pedal is still | — | default | `docs/arm-analysis.md`, `docs/pedal-confirm-counter.md` |
+
+The heavier effects (Bazz Fuss, Fuzz Factory, Tone Bender) cost about
+1800-2000 DSP cycles per sample each. With a typical chain (amp, cabinet,
+reverb) about 5900 cycles per sample are free, so two of them plus other
+demanding effects can overload the pedal; the editor help text warns about
+this.
+
+The latest tested build and its fingerprint (SHA-256 and checksum) are in
+`firmware/LATEST_VERSION.md`; a test checks that it stays up to date.
+
+## How it works
+
+The Ampero One has two processors, and the official firmware file
+(`Ampero One_firmware_V3.1.bin`) carries code for both:
+
+| Section | Contents |
+|---|---|
+| 1. ARM | Application for an NXP i.MX RT (Cortex-M7): user interface, presets, pedal reading, parameter tables, communication with the DSP and the editor |
+| 2. SHARC | Code for an Analog Devices SHARC DSP: a base program plus a library of one module per effect and per chain block (346 modules) |
+| 3. Models | Amplifier and cabinet data |
+| 4. Presets | Factory presets and settings |
+
+The file's integrity check is just an 8-bit sum stored at byte `0x0E`; the
+SHARC library has its own 32-bit sum, which the DSP checks at boot. The
+bootloader is not part of the file, so the pedal can always be reflashed
+with the official firmware (see `docs/recovery.md`). The full format is in
+`docs/firmware-format.md`.
+
+A custom effect touches three places:
+
+1. **SHARC module.** Each effect is an Analog Devices `.ldr` boot image
+   linked for the memory windows of its chain block (FX1 or FX2). The
+   project's assembler (`tools/sharc_asm.py`) builds the module from source
+   and `tools/sharc_patch.py` writes it into the library. The custom modules
+   are larger than the stock ones they replace, so `sharc_patch.relocate`
+   puts them in the space freed by the Sound Clone modules (the five Sound
+   Clone modules of each block are byte-identical, so slots 2-5 can share
+   the bytes of slot 1 and keep working exactly the same). Both sums are
+   recomputed.
+2. **ARM tables.** `tools/arm_slots.py` patches the effect name, the number
+   of parameters, their names, default values and ranges (including on/off
+   switches), so that the display shows the new effect. Where the tables
+   are compressed, small Thumb routines divert the lookup instead. Every
+   patch first checks that the bytes it changes are the V3.1 ones, and the
+   Ghidra emulation scripts verify that nothing else changes.
+3. **Ampero Editor.** The desktop editor reads effect names, knobs, help
+   text and images from XML files in its installation folder.
+   `tools/editor_xml.py` generates modified copies of those files.
+
+The research behind all this, including how the module contract, buffer
+layout and parameter scaling were found and confirmed on the device, is
+documented in `docs/custom-effects.md`.
+
+## Getting started
+
+### Requirements
+
+- **Python 3.9 or newer** (standard library only, nothing to install with
+  pip) for building the firmware, the editor files and running most tests.
+- Optional: **numpy** and **ngspice** to regenerate the circuit references
+  and fits; **Ghidra** to run the ARM emulation scripts; **GNU Octave** for
+  the original prototypes (`.m` files).
+- The official **Ampero One firmware V3.1** from Hotone. The SHA-256 of the
+  expected file is listed in `firmware/LATEST_VERSION.md`.
+- For flashing: the **Ampero Editor** on a **real Windows PC**. Flashing
+  from Wine or from a virtual machine with USB redirection hangs (see
+  `docs/recovery.md`).
+
+### Build the firmware, step by step
+
+No programming knowledge is needed; it takes a few minutes.
+
+1. **Install Python** 3.9 or newer from <https://www.python.org/downloads/>.
+   On Windows, tick *Add python.exe to PATH* in the installer.
+2. **Download this repository**: on GitHub, *Code* > *Download ZIP*, and
+   unzip it (or `git clone` it).
+3. **Get the official firmware** `Ampero One_firmware_V3.1.bin` from
+   Hotone's Ampero One download page. Only V3.1 is supported. Copy it
+   into the repository folder (the one with this README).
+4. **Open a terminal in that folder**: on Windows, open the folder in
+   Explorer, type `cmd` in the address bar and press Enter; on macOS or
+   Linux, open a terminal and `cd` into it.
+5. **Run the build** (all five effects):
+
+   Windows:
+   ```bat
+   py -B tools\build_firmware.py "Ampero One_firmware_V3.1.bin" -o work\patched\ampero_cfw.bin --bazz --fuzz --tone-bender
+   ```
+   macOS / Linux:
+   ```bash
+   python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
+       -o work/patched/ampero_cfw.bin --bazz --fuzz --tone-bender
+   ```
+
+   The script first checks that the input is exactly the official V3.1
+   file (by its SHA-256) and stops with a clear message if it is not. The
+   result is `work/patched/ampero_cfw.bin`.
+6. **Optional: check the result.** Its SHA-256 must be the *Firmware
+   SHA-256* in `firmware/LATEST_VERSION.md`:
+   `certutil -hashfile work\patched\ampero_cfw.bin SHA256` on Windows,
+   `sha256sum work/patched/ampero_cfw.bin` on Linux,
+   `shasum -a 256 work/patched/ampero_cfw.bin` on macOS.
+
+Without options you get the pedal change, the Asym Gate and the Wave
+Shaper; `--bazz`, `--fuzz` and `--tone-bender` add the other three effects.
+`--no-pedal`, `--no-gate` and `--no-wave-shaper` leave out the default
+modifications. `python3 -B tools/build_firmware.py -h` lists the rest,
+including experimental pedal variants. Only the combination above (all
+five effects) is the one tested on the pedal.
+
+### Adapt the Ampero Editor (optional)
+
+The pedal works without this step, but the Ampero Editor keeps showing the
+original effects in the replaced slots. The editor only exists for
+Windows; the script that adapts it runs anywhere, and you paste its output
+into the editor on the Windows PC.
+
+The editor's files belong to Hotone and are not included: the script
+reads them from the ZIP you download from Hotone (Ampero Editor V1.6.0).
+Nothing else is needed.
+
+1. **Copy the editor ZIP** (`Ampero Editor Setup V1.6.0 for Windows....zip`)
+   into the repository folder, next to the firmware.
+2. **Generate the two folders**, with the same effect options as the
+   firmware:
+
+   Windows:
+   ```bat
+   py -B tools\editor_xml.py "Ampero Editor Setup V1.6.0 for Windows.zip" --bazz --fuzz --tone-bender
+   ```
+   macOS / Linux:
+   ```bash
+   python3 -B tools/editor_xml.py "Ampero Editor Setup V1.6.0 for Windows.zip" \
+       --bazz --fuzz --tone-bender
+   ```
+   Use the exact name of your ZIP (Hotone adds a number to it; typing the
+   start and pressing Tab completes it). The result is in `work/editor`:
+   the folders `File` and `Image`.
+3. **Paste them** into the editor's `Resource\Ampero` folder on the
+   Windows PC, replacing the files (back up `File\algorithm.xml` and
+   `File\description_en.xml` first). To find the editor's folder,
+   right-click its shortcut > *Open file location*; `Resource` is inside.
+   Reinstalling the editor undoes the change.
+
+The script also accepts the installer `.exe` or the `Resource\Ampero`
+folder of an installed editor instead of the ZIP. It checks that the files
+are the V1.6.0 originals and stops with a clear message otherwise.
+
+### Flash and recover
+
+1. **Back up your user presets**: any firmware update erases them.
+2. Open the Ampero Editor on a real Windows PC, press **Update**, choose
+   `ampero_cfw.bin` and wait.
+3. If anything goes wrong, enter update mode: hold footswitch **2**,
+   footswitch **CTRL** and the **MENU/VALUE** knob, connect power and then
+   USB, and flash the official firmware again from the editor.
+
+Details, USB identifiers and what was tested: `docs/recovery.md`.
+
+## Writing your own effect
+
+The existing effects follow the same workflow, and each step has tests:
+
+1. **Prototype** the idea (for example in Octave or Python).
+2. **Reference model** in Python, in float32 with the exact order of
+   operations the DSP will use (`tools/gate_model.py` is the simplest
+   example; `tools/wave_shaper_model.py` the next one). Analog circuit
+   models (`tools/bazz_fuss_model.py`, `tools/tb_model.py`) are validated
+   against ngspice first and then turned into a real-time float32 model.
+3. **SHARC module** in assembly, using the same contract as the stock
+   modules: two entry points (`init`, `process`), parameters as integers
+   0-255, a buffer of `(x0, x1)` float pairs where `x0` is what you hear,
+   and write the result to both positions. `effects/passthrough/`,
+   `effects/gain/` and `effects/asym-gate/` are good starting points;
+   `effects/common/` has shared filters.
+4. **Bit-exact check** in the simulator (`tools/sharc_sim.py`): the module
+   must produce exactly the same output as the model, including irregular
+   block sizes, parameter changes and turning on and off. The tests also
+   check that only scratch registers are used and estimate the cycle cost.
+5. **Integration**: add the effect to `tools/arm_slots.py`,
+   `tools/build_firmware.py` and `tools/editor_xml.py`, with its slot,
+   parameter names, defaults and help text. `docs/slots.md` explains how
+   the slots were chosen and what the ARM patch does.
+6. **Test on the pedal** with a backup of your presets and the recovery
+   procedure at hand. `effects/cpu-load/` is a module for measuring how many
+   cycles are left in your chain.
+
+Budget per FX block: about 5400 48-bit instructions of code, `0x1000` words
+of internal data, `0x20000` words of SDRAM, and in practice up to ~2000
+cycles per sample if the effect should coexist with a normal chain.
+
+## Repository layout
+
+```
+docs/                 research notes and design documents (see the index below)
+effects/              SHARC modules, one folder per effect
+  common/             shared assembly (filters, half-band stages)
+  asym-gate/    Asym Gate
+  wave-shaper/        Wave Shaper
+  bazz-fuss/          Bazz Fuss (+ spice/ reference)
+  fuzz-factory/       Fuzz Factory (+ spice/ reference)
+  tone-bender-4x/     Tone Bender installed by the firmware
+  tone-bender/        8x reference implementation (+ spice/ reference)
+  passthrough/, gain/, pair-probe/, cpu-load/   test modules
+  thumbnails/         effect thumbnails for the editor (140 and 280 px)
+firmware/             LATEST_VERSION.md (fingerprint of the tested build);
+                      original/ holds the official binaries locally, unversioned
+tools/                Python tools (see tools/README.md)
+  ghidra/             Ghidra scripts for the ARM analysis and emulation
+  tests/              unittest suite
 ```
 
-La última versión probada y su huella (SHA-256, checksum) están en
-`firmware/ULTIMA_VERSION.md`; una prueba verifica que siga al día.
+Main tools:
 
-Cómo flashear y cómo recuperar la pedalera: `docs/recovery.md`.
+| Tool | Purpose |
+|---|---|
+| `build_firmware.py` | Builds the complete firmware from the official one |
+| `editor_xml.py` | Generates the modified Ampero Editor files |
+| `editor_installer.py` | Reads the original editor files from the Hotone ZIP or installer |
+| `fwtool.py` | Firmware header, checksum and ARM extraction |
+| `sharc_disasm.py` | SHARC disassembler (48-bit ISA and VISA) |
+| `sharc_encode.py`, `sharc_asm.py` | SHARC instruction encoder and two-pass assembler |
+| `sharc_ldr.py` | Builds `.ldr` module images |
+| `sharc_patch.py` | Writes modules into the firmware's SHARC library |
+| `sharc_sim.py` | Simulator for the SHARC subset the modules use |
+| `arm_slots.py`, `arm_names.py`, `arm_params.py`, `arm_pedal.py` | ARM patches |
+| `*_model.py` | Reference models of each effect |
 
-## Ramas
-- `main`: versiones estables.
-- `develop`: integración.
-- `feature/*`: trabajo en curso; salen de `develop` y se integran a ella.
+## Tests
 
-Los binarios oficiales de Hotone se guardan en `firmware/original/` y no se
-versionan.
+```bash
+python3 -B -m unittest discover -s tools/tests -v
+```
+
+Run from the repository root. The suite needs only the Python standard
+library: the circuit tests compare against reference data stored in the
+repository (`effects/*/spice/ref/`), so numpy and ngspice are only needed to
+regenerate that data.
+
+Tests that need Hotone files are skipped when the files are not found:
+
+- the official firmware, from the `AMPERO_FW` environment variable (default
+  `~/Documents/Ampero One_firmware_V3.1.bin`);
+- the Ampero Editor V1.6.0, from `AMPERO_EDITOR`: the ZIP downloaded from
+  Hotone, the installer or a `Resource/Ampero` folder (default: the
+  `Ampero Editor Setup*` file in the repository root).
+
+## Documentation index
+
+| Document | Topic |
+|---|---|
+| `docs/firmware-format.md` | Official firmware format, checksum and editor validation |
+| `docs/arm-analysis.md` | ARM section: memory map, boot, effect tables, expression pedal |
+| `docs/custom-effects.md` | SHARC library, module format and contract, assembler, first tests on the pedal |
+| `docs/slots.md` | Which stock slots the custom effects use and how the ARM patch works |
+| `docs/sound-clone.md` | Study of the Sound Clone slots |
+| `docs/pedal-confirm-counter.md` | Expression pedal hysteresis and the adopted fix |
+| `docs/pedal-lpf.md` | Experimental low-pass filter for the expression pedal |
+| `docs/recovery.md` | Update mode, recovery and where flashing works |
+| `docs/thumbnails.md` | Design brief for the editor thumbnails |
+| `docs/git-workflow.md` | Branches and Git conventions |
+| `tools/README.md` | Tools, reference models and Ghidra scripts |
+| `firmware/LATEST_VERSION.md` | Latest tested build and its fingerprint |
+
+## Status and known limitations
+
+- Only firmware **V3.1** is supported: every patch checks the exact bytes
+  it changes and refuses anything else.
+- The pedal's display shows all custom parameters on a 0-100 scale;
+  frequency or custom-range formats would need new ARM code.
+- The Fuzz Factory does not yet reproduce the demos' behavior of a sustained
+  note with the oscillation following its pitch; see
+  `effects/fuzz-factory/description.md` and `effects/fuzz-factory/NOTES.md`.
+- The low-pass filter for the expression pedal (`--pedal-lpf`) is still
+  experimental (`docs/pedal-lpf.md`).
+
+## Contributing
+
+- `main`: stable releases (tested on the pedal).
+- `develop`: integration.
+- `feature/*`: work in progress; branch from `develop` and merge back into
+  it.
+
+Never commit Hotone files (firmware binaries, editor resources): they are
+listed in `.gitignore`. See `docs/git-workflow.md` for the conventions.
+
+## License
+
+MIT, see `LICENSE`. Third-party circuit models referenced by the SPICE
+benches keep their own terms; the restricted ones are not included (see
+`effects/*/spice/README.md`).

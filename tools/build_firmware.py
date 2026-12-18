@@ -1,54 +1,57 @@
 #!/usr/bin/env python3
-"""Firmware completo del proyecto a partir del oficial (V3.1).
+"""The project's complete firmware, built from the official one (V3.1).
 
-Aplica, en orden:
-1. Pedal (whammy): umbral del pedal de expresión interno de 16 a 4 cuentas
-   y contador de confirmación de 255 a 63 interrupciones (arm_pedal.py).
-2. Efectos propios en ranuras normales de FX1 y FX2, en lugar de efectos
-   de fábrica (Screamood y los Sound Clone quedan como en fábrica):
+It applies, in order:
+1. Pedal (whammy): threshold of the internal expression pedal from 16 to
+   4 counts and confirmation counter from 255 to 63 interrupts
+   (arm_pedal.py).
+2. Custom effects in normal FX1 and FX2 slots, instead of factory effects
+   (Screamood and the Sound Clones stay as they come from the factory):
 
-   | Efecto | Opción | En lugar de | FX1 | FX2 |
+   | Effect | Option | Instead of | FX1 | FX2 |
    |---|---|---|---|---|
-   | Asym Gate | (por defecto; --sin-gate) | Custom Gate | 11 | 33 |
-   | Wave Shaper | (por defecto; --sin-wave-shaper) | Behemoth M | 82 | 82 |
+   | Asym Gate | (default; --no-gate) | Custom Gate | 11 | 33 |
+   | Wave Shaper | (default; --no-wave-shaper) | Behemoth M | 82 | 82 |
    | Bazz Fuss | --bazz | Smart Gate | 9 | 31 |
    | Fuzz Factory | --fuzz | Basshammer 1 | 83 | 83 |
    | Tone Bender | --tone-bender | Basshammer 2 | 84 | 84 |
 
-   Módulos del SHARC (sharc_patch.relocate): Sound Clone 2-5 pasan a usar
-   los bytes de Sound Clone 1 (son idénticos) y los módulos propios van en
-   el lugar que liberan, porque no caben en el de los originales. ARM
-   (arm_slots.py): cantidad, nombres, valores por defecto, interruptores
-   (Octave up y Aggressive del gate, R1 y Transistor del Bazz Fuss:
-   máximo 1, "Off"/"On") y nombre del efecto, en FX1 y FX2.
+   SHARC modules (sharc_patch.relocate): Sound Clone 2-5 start using
+   Sound Clone 1's bytes (they are identical) and the custom modules go in
+   the space they free, because they do not fit in that of the originals.
+   ARM (arm_slots.py): count, names, default values, switches (the gate's
+   Octave up and Aggressive, the Bazz Fuss's R1 and Transistor: maximum 1,
+   "Off"/"On") and effect name, in FX1 and FX2.
 
-Documentación de cada efecto: effects/gate-asimetrico/descripcion.md,
-effects/wave-shaper/descripcion.md, effects/bazz-fuss/modelo.md,
-effects/fuzz-factory/descripcion.md y effects/tone-bender-4x/modelo.md (la
-variante a 4x; la de 8x, effects/tone-bender/, queda como referencia).
+Documentation of each effect: effects/asym-gate/description.md,
+effects/wave-shaper/description.md, effects/bazz-fuss/model.md,
+effects/fuzz-factory/description.md and effects/tone-bender-4x/model.md
+(the 4x variant; the 8x one, effects/tone-bender/, stays as a reference).
 
-Con --carga se instala además el módulo de carga en Sound Clone 4 de FX1
-(alg. 89), para medir los ciclos libres del SHARC (effects/cpu-load/).
+With --load the load module is also installed in FX1's Sound Clone 4
+(alg. 89), to measure the SHARC's free cycles (effects/cpu-load/).
 
-Con --pedal-contador N y --pedal-cuentas N se generan variantes de prueba
-con otro contador de confirmación (255 = el original) o con otro umbral
-del pedal (2, 4, 8 o 16 cuentas; 16 = el original). Con --pedal-lpf, el
-paso 1 es en cambio el pasa-bajos con una zona muerta de D cuentas
-sin contador (--pedal-zona D, por defecto 3; --pedal-filtro, por defecto
-dos secciones de 2.º orden en cascada a ~3.5 Hz; docs/pedal-lpf.md).
+With --pedal-counter N and --pedal-counts N test variants are built with
+another confirmation counter (255 = the original) or another pedal
+threshold (2, 4, 8 or 16 counts; 16 = the original). With --pedal-lpf,
+step 1 is instead the low-pass with a dead zone of D counts without a
+counter (--pedal-zone D, default 3; --pedal-filter, default two
+2nd-order sections in cascade at ~3.5 Hz; docs/pedal-lpf.md).
 
-Cada paso comprueba que los bytes que cambia sean los del firmware oficial.
+Each step checks that the bytes it changes are those of the official
+firmware.
 
-Uso:
+Usage:
   build_firmware.py "Ampero One_firmware_V3.1.bin" -o ampero_cfw.bin
-  build_firmware.py ... --sin-pedal | --sin-gate | --sin-wave-shaper
+  build_firmware.py ... --no-pedal | --no-gate | --no-wave-shaper
   build_firmware.py ... --bazz --fuzz --tone-bender
-  build_firmware.py ... --pedal-contador 63 | --pedal-cuentas 4
-  build_firmware.py ... --pedal-lpf [--pedal-zona 4] [--pedal-filtro 2o-4hz]
-  build_firmware.py ... --carga
+  build_firmware.py ... --pedal-counter 63 | --pedal-counts 4
+  build_firmware.py ... --pedal-lpf [--pedal-zone 4] [--pedal-filter 2nd-4hz]
+  build_firmware.py ... --load
 """
 
 import argparse
+import hashlib
 import os
 import sys
 
@@ -68,17 +71,17 @@ def _modules(folder, fx1, fx2, prefix):
             ("FX2", fx2, os.path.join(d, prefix + "_fx2.asm")))
 
 
-# Ranuras (algoritmo de FX1, de FX2) y lo que reemplazan.
+# Slots (FX1 algorithm, FX2 algorithm) and what they replace.
 GATE_SLOT, GATE_REPLACES = (11, 33), "Custom Gate"
 WS_SLOT, WS_REPLACES = (82, 82), "Behemoth M"
 BZ_SLOT, BZ_REPLACES = (9, 31), "Smart Gate"
 FF_SLOT, FF_REPLACES = (83, 83), "Basshammer 1"
 TB_SLOT, TB_REPLACES = (84, 84), "Basshammer 2"
 
-GATE_MODULES = _modules("gate-asimetrico", *GATE_SLOT, "gate")
+GATE_MODULES = _modules("asym-gate", *GATE_SLOT, "gate")
 GATE_EFFECT = "Asym Gate"
 GATE_PARAMS = ("Upper", "Lower", "Pre-LP", "Octave up", "Aggressive")
-GATE_DEFAULTS = (40, 80, 100, 0, 1)      # los de Screamood, Pre-LP en 100
+GATE_DEFAULTS = (40, 80, 100, 0, 1)      # Screamood's, Pre-LP at 100
 GATE_SWITCHES = (3, 4)
 WS_MODULES = _modules("wave-shaper", *WS_SLOT, "ws")
 WS_EFFECT = "Wave Shaper"
@@ -87,29 +90,29 @@ WS_PARAMS = ("Tap -1", "Tap -0.5", "Tap 0", "Tap +0.5", "Tap +1", "Gain",
 BZ_MODULES = _modules("bazz-fuss", *BZ_SLOT, "bz")
 BZ_EFFECT = "Bazz Fuss"
 BZ_PARAMS = ("Gain", "Volume", "R1", "Transistor")
-BZ_DEFAULTS = (50, 50, 0, 0)    # interruptores en 10 kΩ y MPSA13
+BZ_DEFAULTS = (50, 50, 0, 0)    # switches at 10 kΩ and MPSA13
 BZ_SWITCHES = (2, 3)            # R1 (off 10 kΩ, on 100 kΩ), Transistor
                                 # (off MPSA13, on 2N3904)
 FF_MODULES = _modules("fuzz-factory", *FF_SLOT, "ff")
 FF_EFFECT = "Fuzz Factory"
 FF_PARAMS = ("Drive", "Volume", "Gate", "Comp", "Stab")
-FF_DEFAULTS = (50, 50, 50, 50, 100)     # Stab a la derecha: no oscila
+FF_DEFAULTS = (50, 50, 50, 50, 100)     # Stab fully clockwise: no oscillation
 TB_MODULES = _modules("tone-bender-4x", *TB_SLOT, "tb4")
 TB_EFFECT = "Tone Bender"
 TB_PARAMS = ("Tone", "Volume", "Fuzz")  # tb_sharc_model.P_*
 TB_DEFAULTS = (50, 50, 50)
 CPU_LOAD_MODULE = (("FX1", 89, os.path.join(ROOT, "effects", "cpu-load",
-                                             "carga.asm")),)   # Sound Clone 4
-# Probado en la pedalera: estable con el pedal quieto y con menos latencia
-# que el original. Con 2-16 cuentas y contador 15, Position oscilaba en
-# posiciones medias (docs/idea-contador-pedal.md).
+                                             "load.asm")),)   # Sound Clone 4
+# Tested on the pedal: stable with the pedal at rest and with less latency
+# than the original. With 2-16 counts and counter 15, Position oscillated
+# in middle positions (docs/pedal-confirm-counter.md).
 PEDAL_COUNTS = 4
 PEDAL_CONFIRM = 63
 
 
 def effects(gate=True, wave_shaper=True, bazz=False, fuzz=False,
             tone_bender=False):
-    """[(arm_slots.Effect, módulos)] de los efectos elegidos."""
+    """[(arm_slots.Effect, modules)] of the chosen effects."""
     out = []
     if gate:
         out.append((arm_slots.Effect(GATE_EFFECT, *GATE_SLOT, GATE_PARAMS,
@@ -142,25 +145,25 @@ def _sources(modules):
 def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
           counts=None, lowpass=False, deadband=None, lpf_filter=None,
           cpu_load=False, fuzz=False, bazz=False, tone_bender=False):
-    """Aplica las modificaciones elegidas; devuelve el firmware nuevo.
-    confirm: contador de confirmación del pedal (None = PEDAL_CONFIRM).
-    counts: umbral del pedal en cuentas (None = PEDAL_COUNTS).
-    lowpass: pasa-bajos en lugar de umbral y contador.
-    deadband: zona muerta del pasa-bajos en cuentas (None = la del
-    modelo, pedal_lpf_model.DEADBAND).
-    lpf_filter: nombre del filtro en pedal_lpf_model.FILTERS (None = el
-    del modelo, pedal_lpf_model.FILTER).
-    cpu_load: instala el módulo de carga en Sound Clone 4 de FX1.
-    gate, wave_shaper, bazz, fuzz, tone_bender: los efectos propios."""
+    """Applies the chosen modifications; returns the new firmware.
+    confirm: pedal confirmation counter (None = PEDAL_CONFIRM).
+    counts: pedal threshold in counts (None = PEDAL_COUNTS).
+    lowpass: low-pass instead of threshold and counter.
+    deadband: low-pass dead zone in counts (None = the model's,
+    pedal_lpf_model.DEADBAND).
+    lpf_filter: filter name in pedal_lpf_model.FILTERS (None = the
+    model's, pedal_lpf_model.FILTER).
+    cpu_load: installs the load module in FX1's Sound Clone 4.
+    gate, wave_shaper, bazz, fuzz, tone_bender: the custom effects."""
     if (confirm is not None or counts is not None or lowpass) and not pedal:
-        raise AsmError("las variantes del pedal requieren el parche del "
-                       "pedal")
+        raise AsmError("the pedal variants require the pedal "
+                       "patch")
     if lowpass and (confirm is not None or counts is not None):
-        raise AsmError("el pasa-bajos reemplaza al umbral y al contador")
+        raise AsmError("the low-pass replaces the threshold and the counter")
     if (deadband is not None or lpf_filter is not None) and not lowpass:
-        raise AsmError("la zona muerta y el filtro son parte del pasa-bajos")
+        raise AsmError("the dead zone and the filter are part of the low-pass")
     if lpf_filter is not None and lpf_filter not in lpf.FILTERS:
-        raise AsmError(f"filtro inválido: {lpf_filter} (válidos: "
+        raise AsmError(f"invalid filter: {lpf_filter} (valid: "
                        f"{sorted(lpf.FILTERS)})")
     if pedal and lowpass:
         fw = arm_pedal.set_lowpass(
@@ -182,71 +185,93 @@ def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
     return fw
 
 
+# SHA-256 of the official Ampero One V3.1 firmware (firmware/LATEST_VERSION.md).
+OFFICIAL_SHA256 = ("75b8d19728dcd89e506bef6080edd6f6"
+                   "17028e9d5478ad98099e5c08de26aea3")
+
+
+def read_official(path):
+    """Contents of the official V3.1 firmware at path; exits with a clear
+    message if the file is missing or is not that exact firmware."""
+    try:
+        with open(path, "rb") as f:
+            fw = f.read()
+    except OSError as e:
+        sys.exit(f"error: cannot read the firmware: {e}")
+    digest = hashlib.sha256(fw).hexdigest()
+    if digest != OFFICIAL_SHA256:
+        sys.exit(f"error: {path} is not the official Ampero One V3.1 "
+                 f"firmware\n  SHA-256 {digest}\n  expected "
+                 f"{OFFICIAL_SHA256}\n(download it again from Hotone; "
+                 "other versions are not supported)")
+    return fw
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("firmware", help="firmware oficial V3.1")
+    ap.add_argument("firmware", help="official V3.1 firmware")
     ap.add_argument("-o", "--output", required=True)
-    ap.add_argument("--sin-pedal", action="store_true",
-                    help="no cambiar el umbral del pedal")
-    ap.add_argument("--sin-gate", action="store_true",
-                    help="no instalar el Asym Gate")
-    ap.add_argument("--pedal-contador", type=int, metavar="N",
-                    help="variante de prueba: contador de confirmación del "
-                         f"pedal (por defecto {PEDAL_CONFIRM}, original 255)")
-    ap.add_argument("--pedal-cuentas", type=int, metavar="N",
-                    help="variante de prueba: umbral del pedal en cuentas "
-                         f"(por defecto {PEDAL_COUNTS}, original 16)")
+    ap.add_argument("--no-pedal", action="store_true",
+                    help="do not change the pedal threshold")
+    ap.add_argument("--no-gate", action="store_true",
+                    help="do not install the Asym Gate")
+    ap.add_argument("--pedal-counter", type=int, metavar="N",
+                    help="test variant: pedal confirmation counter "
+                         f"(default {PEDAL_CONFIRM}, original 255)")
+    ap.add_argument("--pedal-counts", type=int, metavar="N",
+                    help="test variant: pedal threshold in counts "
+                         f"(default {PEDAL_COUNTS}, original 16)")
     ap.add_argument("--pedal-lpf", action="store_true",
-                    help="variante de prueba: pasa-bajos con zona "
-                         "muerta en lugar del umbral y el contador")
-    ap.add_argument("--pedal-zona", type=int, metavar="D",
-                    help="zona muerta del pasa-bajos en cuentas (por "
-                         f"defecto {lpf.DEADBAND})")
-    ap.add_argument("--pedal-filtro", choices=sorted(lpf.FILTERS),
-                    help="filtro del pasa-bajos (por defecto "
+                    help="test variant: low-pass with a dead zone "
+                         "instead of the threshold and the counter")
+    ap.add_argument("--pedal-zone", type=int, metavar="D",
+                    help="low-pass dead zone in counts (default "
+                         f"{lpf.DEADBAND})")
+    ap.add_argument("--pedal-filter", choices=sorted(lpf.FILTERS),
+                    help="low-pass filter (default "
                          f"{lpf.FILTER})")
-    ap.add_argument("--sin-wave-shaper", action="store_true",
-                    help="no instalar el Wave Shaper")
-    ap.add_argument("--carga", action="store_true",
-                    help="instalar el módulo de carga en Sound Clone 4 de FX1")
+    ap.add_argument("--no-wave-shaper", action="store_true",
+                    help="do not install the Wave Shaper")
+    ap.add_argument("--load", action="store_true",
+                    help="install the load module in FX1's Sound Clone 4")
     ap.add_argument("--fuzz", action="store_true",
-                    help=f"instalar el Fuzz Factory (en lugar de {FF_REPLACES})")
+                    help=f"install the Fuzz Factory (instead of {FF_REPLACES})")
     ap.add_argument("--bazz", action="store_true",
-                    help=f"instalar el Bazz Fuss (en lugar de {BZ_REPLACES})")
+                    help=f"install the Bazz Fuss (instead of {BZ_REPLACES})")
     ap.add_argument("--tone-bender", action="store_true",
-                    help=f"instalar el Tone Bender (en lugar de {TB_REPLACES})")
+                    help=f"install the Tone Bender (instead of {TB_REPLACES})")
     a = ap.parse_args()
-    with open(a.firmware, "rb") as f:
-        fw = f.read()
+    fw = read_official(a.firmware)
     try:
-        new = build(fw, pedal=not a.sin_pedal, gate=not a.sin_gate,
-                    wave_shaper=not a.sin_wave_shaper,
-                    confirm=a.pedal_contador, counts=a.pedal_cuentas,
-                    lowpass=a.pedal_lpf, deadband=a.pedal_zona,
-                    lpf_filter=a.pedal_filtro, cpu_load=a.carga,
+        new = build(fw, pedal=not a.no_pedal, gate=not a.no_gate,
+                    wave_shaper=not a.no_wave_shaper,
+                    confirm=a.pedal_counter, counts=a.pedal_counts,
+                    lowpass=a.pedal_lpf, deadband=a.pedal_zone,
+                    lpf_filter=a.pedal_filter, cpu_load=a.load,
                     fuzz=a.fuzz, bazz=a.bazz, tone_bender=a.tone_bender)
     except AsmError as e:
         sys.exit(f"error: {e}")
+    os.makedirs(os.path.dirname(a.output) or ".", exist_ok=True)
     with open(a.output, "wb") as f:
         f.write(new)
-    mods = [m for m, on in (("pedal", not a.sin_pedal),
-                            (f"contador {a.pedal_contador}",
-                             a.pedal_contador is not None),
-                            (f"umbral {a.pedal_cuentas}",
-                             a.pedal_cuentas is not None),
-                            ("pasa-bajos", a.pedal_lpf),
-                            (f"zona {a.pedal_zona}",
-                             a.pedal_zona is not None),
-                            (f"filtro {a.pedal_filtro}",
-                             a.pedal_filtro is not None),
-                            ("gate", not a.sin_gate),
-                            ("wave shaper", not a.sin_wave_shaper),
-                            ("carga", a.carga),
+    mods = [m for m, on in (("pedal", not a.no_pedal),
+                            (f"counter {a.pedal_counter}",
+                             a.pedal_counter is not None),
+                            (f"threshold {a.pedal_counts}",
+                             a.pedal_counts is not None),
+                            ("low-pass", a.pedal_lpf),
+                            (f"zone {a.pedal_zone}",
+                             a.pedal_zone is not None),
+                            (f"filter {a.pedal_filter}",
+                             a.pedal_filter is not None),
+                            ("gate", not a.no_gate),
+                            ("wave shaper", not a.no_wave_shaper),
+                            ("load", a.load),
                             ("fuzz", a.fuzz),
                             ("bazz fuss", a.bazz),
                             ("tone bender", a.tone_bender)) if on]
-    print(f"{a.output}: {', '.join(mods) or 'sin cambios'}, "
+    print(f"{a.output}: {', '.join(mods) or 'no changes'}, "
           f"checksum 0x{new[patch.CHECKSUM_OFFSET]:02X}")
 
 

@@ -1,7 +1,7 @@
-"""Pruebas del modelo del filtro del pedal (pedal_lpf_model): pasa-bajos
-(polos en cascada) y zona muerta. No necesitan el firmware.
+"""Tests of the pedal filter model (pedal_lpf_model): low-pass (cascaded
+poles) and dead zone. They do not need the firmware.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -20,12 +20,12 @@ ALL = list(m.FILTERS.values())
 
 
 def lp_at(x, ks=m.STAGES):
-    """Acumuladores del pasa-bajos asentados en x."""
+    """Low-pass accumulators settled at x."""
     return m.run_lowpass([x] * 2 * m.FS_HZ, None, ks)[0]
 
 
 def at_rest(x, d=m.DEADBAND, ks=m.STAGES):
-    """Estado completo asentado en x."""
+    """Full state settled at x."""
     return m.run([x] * 2 * m.FS_HZ, None, d, ks)[0]
 
 
@@ -35,14 +35,14 @@ class Filters(unittest.TestCase):
         self.assertAlmostEqual(m.cutoff(), 3.5, delta=0.05)
         self.assertEqual(m.DEADBAND, 3)
 
-    def test_cortes(self):
-        want = {"2o-8hz": 8.0, "2o-4hz": 4.0, "2o-2hz": 2.0,
-                "4o-3.5hz": 3.5, "4o-3hz": 3.0}
+    def test_cutoffs(self):
+        want = {"2nd-8hz": 8.0, "2nd-4hz": 4.0, "2nd-2hz": 2.0,
+                "4th-3.5hz": 3.5, "4th-3hz": 3.0}
         for name, hz in want.items():
             self.assertAlmostEqual(m.cutoff(m.FILTERS[name]), hz,
                                    delta=0.05 * hz, msg=name)
 
-    def test_atenuacion(self):
+    def test_attenuation(self):
         self.assertLess(m.response_db(50), -60)
         self.assertLess(m.response_db(60), -66)
         self.assertLess(m.response_db(50, (8, 8)), -36)
@@ -53,7 +53,7 @@ class Filters(unittest.TestCase):
                                delta=0.5)
 
     def test_sesgo_cubre_el_redondeo(self):
-        # La última etapa termina en x·2^F + BIAS ± stall(ks).
+        # The last stage ends at x·2^F + BIAS ± stall(ks).
         for ks in ALL:
             self.assertLessEqual(m.stall(ks), m.BIAS, ks)
             self.assertLess(m.BIAS + m.stall(ks), 1 << m.F, ks)
@@ -63,7 +63,7 @@ class Filters(unittest.TestCase):
 
 class Lowpass(unittest.TestCase):
     def test_converge_exacto(self):
-        # Desde varios puntos de partida, a cualquier destino.
+        # From several starting points, to any target.
         for ks in ALL:
             starts = [lp_at(v, ks) for v in (0, 2047, m.X_MAX)]
             for x in [0, 1, 2, 3, 100, 2046, 2048, 4093, 4094, m.X_MAX]:
@@ -71,7 +71,7 @@ class Lowpass(unittest.TestCase):
                     _, ys = m.run_lowpass([x] * 2 * m.FS_HZ, s, ks)
                     self.assertEqual(ys[-1], x, (ks, x))
 
-    def test_escalon_monotono_sin_sobrepaso(self):
+    def test_step_monotonic_without_overshoot(self):
         for ks in ALL:
             for a, b in ((0, m.X_MAX), (m.X_MAX, 0), (1000, 1003),
                          (2000, 1997)):
@@ -85,7 +85,7 @@ class Lowpass(unittest.TestCase):
                     self.assertTrue(all(p >= q for p, q in pairs))
 
     def test_latencia(self):
-        # 90 % de un escalón de 0 a 4095.
+        # 90 % of a step from 0 to 4095.
         for ks, lo, hi in (((7, 7, 8, 8), 0.125, 0.135),
                            ((8, 8), 0.095, 0.105)):
             _, ys = m.run_lowpass([m.X_MAX] * m.FS_HZ, None, ks)
@@ -98,7 +98,7 @@ class Lowpass(unittest.TestCase):
         self.assertGreater(-worst, INT32_MIN)
 
     def test_coincide_con_enteros_sin_limite(self):
-        # Con entradas aleatorias, wrap32 nunca cambia nada.
+        # With random inputs, wrap32 never changes anything.
         rng = random.Random(1)
         accs = (0,) * 4
         ref = [0] * 4
@@ -116,8 +116,8 @@ class Lowpass(unittest.TestCase):
             self.assertEqual(y, ref[-1] >> m.F)
 
     def test_rechazo_de_zumbido(self):
-        # Pedal quieto con 50/60 Hz de ±40 cuentas: la salida no se mueve
-        # más que la teoría lineal más el cuanto.
+        # Pedal at rest with ±40 counts of 50/60 Hz: the output does not move
+        # more than the linear theory plus the quantum.
         for ks in ALL:
             for f in (50, 60):
                 xs = [round(2048 + 40 * math.sin(2 * math.pi * f * n
@@ -131,7 +131,7 @@ class Lowpass(unittest.TestCase):
 
 
 class Deadband(unittest.TestCase):
-    def test_definicion(self):
+    def test_definition(self):
         for d in (1, 2, 3, 4, 8, m.DEADBAND_MAX):
             for held in (0, 3, 2048, m.X_MAX):
                 for y in range(max(0, held - d - 3),
@@ -147,11 +147,11 @@ class Deadband(unittest.TestCase):
         _, ys = m.run_lowpass(xs)
         self.assertEqual(outs, [m.firmware_output(y) for y in ys])
 
-    def test_ruido_lento_no_mueve_la_salida(self):
-        # Pedal quieto y un ruido lento que el pasa-bajos deja pasar (1 Hz,
-        # 3 s). Al quedar quieto, el retenido puede estar hasta d-1 cuentas
-        # corrido, así que lo que cuenta es el ruido PICO A PICO: si es
-        # menor que d, la salida cambia como mucho una vez.
+    def test_slow_noise_does_not_move_output(self):
+        # Pedal at rest and a slow noise the low-pass lets through (1 Hz,
+        # 3 s). When it settles, the held value can be up to d-1 counts
+        # off, so what matters is the PEAK-TO-PEAK noise: if it is smaller
+        # than d, the output changes at most once.
         for d in (2, 3, 4, 8):
             for x0 in (500, 2048, 3500):
                 for phase in (0, math.pi):
@@ -164,18 +164,18 @@ class Deadband(unittest.TestCase):
                     changes = sum(p != q for p, q in zip(outs, outs[1:]))
                     self.assertLessEqual(changes, 1, (d, x0, phase))
 
-    def test_sin_zona_muerta_si_oscila(self):
-        # Contraprueba: el mismo tipo de ruido sin zona muerta sí mueve la
-        # salida.
+    def test_without_dead_zone_it_oscillates(self):
+        # Counter-test: the same kind of noise without a dead zone does
+        # move the output.
         xs = [round(2048 + 3 * math.sin(2 * math.pi * n / m.FS_HZ))
               for n in range(3 * m.FS_HZ)]
         _, outs = m.run(xs, at_rest(2048, 1), 1)
         self.assertGreater(len(set(outs)), 1)
 
     def test_barrido_avanza_de_a_d_sin_congelarse(self):
-        # Barrido lento (0 a 4095 en 2 s): la salida sigue al pasa-bajos a
-        # menos de d cuentas y cada cambio es de d cuentas (fuera del
-        # recorte "< 3 -> 0").
+        # Slow sweep (0 to 4095 in 2 s): the output follows the low-pass
+        # within d counts and each change is d counts (outside the
+        # "< 3 -> 0" clamp).
         for d in (2, 3, 4):
             n = 2 * m.FS_HZ
             xs = [round(m.X_MAX * i / n) for i in range(n)]
@@ -190,7 +190,7 @@ class Deadband(unittest.TestCase):
                 prev = held
 
     def test_topes(self):
-        # Llega a menos de d cuentas de los extremos.
+        # It gets within d counts of the ends.
         d = m.DEADBAND
         state = at_rest(2048)
         state, outs = m.run([m.X_MAX] * 2 * m.FS_HZ, state)
@@ -198,14 +198,14 @@ class Deadband(unittest.TestCase):
         state, outs = m.run([0] * 2 * m.FS_HZ, state)
         self.assertLess(outs[-1], d)
 
-    def test_salida_en_rango(self):
+    def test_output_in_range(self):
         rng = random.Random(2)
         _, outs = m.run([rng.choice((0, m.X_MAX)) for _ in range(20000)])
         self.assertTrue(all(0 <= v <= m.X_MAX for v in outs))
 
 
 class FirmwareOutput(unittest.TestCase):
-    def test_recorte_bajo(self):
+    def test_low_clamp(self):
         self.assertEqual([m.firmware_output(v) for v in (0, 1, 2, 3, 4)],
                          [0, 0, 0, 3, 4])
 

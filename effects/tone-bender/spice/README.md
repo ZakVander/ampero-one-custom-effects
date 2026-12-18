@@ -1,45 +1,44 @@
-# Tone Bender MK III: referencia de ngspice
+# Tone Bender MK III: ngspice reference
 
-Esquemático del Sola Sound "ToneBender 3-Knob" según Fuzz Central y el
-análisis del MkIII de Coda Effects (coinciden en todos los valores). El
-netlist es trabajo propio a partir de ellos.
+Schematic of the Sola Sound "ToneBender 3-Knob" according to Fuzz Central and
+Coda Effects' analysis of the MkIII (they agree on every value). The netlist
+is original work based on them.
 
-| Archivo | Contenido |
+| File | Contents |
 |---|---|
-| `tone_bender.cir` | El circuito, con las perillas como parámetros 0..1 (`rf`, `tn`, `vr`); no incluye fuente ni análisis |
-| `modelos.lib` | OC44 (Holmes, Holters y van Walstijn, DAFx-17; tarjeta de G. Whitehead, MIT), OC44L (Q3, con más fuga) y 1N270 |
-| `ref/caracterizacion.json` | Punto de operación, pequeña señal, senos, notas y ráfaga (`tools/tb_ref.py`) |
-| `ref/ondas.npz` | Formas de onda a 44.1 kHz; **no se versiona** (11 MB): `tools/tb_ref.py` la regenera en ~20 s |
+| `tone_bender.cir` | The circuit, with the knobs as 0..1 parameters (`rf`, `tn`, `vr`); it includes no source or analysis |
+| `models.lib` | OC44 (Holmes, Holters and van Walstijn, DAFx-17; card by G. Whitehead, MIT), OC44L (Q3, leakier) and 1N270 |
+| `ref/characterization.json` | Operating point, small signal, sines, notes and burst (`tools/tb_ref.py`) |
+| `ref/waves.npz` | Waveforms at 44.1 kHz; **not versioned** (11 MB): `tools/tb_ref.py` regenerates it in ~20 s |
 
-Correr en el contenedor `dsp_ubuntu`: `python3 -B tools/tb_ref.py`.
+Run: `python3 -B tools/tb_ref.py` (needs ngspice).
 
-## Decisiones
+## Decisions
 
-- **Transistores:** el MK III usaba germanios sin marcar (OC75 y
-  similares). Se usa el OC44 de Holmes et al., el germanio PNP de baja
-  señal con parámetros medidos mejor documentado.
-- **Q3 con fuga:** Q3 no tiene resistencia de base; se polariza solo con
-  las fugas (por eso el circuito pide un germanio "con fuga"). Con el OC44
-  tal cual queda casi cortado (colector a −4.17 V). OC44L sube ISC de
-  213.5n a 1.12u para llevar el colector a −2.0 V (notas de armado: ~−2 V,
-  base cerca de tierra). Muy sensible: 1.0u da −2.29 V y 2u satura Q3.
-- **1N270:** no hay tarjeta publicada; valores típicos de germanio de
-  señal (IS = 200n, N = 1.3, RS = 5, BV = 100).
-- **Fuente ideal** a la entrada (en la Ampero la guitarra ya pasó por el
-  buffer y el conversor) y carga de 1 MΩ a la salida.
+- **Transistors:** the MK III used unmarked germanium parts (OC75 and
+  similar). The OC44 from Holmes et al. is used: the best-documented
+  small-signal PNP germanium transistor with measured parameters.
+- **Leaky Q3:** Q3 has no base resistor; it is biased by leakage alone
+  (which is why the circuit calls for a "leaky" germanium). With the OC44 as
+  is, it is almost cut off (collector at −4.17 V). OC44L raises ISC from
+  213.5n to 1.12u to bring the collector to −2.0 V (build notes: ~−2 V, base
+  near ground). Very sensitive: 1.0u gives −2.29 V and 2u saturates Q3.
+- **1N270:** there is no published card; typical small-signal germanium
+  values (IS = 200n, N = 1.3, RS = 5, BV = 100).
+- **Ideal source** at the input (in the Ampero the guitar has already gone
+  through the buffer and the converter) and a 1 MΩ load at the output.
 
-## Resultados
+## Results
 
-- Punto de operación: colectores de Q1/Q2 −3.67 V (notas de armado ~−3.5),
-  emisor de Q2 −1.29 V, base de Q3 −0.107 V, colector de Q3 −2.01 V;
-  consumo 1.07 mA.
-- Pequeña señal: 43 dB (Fuzz al máximo, Tone al medio, 1 kHz); con el Fuzz
-  al mínimo, 31 dB.
-- El circuito satura Q3 por completo desde ~3 mV de entrada: la salida es
-  casi cuadrada y su nivel casi no depende de la entrada (50-75 mVrms con
-  Tone al medio). Tone cambia ~8 dB de nivel entre extremos.
-- La etapa 1 recorta con señal de guitarra (c12 entre −8.7 y −1.0 V con
-  1 V) y el emisor de Q2 se corre hacia tierra (−0.90 V) porque en
-  saturación la corriente de base carga C1.
-- Tras cortar la señal, Q3 queda saturado ~30 ms (C2 se descarga por D1 y
-  la base).
+- Operating point: Q1/Q2 collectors −3.67 V (build notes ~−3.5), Q2 emitter
+  −1.29 V, Q3 base −0.107 V, Q3 collector −2.01 V; current draw 1.07 mA.
+- Small signal: 43 dB (Fuzz at maximum, Tone in the middle, 1 kHz); with
+  Fuzz at minimum, 31 dB.
+- The circuit fully saturates Q3 from ~3 mV of input: the output is almost
+  square and its level barely depends on the input (50-75 mVrms with Tone
+  in the middle). Tone changes the level by ~8 dB between extremes.
+- Stage 1 clips with a guitar signal (c12 between −8.7 and −1.0 V with
+  1 V) and the Q2 emitter shifts toward ground (−0.90 V) because in
+  saturation the base current charges C1.
+- After the signal stops, Q3 stays saturated for ~30 ms (C2 discharges
+  through D1 and the base).

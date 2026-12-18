@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Calibra el transistor equivalente del Bazz Fuss contra el macromodelo del
-MPSA13 (curvas de effects/bazz-fuss/spice/ref/caracterizacion.json) y escribe
-effects/bazz-fuss/parametros.json.
+"""Calibrates the Bazz Fuss equivalent transistor against the MPSA13
+macromodel (curves from effects/bazz-fuss/spice/ref/characterization.json)
+and writes effects/bazz-fuss/params.json.
 
-  n_f       : fijo en 2 (dos uniones en serie; la hoja de datos da ~2.2
-              entre 5 y 10 mA y el macromodelo 2.0 a 1 mA)
-  is_f      : anclada al punto de operación de ngspice (V_B, I_C)
-  beta_f    : I_C/I_B cerca del punto de operación
-  n_r, is_r, beta_r : mínimos cuadrados sobre la curva de saturación
-                      (V_C y V_B con I_B forzada y R1 = 10 k a 9 V)
-  n_d, is_d : del modelo del 1N914 (spice/diodos.lib), sin ajuste
+  n_f       : fixed at 2 (two junctions in series; the datasheet gives
+              ~2.2 between 5 and 10 mA and the macromodel 2.0 at 1 mA)
+  is_f      : anchored to the ngspice operating point (V_B, I_C)
+  beta_f    : I_C/I_B near the operating point
+  n_r, is_r, beta_r : least squares on the saturation curve
+                      (V_C and V_B with forced I_B and R1 = 10 k at 9 V)
+  n_d, is_d : from the 1N914 model (spice/diodes.lib), no fitting
 
-Con --device 2N3904 hace lo mismo para el 2N3904 (un solo transistor:
-n_f = 1) desde ref/caracterizacion_2n3904.json (bazz_ref.py --device
-2N3904) y escribe effects/bazz-fuss/parametros_2n3904.json.
+With --device 2N3904 it does the same for the 2N3904 (a single
+transistor: n_f = 1) from ref/characterization_2n3904.json (bazz_ref.py
+--device 2N3904) and writes effects/bazz-fuss/params_2n3904.json.
 
-Necesita numpy y scipy (correr dentro del contenedor dsp_ubuntu).
+Needs numpy and scipy (run inside the dsp_ubuntu container).
 """
 
 import dataclasses
@@ -29,20 +29,20 @@ from scipy.optimize import least_squares
 import bazz_fuss_model as bm
 
 SPICE_DIR = os.path.join(bm.ROOT, "effects", "bazz-fuss", "spice")
-CHAR_PATH = os.path.join(SPICE_DIR, "ref", "caracterizacion.json")
+CHAR_PATH = os.path.join(SPICE_DIR, "ref", "characterization.json")
 N_F = 2.0
-# Por dispositivo: (n_f, caracterización, parámetros de salida).
+# Per device: (n_f, characterization, output parameters).
 DEVICES = {
     "MPSA13": (2.0, CHAR_PATH, bm.PARAMS_PATH),
     "2N3904": (1.0, os.path.join(SPICE_DIR, "ref",
-                                 "caracterizacion_2n3904.json"),
+                                 "characterization_2n3904.json"),
                bm.device_params_path("2N3904")),
 }
-SAT_VC_MAX = 1.0        # puntos de la curva que ya están saturados
+SAT_VC_MAX = 1.0        # curve points that are already saturated
 
 
 def diode_params():
-    text = open(os.path.join(SPICE_DIR, "diodos.lib")).read()
+    text = open(os.path.join(SPICE_DIR, "diodes.lib")).read()
 
     def val(name):
         m = re.search(rf"\b{name}=([0-9.eE+-]+)(n|p|u)?", text)
@@ -52,8 +52,8 @@ def diode_params():
 
 
 def forward_params(dev, op, n_f=N_F):
-    """n_f fijo; is_f para que el punto de operación de ngspice cumpla
-    I_C = is_f·(exp(V_B/(n_f·VT)) − 1), con I_C = I_R1 − I_D e I_D = I_B."""
+    """n_f fixed; is_f so that the ngspice operating point satisfies
+    I_C = is_f·(exp(V_B/(n_f·VT)) − 1), with I_C = I_R1 − I_D and I_D = I_B."""
     vbe, ic, ib = (np.array(dev[k]) for k in ("vbe", "ic", "ib"))
     k = np.argmin(abs(np.log(ic / op["i_r1"])))
     beta = float(ic[k] / ib[k])
@@ -63,8 +63,8 @@ def forward_params(dev, op, n_f=N_F):
 
 
 def sat_point(d, ib, r1=10e3, vcc=9.0):
-    """V_B, V_C del modelo con I_B forzada y R1 a Vcc (sin el diodo de
-    realimentación, como en la prueba de ngspice)."""
+    """V_B, V_C of the model with forced I_B and R1 to Vcc (without the
+    feedback diode, as in the ngspice test)."""
     d = dataclasses.replace(d, is_d=0.0)
     vb, vc, _ = bm.solve(d, ib, vcc / r1, 0.0, 1.0 / r1, 1.0, 0.6)
     return vb, vc
@@ -101,12 +101,12 @@ def main():
     params.update(diode_params())
     rev, fit = reverse_params(ch["device"], params)
     params.update(rev)
-    params["_origen"] = (f"tools/bazz_fit.py contra el modelo del {name} "
-                         "(ngspice); no editar a mano")
+    params["_source"] = (f"tools/bazz_fit.py against the {name} model "
+                         "(ngspice); do not edit by hand")
     with open(out_path, "w") as f:
         json.dump(params, f, indent=1)
     print(json.dumps(params, indent=1))
-    print("residuo máximo de saturación [V]:", float(abs(fit.fun).max()))
+    print("maximum saturation residual [V]:", float(abs(fit.fun).max()))
 
 
 if __name__ == "__main__":

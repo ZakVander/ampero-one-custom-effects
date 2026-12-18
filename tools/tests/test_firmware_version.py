@@ -1,7 +1,7 @@
-"""La huella de firmware/ULTIMA_VERSION.md coincide con lo que genera
-build_firmware.py. Necesita el firmware oficial (AMPERO_FW).
+"""The fingerprint in firmware/LATEST_VERSION.md matches what
+build_firmware.py produces. Needs the official firmware (AMPERO_FW).
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -17,13 +17,13 @@ import build_firmware as bf  # noqa: E402
 import sharc_patch as patch  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 VERSION_FILE = os.path.join(os.path.dirname(__file__), "..", "..",
-                            "firmware", "ULTIMA_VERSION.md")
+                            "firmware", "LATEST_VERSION.md")
 
 
 def recorded():
-    """Valores de la tabla "Huella" de ULTIMA_VERSION.md."""
+    """Values of the "Fingerprint" table in LATEST_VERSION.md."""
     with open(VERSION_FILE, encoding="utf-8") as f:
         text = f.read()
 
@@ -31,16 +31,16 @@ def recorded():
         m = re.search(rf"^\| {re.escape(label)} \| `?([^`|]+?)`? \|", text,
                       re.MULTILINE)
         if not m:
-            raise AssertionError(f"falta '{label}' en {VERSION_FILE}")
+            raise AssertionError(f"'{label}' missing from {VERSION_FILE}")
         return m.group(1).strip()
 
-    return {"base": value("SHA-256 de la base"),
-            "sha256": value("SHA-256 del firmware"),
+    return {"base": value("Base SHA-256"),
+            "sha256": value("Firmware SHA-256"),
             "checksum": value("Checksum (byte `0x0E`)"),
-            "size": value("Tamaño")}
+            "size": value("Size")}
 
 
-# La versión probada: los cinco efectos propios (como build_firmware.py
+# The tested version: all five custom effects (like build_firmware.py
 # --bazz --fuzz --tone-bender).
 OPTIONS = {"bazz": True, "fuzz": True, "tone_bender": True}
 
@@ -59,15 +59,18 @@ class Recorded(unittest.TestCase):
         self.assertRegex(r["sha256"], r"^[0-9a-f]{64}$")
         self.assertRegex(r["base"], r"^[0-9a-f]{64}$")
 
+    def test_build_checks_the_same_base(self):
+        self.assertEqual(recorded()["base"], bf.OFFICIAL_SHA256)
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class LatestVersion(unittest.TestCase):
     def test_matches_the_build(self):
         with open(FW, "rb") as f:
             got = actual(f.read())
         self.assertEqual(recorded(), got,
-                         "firmware/ULTIMA_VERSION.md no está al día; "
-                         f"valores actuales: {got}")
+                         "firmware/LATEST_VERSION.md is out of date; "
+                         f"current values: {got}")
 
 
 if __name__ == "__main__":

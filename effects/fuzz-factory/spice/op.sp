@@ -1,5 +1,5 @@
-* Punto de operacion en DC con las perillas a la mitad
-.include modelos.lib
+* DC operating point with the knobs at noon
+.include models.lib
 .include fuzz_factory.cir
 VG gtr 0 DC 0
 .control

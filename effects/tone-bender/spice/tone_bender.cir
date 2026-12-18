@@ -1,14 +1,14 @@
-* Tone Bender MK III (Sola Sound, 3 perillas), referencia para ngspice.
-* Esquematico de Fuzz Central ("ToneBender 3-Knob") y Coda Effects
-* (analisis del MkIII): coinciden en todos los valores. PNP de germanio,
-* tierra positiva: el riel es -9 V.
-* Nodos: in = entrada (fuente ideal: en la Ampero la guitarra ya paso por
-* el buffer y el conversor), out = cursor de Volume (carga de 1 M).
-* Perillas (parametros 0..1, los fija quien incluye el archivo):
-*   rf = fraccion de la resistencia del pot Fuzz en serie (0 = maximo fuzz)
-*   tn = cursor de Tone (0 = extremo de agudos C3, 1 = de graves C5)
-*   vr = fraccion de Volume en la pata inferior (1 = maximo)
-.include modelos.lib
+* Tone Bender MK III (Sola Sound, 3 knobs), reference for ngspice.
+* Schematic from Fuzz Central ("ToneBender 3-Knob") and Coda Effects
+* (MkIII analysis): they agree on every value. Germanium PNP,
+* positive ground: the rail is -9 V.
+* Nodes: in = input (ideal source: in the Ampero the guitar has already gone
+* through the buffer and the converter), out = Volume wiper (1 M load).
+* Knobs (0..1 parameters, set by whoever includes the file):
+*   rf = fraction of the Fuzz pot resistance in series (0 = maximum fuzz)
+*   tn = Tone wiper (0 = treble end C3, 1 = bass end C5)
+*   vr = fraction of Volume on the lower leg (1 = maximum)
+.include models.lib
 VEE vee 0 -9
 C6 vee 0 22u
 C1 in b1 0.1u

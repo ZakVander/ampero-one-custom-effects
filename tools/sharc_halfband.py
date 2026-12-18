@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Filtros de media banda para sobremuestrear por potencias de 2 en el SHARC.
+"""Half-band filters to oversample by powers of 2 on the SHARC.
 
-Cada etapa sube o baja por 2 con un FIR de media banda de fase lineal
-(Kaiser). Los coeficientes de índice impar respecto del centro son cero,
-así que cada salida cuesta len(c) sumas de pares simétricos y
-multiplicaciones, más el coeficiente central.
+Each stage goes up or down by 2 with a linear-phase half-band FIR
+(Kaiser). The odd-index coefficients relative to the center are zero, so
+each output costs len(c) symmetric pair sums and multiplications, plus
+the center coefficient.
 
-Las operaciones se redondean a float32 como el SHARC (sharc_float), en el
-orden en que las ejecuta el ensamblador. Es la misma estructura que usó el
-Fuzz Factory (fuzz_sharc_model, rama feature/fuzz-factory).
+Operations are rounded to float32 like the SHARC (sharc_float), in the
+order the assembly executes them. It is the same structure the Fuzz
+Factory uses (fuzz_sharc_model).
 """
 
 import math
@@ -26,9 +26,9 @@ def _bessel_i0(x):
 
 
 def halfband_taps(n, beta):
-    """Media banda de n coeficientes (n = 4m + 3), Kaiser beta, suma 1."""
+    """Half-band of n coefficients (n = 4m + 3), Kaiser beta, sum 1."""
     if n % 4 != 3:
-        raise ValueError("n debe ser 4m + 3")
+        raise ValueError("n must be 4m + 3")
     mid = (n - 1) // 2
     h = []
     for k in range(n):
@@ -45,8 +45,8 @@ def _exact(x):
 
 
 def halfband_phases(taps, gain, rnd=f32):
-    """(coeficientes de los pares, coeficiente central, retardo del central)
-    con y = Σ c[j]·(x[n−j] + x[n−M+1+j]) + mid·x[n−lag]."""
+    """(pair coefficients, center coefficient, delay of the center)
+    with y = Σ c[j]·(x[n−j] + x[n−M+1+j]) + mid·x[n−lag]."""
     n = len(taps)
     mid = (n - 1) // 2
     even = [taps[2 * j] * gain for j in range((n + 1) // 2)]
@@ -56,7 +56,7 @@ def halfband_phases(taps, gain, rnd=f32):
 
 
 def response_db(taps, f, fs):
-    """Magnitud en dB del FIR en la frecuencia f (fs de esa etapa)."""
+    """Magnitude in dB of the FIR at frequency f (fs of that stage)."""
     w = 2 * math.pi * f / fs
     re = sum(h * math.cos(w * k) for k, h in enumerate(taps))
     im = sum(h * math.sin(w * k) for k, h in enumerate(taps))
@@ -64,8 +64,8 @@ def response_db(taps, f, fs):
 
 
 class HalfbandUp:
-    """Interpolador por 2: cada muestra de entrada da el par (a, b). Con
-    rnd = _exact calcula en float64 (referencia)."""
+    """Interpolator by 2: each input sample gives the pair (a, b). With
+    rnd = _exact it computes in float64 (reference)."""
 
     def __init__(self, taps, rnd=f32):
         self.rnd = rnd
@@ -84,7 +84,7 @@ class HalfbandUp:
 
 
 class HalfbandDown:
-    """Diezmador por 2: entra el par (a, b), a primero."""
+    """Decimator by 2: the pair (a, b) comes in, a first."""
 
     def __init__(self, taps, rnd=f32):
         self.rnd = rnd
@@ -106,8 +106,8 @@ class HalfbandDown:
 
 
 class Cascade:
-    """Sube por 2^len(stages) con HalfbandUp y baja con HalfbandDown; la
-    etapa 0 es la de la frecuencia base (la más exigente)."""
+    """Goes up by 2^len(stages) with HalfbandUp and down with HalfbandDown;
+    stage 0 is the one at the base rate (the most demanding)."""
 
     def __init__(self, stages, exact=False):
         rnd = _exact if exact else f32

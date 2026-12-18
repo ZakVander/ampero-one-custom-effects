@@ -1,15 +1,15 @@
-"""Pruebas del modelo híbrido del Fuzz Factory (tools/fuzz_hybrid_model.py,
-plan B, fase B1) contra la caracterización en ngspice
-(effects/fuzz-factory/spice/ref/caracterizacion.json) y las tablas que
-ajusta tools/fuzz_hybrid_fit.py (ref/hibrido.json). No necesitan ngspice.
+"""Tests of the Fuzz Factory hybrid model (tools/fuzz_hybrid_model.py,
+plan B, phase B1) against the ngspice characterization
+(effects/fuzz-factory/spice/ref/characterization.json) and the tables
+fitted by tools/fuzz_hybrid_fit.py (ref/hybrid.json). They do not need
+ngspice.
 
-Las pruebas contra ngspice siguen el plan H1-H9 acordado. H1-H4 y H7
-todavía NO cumplen la meta en todos los casos: esas pruebas fijan pisos con
-el resultado actual para detectar retrocesos, en la grilla y en
-combinaciones de perillas fuera de ella (lo que importa con perillas
-continuas). H10 (costo) va después.
+The tests against ngspice follow the agreed H1-H9 plan. H1-H4 and H7 do
+NOT yet meet the goal in every case: those tests set floors with the
+current result to catch regressions, on the grid and in knob combinations
+off the grid (what matters with continuous knobs). H10 (cost) comes later.
 
-Tardan ~1 minuto. Ejecutar desde la raíz del repo:
+They take ~1 minute. Run from the repository root:
   python3 -B -m unittest tools.tests.test_fuzz_hybrid -v
 """
 
@@ -74,8 +74,8 @@ class StructureTest(unittest.TestCase):
 
 
 class SteadyConsistencyTest(unittest.TestCase):
-    """El modelo por muestra reproduce el de régimen permanente con el que
-    se ajustó (la envolvente y los recálculos por bloque no lo alteran)."""
+    """The per-sample model reproduces the steady-state one it was fitted
+    with (the envelope and the per-block recomputations do not alter it)."""
 
     KEYS = [(0.5, 0.5, 0.5), (1.0, 1.0, 0.0), (0.5, 0.5, 1.0),
             (0.0, 0.5, 0.5), (0.25, 0.75, 0.25)]
@@ -98,23 +98,23 @@ class SteadyConsistencyTest(unittest.TestCase):
 class NgspiceTest(unittest.TestCase):
 
     def test_h1_h3_notes_floor(self):
-        """Pisos con el resultado actual (meta: todos los casos)."""
+        """Floors with the current result (goal: every case)."""
         h1, h2, h3 = fit.steady_scores(PARAMS, CHAR)
-        self.assertGreaterEqual(h1, 3900)       # de 4860 (3944 al ajustar)
+        self.assertGreaterEqual(h1, 3900)       # of 4860 (3944 when fitted)
         self.assertGreaterEqual(h2, 3400)       # 3442
         self.assertGreaterEqual(h3, 4330)       # 4370
 
     def test_h1_h3_offgrid_floor(self):
-        """Perillas al azar entre los puntos de la grilla."""
+        """Random knobs between the grid points."""
         h1, h2, h3 = fit.steady_scores(PARAMS,
                                        dict(CHAR, notes=CHAR["offgrid"]))
-        self.assertGreaterEqual(h1, 83)         # de 120 (85 al ajustar)
+        self.assertGreaterEqual(h1, 83)         # of 120 (85 when fitted)
         self.assertGreaterEqual(h2, 18)         # 20
         self.assertGreaterEqual(h3, 76)         # 78
 
     def test_h1_h3_center(self):
-        """Perillas a la mitad: 100, 200 y 500 mV (H2 de 200 mV falla por
-        0.1 dB desde el ajuste con Stab)."""
+        """Knobs at noon: 100, 200 and 500 mV (H2 at 200 mV fails by
+        0.1 dB since the fit with Stab)."""
         center = [n for n in CHAR["notes"]
                   if fit._key(n["knobs"]) == (0.5, 0.5, 0.5, 0.0) and
                   n["amp"] >= 0.1]
@@ -122,9 +122,9 @@ class NgspiceTest(unittest.TestCase):
                          (3, 2, 3))
 
     def test_polarity_matches_ngspice(self):
-        """La fase de H2 relativa a la fundamental (polaridad) coincide con
-        ngspice en las notas fuertes con H2 importante (73 % al ajustar;
-        meta: todas)."""
+        """The phase of H2 relative to the fundamental (polarity) matches
+        ngspice in the strong notes with significant H2 (73 % when fitted;
+        goal: all of them)."""
         ok = total = 0
         for n in CHAR["notes"]:
             k = n["knobs"]
@@ -141,16 +141,16 @@ class NgspiceTest(unittest.TestCase):
     def test_h4_gate_cut(self):
         cuts = [fit.gate_cut(PARAMS, c["knobs"]) for c in CHAR["gate"]]
         self.assertGreaterEqual(fit.gate_scores(cuts, CHAR["gate"]), 115)
-        # de 162 (119 al ajustar)
+        # of 162 (119 when fitted)
 
     def test_h7_small_signal(self):
         self.assertGreaterEqual(fit.small_signal_scores(PARAMS, CHAR), 640)
-        # de 810 (648 al ajustar)
+        # of 810 (648 when fitted)
 
 
 class KnobTest(unittest.TestCase):
-    """H9: mover las perillas durante una nota no produce saltos mayores
-    que los propios de la nota con el ajuste final."""
+    """H9: moving the knobs during a note does not produce jumps larger
+    than the note's own with the final fit."""
 
     def test_h9_no_clicks(self):
         target = _knobs((1.0, 1.0, 1.0), 0.5)
@@ -166,10 +166,10 @@ class KnobTest(unittest.TestCase):
 
 
 class AliasingTest(unittest.TestCase):
-    """H8: con ADAA y sobremuestreo 8x, toda componente no armónica queda
-    bajo −60 dB re la fundamental (nota de 0.5 V a 2.5 kHz, el peor caso
-    medido; con 4x el peor queda en −59 dB). Comp a la derecha necesita
-    nota larga: la carga de la sujeción tarda en asentarse."""
+    """H8: with ADAA and 8x oversampling, every non-harmonic component
+    stays below −60 dB re the fundamental (0.5 V note at 2.5 kHz, the worst
+    case measured; with 4x the worst is at −59 dB). Comp fully clockwise
+    needs a long note: the clamp charge takes a while to settle."""
 
     def test_h8_nonharmonic_below_60db(self):
         for knobs, dur in (({}, 0.4), ({"drive_x": 1.0}, 0.4),
@@ -183,14 +183,14 @@ OSC_NAMES = ("stab_r", "gate_r", "comp_r", "drive_x")
 
 
 def _osc_ref(e):
-    """(oscila, vpp, frecuencia) de un caso de ngspice."""
+    """(oscillates, vpp, frequency) of an ngspice case."""
     on = bool(e["freq"]) and e["vpp"] >= 0.05
     return on, e["vpp"], e["freq"]
 
 
 def _osc_model(knobs):
-    """(oscila, vpp, frecuencia) del oscilador, medido como en ngspice
-    (fuzz_char.run_osc: de OSC_FROM a OSC_DUR, cruces por la media)."""
+    """(oscillates, vpp, frequency) of the oscillator, measured as in
+    ngspice (fuzz_char.run_osc: from OSC_FROM to OSC_DUR, mean crossings)."""
     vpp, freq, duty = fhm.interp_osc(PARAMS, *(knobs[n] for n in OSC_NAMES))
     if vpp < 0.05:
         return False, vpp, None
@@ -202,8 +202,8 @@ def _osc_model(knobs):
 
 
 def _osc_scores(cases):
-    """(H5: mapa, H6 frecuencia ±5 %, H6 amplitud ±2 dB, casos que oscilan
-    en ngspice)."""
+    """(H5: map, H6 frequency ±5 %, H6 amplitude ±2 dB, cases that
+    oscillate in ngspice)."""
     h5 = hf = ha = n = 0
     for e in cases:
         ref, mod = _osc_ref(e), _osc_model(e["knobs"])
@@ -217,11 +217,11 @@ def _osc_scores(cases):
 
 
 class OscillatorTest(unittest.TestCase):
-    """Oscilador de Stab sin señal (H5, H6) contra la oscilación de
-    ngspice. En la grilla las tablas son las mediciones; fuera de ella
-    (osc_offgrid) la interpolación no alcanza la meta: los pisos son el
-    resultado actual (16/30 en frecuencia; interpolar las mediciones
-    directamente da 17/30: falta grilla con Gate bajo)."""
+    """Stab oscillator without signal (H5, H6) against the ngspice
+    oscillation. On the grid the tables are the measurements; off the grid
+    (osc_offgrid) the interpolation does not reach the goal: the floors are
+    the current result (16/30 in frequency; interpolating the measurements
+    directly gives 17/30: the grid lacks low Gate points)."""
 
     def test_h5_h6_grid(self):
         cases = CHAR["osc"][::7]
@@ -234,7 +234,7 @@ class OscillatorTest(unittest.TestCase):
         h5, hf, ha, n = _osc_scores(CHAR["osc_offgrid"])
         self.assertGreaterEqual(h5, 39)         # de 40 (meta: 36)
         self.assertGreaterEqual(hf, OFFGRID_FREQ_FLOOR)   # de 30
-        self.assertGreaterEqual(ha, 28)         # interpolar ngspice: 29
+        self.assertGreaterEqual(ha, 28)         # interpolating ngspice: 29
 
     def test_stab_zero_is_silent(self):
         knobs = {"stab_r": 0.0, "gate_r": 0.6, "comp_r": 0.4,
@@ -243,9 +243,9 @@ class OscillatorTest(unittest.TestCase):
         self.assertEqual(max(abs(v) for v in y), 0.0)
 
     def test_turning_stab_has_no_clicks(self):
-        """Al girar Stab de 0 a 0.5 la oscilación pasa por los valores
-        intermedios (más agudos): sus saltos no superan los de la propia
-        oscilación fija en esos valores."""
+        """When turning Stab from 0 to 0.5 the oscillation goes through the
+        intermediate values (higher pitched): its jumps do not exceed those
+        of the oscillation fixed at those values."""
         knobs = {"stab_r": 0.5, "gate_r": 0.6, "comp_r": 0.4,
                  "drive_x": 0.3}
         limit = 1.1 * max(
@@ -258,7 +258,7 @@ class OscillatorTest(unittest.TestCase):
         self.assertLessEqual(_max_step(m.process([0.0] * 8000)), limit)
 
     def test_oscillator_aliasing_below_60db(self):
-        """Stab bajo: la oscilación más aguda (~3.5 kHz, pulsos)."""
+        """Low Stab: the highest-pitched oscillation (~3.5 kHz, pulses)."""
         knobs = {"stab_r": 0.05, "gate_r": 0.6, "comp_r": 0.4,
                  "drive_x": 0.3}
         f0 = fhm.interp_osc(PARAMS, *(knobs[n] for n in OSC_NAMES))[1]
@@ -278,15 +278,16 @@ OFFGRID_FREQ_FLOOR = 16
 
 
 class LevelSweepTest(unittest.TestCase):
-    """Entre los niveles medidos la interpolación es suave: subir la
-    entrada 2.5 dB no cambia la salida más de 4 dB (fuera de los ajustes
-    con gating fuerte, donde el circuito sí tiene un umbral abrupto).
+    """Between the measured levels the interpolation is smooth: raising
+    the input by 2.5 dB does not change the output by more than 4 dB
+    (outside the settings with heavy gating, where the circuit does have
+    an abrupt threshold).
 
-    Piso con el resultado actual (meta: 4 dB en todos): con Gate 0.5,
-    Comp 1.0 y Drive 0 el punto ajustado de 20 mV queda 2 dB sobre ngspice
-    (3.4 contra 1.35 dB; ya cuenta en el piso de H1) y el paso de 9.5 a
-    12.7 mV sube 4.12 dB. Corregirlo exige reajustar las tablas, que
-    también usa el módulo del SHARC."""
+    Floor with the current result (goal: 4 dB everywhere): with Gate 0.5,
+    Comp 1.0 and Drive 0 the fitted 20 mV point is 2 dB above ngspice
+    (3.4 against 1.35 dB; it already counts in the H1 floor) and the step
+    from 9.5 to 12.7 mV rises 4.12 dB. Fixing it requires refitting the
+    tables, which the SHARC module also uses."""
 
     LIMITS = {(0.5, 0.5, 0.5): 4.0, (1.0, 1.0, 0.5): 4.0,
               (0.5, 1.0, 0.0): 4.2}     # 4.12 dB
@@ -304,9 +305,9 @@ class LevelSweepTest(unittest.TestCase):
 
 
 def _lock_run(job):
-    """Nota que decae (como osc_lock) con el enganche de la tabla: por
-    bloque de 50 ms, (envolvente media en dB, ganancia de enganche, Vpp del
-    oscilador libre)."""
+    """A decaying note (like osc_lock) with the table's lock: per 50 ms
+    block, (mean envelope in dB, lock gain, Vpp of the free
+    oscillator)."""
     knobs, theta, dur = job
     m = fhm.FuzzHybrid(FS, knobs, PARAMS)
     nb, step = round(fc.OSC_NOTE_BLOCK * FS), round(fc.GATE_BLOCK * FS)
@@ -323,9 +324,9 @@ def _lock_run(job):
 
 
 class LockTest(unittest.TestCase):
-    """Enganche de la oscilación a la nota (el "sustain"): lock_gain y la
-    tabla contra ngspice (osc_lock, perillas al azar que no se usaron para
-    la tabla, que sale de lock_grid)."""
+    """Locking of the oscillation to the note (the "sustain"): lock_gain
+    and the table against ngspice (osc_lock, random knobs not used for the
+    table, which comes from lock_grid)."""
 
     def test_gain_is_continuous_and_neutral(self):
         lock = (0.03, 0.002)
@@ -348,9 +349,9 @@ class LockTest(unittest.TestCase):
                          .process(x))
 
     def test_locked_spans_match_ngspice(self):
-        """En los tramos de enganche de ngspice (τ = 0.67 s) el modelo está
-        enganchado, sin oscilación libre y con el nivel a ±3 dB. Piso con
-        el resultado actual."""
+        """In the ngspice lock stretches (τ = 0.67 s) the model is locked,
+        without free oscillation and with the level within ±3 dB. Floor
+        with the current result."""
         theta, dur = CHAR["lock_decays"][-1]
         cases = []
         for a, b in flr.pairs(CHAR):
@@ -372,7 +373,7 @@ class LockTest(unittest.TestCase):
         self.assertGreaterEqual(ok, LOCK_FLOOR * total, f"{ok}/{total}")
 
 
-LOCK_FLOOR = 0.77      # 482/614 (79 %) con la tabla reducida
+LOCK_FLOOR = 0.77      # 482/614 (79 %) with the reduced table
 
 
 if __name__ == "__main__":

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Minimizador de Nelder-Mead (símplex), en Python puro y sin dependencias.
+"""Nelder-Mead (simplex) minimizer, in pure Python with no dependencies.
 
-Coeficientes estándar: reflexión 1, expansión 2, contracción 0.5,
-encogimiento 0.5. Se detiene por número de evaluaciones o cuando el
-símplex se aplana (diferencia de valores < ftol y tamaño < xtol).
+Standard coefficients: reflection 1, expansion 2, contraction 0.5,
+shrink 0.5. Stops after a number of evaluations or when the simplex
+flattens (value spread < ftol and size < xtol).
 """
 
 
 def minimize(fn, x0, step=0.1, max_eval=400, ftol=1e-9, xtol=1e-7):
-    """Minimiza fn desde x0; step es el tamaño inicial del símplex (número
-    o lista por coordenada). Devuelve (x, f, evaluaciones)."""
+    """Minimizes fn from x0; step is the initial simplex size (a number
+    or a list per coordinate). Returns (x, f, evaluations)."""
     n = len(x0)
     steps = step if isinstance(step, (list, tuple)) else [step] * n
     simplex = [list(x0)]
@@ -42,7 +42,7 @@ def _along(centroid, worst, t):
 
 
 def _step(fn, simplex, values, centroid):
-    """Reflexión, expansión o contracción; None si hay que encoger."""
+    """Reflection, expansion or contraction; None if it has to shrink."""
     worst = simplex[-1]
     refl = _along(centroid, worst, 1.0)
     f_refl = fn(refl)
@@ -53,10 +53,10 @@ def _step(fn, simplex, values, centroid):
         f_exp = fn(exp)
         return (exp, f_exp, 2) if f_exp < f_refl else (refl, f_refl, 2)
     if f_refl < values[-1]:
-        con = _along(centroid, worst, 0.5)        # contracción exterior
+        con = _along(centroid, worst, 0.5)        # outside contraction
         f_con = fn(con)
         return (con, f_con, 2) if f_con <= f_refl else (None, None, 2)
-    con = _along(centroid, worst, -0.5)           # contracción interior
+    con = _along(centroid, worst, -0.5)           # inside contraction
     f_con = fn(con)
     return (con, f_con, 2) if f_con < values[-1] else (None, None, 2)
 

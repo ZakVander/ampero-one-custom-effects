@@ -1,9 +1,9 @@
-; Fuzz Factory: código por muestra (lo incluye ff_core.inc). Cada rutina es
-; la homónima de tools/fuzz_sharc_model.py con el MISMO ORDEN DE
-; OPERACIONES. Pisan R0-R4, R8, I0-I2 e I4 salvo donde se indica.
+; Fuzz Factory: per-sample code (included by ff_core.inc). Each routine is
+; the one of the same name in tools/fuzz_sharc_model.py with the SAME ORDER
+; OF OPERATIONS. They clobber R0-R4, R8, I0-I2 and I4 except where noted.
 
-; hb_up: interpolador por 2 de la semibanda del descriptor I5 (pos, M, buf,
-; coef, pares, retardo). F0 = v -> F0 = salida a, F1 = salida b.
+; hb_up: interpolator by 2 of the half-band filter of descriptor I5 (pos, M,
+; buf, coef, pairs, delay). F0 = v -> F0 = output a, F1 = output b.
 hb_up:
         R1 = DM(0,I5)              ; pos = (pos - 1) mod M
         R2 = DM(1,I5)
@@ -28,22 +28,22 @@ hb_up:
         F2 = F2 * F4, R0 = DM(I0,M6)
 hb_up_loop:
         F8 = F8 + F2, R1 = DM(I1,M7)
-        R4 = DM(I2,M5)             ; coeficiente central
+        R4 = DM(I2,M5)             ; center coefficient
         R1 = DM(0,I5)
         R2 = DM(5,I5)
         R3 = DM(2,I5)
         R3 = R3 + R1
         R3 = R3 + R2
         I0 = R3
-        R1 = DM(I0,M5)             ; h[retardo]
+        R1 = DM(I0,M5)             ; h[delay]
         RTS (DB)
         F1 = F4 * F1
         F0 = PASS F8
 
-; hb_down: diezmador por 2 del descriptor I5 (los 6 campos de hb_up y luego
-; pos_a, La, buf_a). F0 = a, F1 = b (a primero) -> F0 = salida.
+; hb_down: decimator by 2 of descriptor I5 (the 6 fields of hb_up and then
+; pos_a, La, buf_a). F0 = a, F1 = b (a first) -> F0 = output.
 hb_down:
-        R2 = DM(6,I5)              ; historia de a
+        R2 = DM(6,I5)              ; history of a
         R3 = DM(7,I5)
         R2 = R2 - 1
         IF LT R2 = R2 + R3
@@ -55,7 +55,7 @@ hb_down:
         I1 = R4
         DM(I0,M5) = R0
         DM(I1,M5) = R0
-        R0 = PASS R1               ; b entra como en hb_up
+        R0 = PASS R1               ; b goes in as in hb_up
         R1 = DM(0,I5)
         R2 = DM(1,I5)
         R1 = R1 - 1
@@ -79,23 +79,23 @@ hb_down:
         F2 = F2 * F4, R0 = DM(I0,M6)
 hb_dn_loop:
         F8 = F8 + F2, R1 = DM(I1,M7)
-        R4 = DM(I2,M5)             ; coeficiente central
+        R4 = DM(I2,M5)             ; center coefficient
         R1 = DM(6,I5)
         R2 = DM(5,I5)
         R3 = DM(8,I5)
         R3 = R3 + R1
         R3 = R3 + R2
         I0 = R3
-        R1 = DM(I0,M5)             ; a[retardo]
+        R1 = DM(I0,M5)             ; a[delay]
         F1 = F4 * F1
         RTS (DB)
         F0 = F8 + F1
         NOP
 
-; core: una muestra interna. F0 = x -> F0 = salida (antes del diezmado).
+; core: one internal sample. F0 = x -> F0 = output (before decimation).
 core:
-; Entrada: dos pasa-altos y dos pasa-bajos de 1.er orden en cascada; estado
-; (x1, y1) en pre_s y coeficientes (b, a) en c_pre_ba.
+; Input: two 1st-order high-passes and two low-passes in cascade; state
+; (x1, y1) in pre_s and coefficients (b, a) in c_pre_ba.
         I0 = pre_s
         I1 = pre_s
         I2 = c_pre_ba
@@ -125,7 +125,7 @@ core:
         F0 = F1 - F2, R1 = DM(I0,M6)
         DM(I1,M6) = R0
         R2 = DM(I0,M6)
-; Envolvente y sus dos polos de suavizado.
+; Envelope and its two smoothing poles.
         F1 = ABS F0
         R2 = DM(st_env)
         R3 = DM(k_kr)
@@ -147,7 +147,7 @@ core:
         F2 = F3 * F2
         F1 = F1 + F2
         DM(st_env_s) = R1
-; Sujeción: u = b0 - g·s - c (g con la ganancia del enganche).
+; Clamp: u = b0 - g·s - c (g with the lock gain).
         R1 = DM(c_gs)
         F1 = F1 * F0
         R2 = DM(c_b0)
@@ -171,7 +171,7 @@ core_hold:
         NOP
         R1 = DM(c_rest)
         F0 = F0 - F1               ; w
-; Filtros de salida y suma: nv = -(lp + ke·hp).
+; Output filters and sum: nv = -(lp + ke·hp).
         R1 = DM(st_x1)
         F2 = F0 + F1
         R3 = DM(c_lp_b)
@@ -194,7 +194,7 @@ core_hold:
         F3 = F1 * F3
         F2 = F2 + F3
         F2 = -F2                   ; nv
-; Paso-alto de DC.
+; DC high-pass.
         R1 = DM(st_dc_x)
         F1 = F2 - F1
         R3 = DM(k_dc_a)
@@ -210,7 +210,7 @@ core_hold:
         F0 = F1 + F0
         NOP
 
-; adaa: F0 = u -> F0 = recorte con ADAA de 1.er orden.
+; adaa: F0 = u -> F0 = clipping with 1st-order ADAA.
 adaa:
         DM(t_u) = R0
         F0 = PASS F0
@@ -239,7 +239,7 @@ adaa_side:
         R4 = DM(k_adaa_eps)
         F3 = F3 * F4
         R4 = DM(k_adaa_tiny)
-        F3 = F3 + F4               ; umbral
+        F3 = F3 + F4               ; threshold
         F4 = ABS F2
         COMP(F4, F3)
         IF LE JUMP adaa_mid
@@ -287,7 +287,7 @@ adaa_done:
         DM(st_f1) = R1
         NOP
 
-; osc: una muestra del pulso polyBLEP -> F0.
+; osc: one sample of the polyBLEP pulse -> F0.
 osc:
         R0 = DM(st_phase)
         R1 = DM(c_dt)
@@ -317,7 +317,7 @@ osc:
         R3 = 0
         R4 = 1.0
         COMP(F1, F2)
-        IF LT F3 = PASS F4         ; nivel alto
+        IF LT F3 = PASS F4         ; high level
         F0 = F0 + F3
         F0 = F0 - F2
         R1 = DM(c_vpp)
@@ -329,7 +329,7 @@ osc_zero:
         R0 = 0
         NOP
 
-; blep: corrección polyBLEP en la fase F0 -> F0.
+; blep: polyBLEP correction at phase F0 -> F0.
 blep:
         R1 = DM(c_dt)
         COMP(F0, F1)
@@ -363,8 +363,8 @@ blep_zero:
         R0 = 0
         NOP
 
-; sample: una muestra de la pedalera (x0 en DM(I3,M5)), escrita en los dos
-; lugares del par; I3 avanza 2.
+; sample: one sample of the pedal (x0 at DM(I3,M5)), written to both
+; places of the pair; I3 advances by 2.
 sample:
         R0 = DM(I3,M5)
         CALL hb_up (DB)

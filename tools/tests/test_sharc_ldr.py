@@ -1,7 +1,7 @@
-"""Pruebas de la imagen .ldr (capa 3, sharc_ldr). Necesitan el firmware
-(AMPERO_FW, por defecto ~/Documentos/Ampero One_firmware_V3.1.bin).
+"""Tests of the .ldr image (layer 3, sharc_ldr). They need the firmware
+(AMPERO_FW, default ~/Documents/Ampero One_firmware_V3.1.bin).
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -17,12 +17,12 @@ import sharc_ldr as ldr  # noqa: E402
 from sharc_encode import AsmError  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 
-# Programa mínimo para probar el formato. NO es un módulo flasheable: el
-# programa base no llama con CALL (guarda el retorno en la pila de datos), así
-# que un módulo real vuelve con I12 = DM(M7,I6) / JUMP (M14,I12) (DB) /
-# RFRAME, como los originales.
+# Minimal program to test the format. It is NOT a flashable module: the
+# base program does not call with CALL (it saves the return address on the
+# data stack), so a real module returns with I12 = DM(M7,I6) / JUMP
+# (M14,I12) (DB) / RFRAME, like the originals.
 MINIMAL = """
         .code 0xAC100
 init:   RTS (DB)
@@ -42,7 +42,7 @@ gain:   .float 1.0, 0.5, 0.25
 
 def setUpModule():
     if not os.path.exists(FW):
-        raise unittest.SkipTest("firmware no disponible")
+        raise unittest.SkipTest("firmware not available")
     global fw, zones, template
     with open(FW, "rb") as f:
         fw = f.read()
@@ -88,7 +88,7 @@ class Image(unittest.TestCase):
         tb = ldr.parse_blocks(template, 0, len(template))
         got = ldr.parse_blocks(img, 0, len(img))
         self.assertEqual(img[:sd.KERNEL_SIZE], template[:sd.KERNEL_SIZE])
-        self.assertEqual(got[0], tb[0])      # cabecera eh_ges
+        self.assertEqual(got[0], tb[0])      # eh_ges header
         self.assertEqual(got[-1], tb[-1])    # FINAL_INIT
         self.assertEqual([(b.tag, b.count, b.addr) for b in got[1:-1]], [
             (ldr.TAG_L48, 6, 0xAC100),
@@ -113,14 +113,14 @@ class Image(unittest.TestCase):
 
 class Rejected(unittest.TestCase):
     CASES = [
-        ("code fuera", ".code 0xAC100", ".code 0xAD560", "fuera de las"),
-        ("pisa cabecera", ".code 0xAC100", ".code 0xAC010", "cabecera"),
-        ("datos internos de más", ".zero 14", ".zero 15", "fuera de las"),
-        ("datos fuera", ".data 0xC0000", ".data 0xC0FFE", "fuera de las"),
-        ("punteros en cero", ".word init, process", ".word 0, 0",
-         "no apunta"),
-        ("puntero fuera del código", ".word init, process",
-         ".word init, 0xAC200", "no apunta"),
+        ("code outside", ".code 0xAC100", ".code 0xAD560", "outside the"),
+        ("overwrites header", ".code 0xAC100", ".code 0xAC010", "header"),
+        ("too much internal data", ".zero 14", ".zero 15", "outside the"),
+        ("data outside", ".data 0xC0000", ".data 0xC0FFE", "outside the"),
+        ("zero pointers", ".word init, process", ".word 0, 0",
+         "does not point"),
+        ("pointer outside the code", ".word init, process",
+         ".word init, 0xAC200", "does not point"),
     ]
 
     def test_rejected(self):
@@ -133,7 +133,7 @@ class Rejected(unittest.TestCase):
     def test_missing_pointer_block(self):
         src = MINIMAL.replace("        .word init, process\n", "")
         src = src.replace(".zero 14", ".zero 16")
-        with self.assertRaisesRegex(AsmError, "falta el puntero"):
+        with self.assertRaisesRegex(AsmError, "missing pointer"):
             ldr.module_image(asm.assemble(src), template, zones)
 
     def test_sdram_is_allowed(self):

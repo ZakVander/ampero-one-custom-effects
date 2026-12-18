@@ -1,13 +1,13 @@
-"""Pruebas del cambio de nombres de Screamood en el ARM (arm_names).
-Necesitan el firmware (AMPERO_FW).
+"""Tests of the Screamood name change in the ARM (arm_names).
+They need the firmware (AMPERO_FW).
 
-La rutina de FX2 se verificó además en el emulador de Ghidra
-(tools/ghidra/EmuNames.java), con uno, dos y tres algoritmos: de los
-nombres de todos los bloques solo cambian los de FX1 33 y FX2 4 (y, con el
-wave shaper, los de FX1 90 y FX2 90; con el Bazz Fuss, los de FX1 87 y
-FX2 87).
+The FX2 routine was also verified in the Ghidra emulator
+(tools/ghidra/EmuNames.java), with one, two and three algorithms: of the
+names of all the blocks only those of FX1 33 and FX2 4 change (and, with
+the Wave Shaper, those of FX1 90 and FX2 90; with the Bazz Fuss, those of
+FX1 87 and FX2 87).
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -24,10 +24,10 @@ import sharc_patch as patch  # noqa: E402
 from sharc_encode import AsmError  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 NEW = ["Upper", "Lower", "Pre-LP", "Octave up", "Aggressive"]
 FX1 = an.SCREAMOOD["FX1"]
-FX2_INDEX = 0x20006984          # índice por algoritmo de la tabla de FX2
+FX2_INDEX = 0x20006984          # per-algorithm index of the FX2 table
 
 
 def _diff(a, b):
@@ -35,7 +35,7 @@ def _diff(a, b):
 
 
 def _dtcm(fw):
-    """La región de la DTCM que contiene el índice de FX2, descomprimida."""
+    """The DTCM region that contains the FX2 index, decompressed."""
     _, off, size = fwtool.sections(fw)[0]
     sec = fw[off:off + size]
     w2, w4 = fwtool.u32(sec, 4), fwtool.u32(sec, 12)
@@ -45,10 +45,10 @@ def _dtcm(fw):
             data, _ = fwtool.armlink_decompress(blob2,
                                                 src - fwtool.BLOB2_BASE, n)
             return dst, data
-    raise AssertionError("no se encontró la región del índice de FX2")
+    raise AssertionError("region of the FX2 index not found")
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class Rename(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -67,8 +67,8 @@ class Rename(unittest.TestCase):
                          ["Range", "Position", "Mix", "Level"])
 
     def test_screamood_is_algorithm_4_of_fx2(self):
-        # Lo que da por hecho la rutina: el caso FX2 lee el índice
-        # 0x20006984 y su entrada 4 son los parámetros de Screamood.
+        # What the routine takes for granted: the FX2 case reads the index
+        # 0x20006984 and its entry 4 is Screamood's parameters.
         self.assertEqual(struct.unpack("<I", self._at(self.fw, 0x1770C, 4)),
                          (FX2_INDEX,))
         base, dtcm = _dtcm(self.fw)
@@ -88,9 +88,9 @@ class Rename(unittest.TestCase):
                                  an.param_names(self.fw, alg), alg)
 
     def test_fx2_branch_and_stub(self):
-        # Bytes verificados con el desensamblador y el emulador de Ghidra:
+        # Bytes verified with Ghidra's disassembler and emulator:
         # cmp r1,#4; beq 0x1766E; b 0x17700; ldr r0,[0x17678];
-        # ldr.w r0,[r0,r2,lsl #2]; bx lr; literal = arreglo de FX1 33.
+        # ldr.w r0,[r0,r2,lsl #2]; bx lr; literal = FX1 33 array.
         self.assertEqual(self._at(self.new, an.FX2_BRANCH, 2).hex(), "b5d0")
         stub = self._at(self.new, an.STUB, 20)
         self.assertEqual(stub[:16].hex(), "042900d048e0024850f8220070470000")
@@ -98,10 +98,10 @@ class Rename(unittest.TestCase):
         self.assertEqual(table, an.param_entries(self.new, FX1)[0])
 
     def test_fx2_stub_clone_range(self):
-        # Verificado en el emulador (EmuNames.java): cmp r1,#4; beq L0;
+        # Verified in the emulator (EmuNames.java): cmp r1,#4; beq L0;
         # cmp r1,#89; bcc 0x17700; cmp r1,#90; bhi 0x17700;
-        # ldr r0,=FX1_INDEX; ldr.w r0,[r0,r1,lsl #2]; b buscar;
-        # L0: ldr r0,=arreglo; buscar: ldr.w r0,[r0,r2,lsl #2]; bx lr.
+        # ldr r0,=FX1_INDEX; ldr.w r0,[r0,r1,lsl #2]; b lookup;
+        # L0: ldr r0,=array; lookup: ldr.w r0,[r0,r2,lsl #2]; bx lr.
         stub = an.fx2_stub_range(0x80365E44, (89, 90))
         self.assertEqual(stub.hex(), "042907d0592947d35a2945d80348"
                          "50f8210000e0024850f822007047" "08623680"
@@ -112,9 +112,9 @@ class Rename(unittest.TestCase):
             an.fx2_stub_range(0x80365E44, (88, 90))
 
     def test_fx2_stub_tables_two_algorithms(self):
-        # Verificado en el emulador: cmp r1,#4; beq L0; cmp r1,#90; beq L1;
-        # b 0x17700; L0: ldr r0,[0x17680]; b buscar; L1: ldr r0,[0x17684];
-        # buscar: ldr.w r0,[r0,r2,lsl #2]; bx lr; dos literales.
+        # Verified in the emulator: cmp r1,#4; beq L0; cmp r1,#90; beq L1;
+        # b 0x17700; L0: ldr r0,[0x17680]; b lookup; L1: ldr r0,[0x17684];
+        # lookup: ldr.w r0,[r0,r2,lsl #2]; bx lr; two literals.
         stub = an.fx2_stub_tables([(4, 0x80365E44), (90, 0x803661B8)])
         self.assertEqual(stub.hex(), "042902d05a2902d046e0034800e00348"
                          "50f822007047" "0000" "445e3680" "b8613680")
@@ -122,19 +122,19 @@ class Rename(unittest.TestCase):
             [(4, 0), (90, 0), (87, 0)])), 40)
 
     def test_fx2_stub_two_algorithms(self):
-        # Misma forma que la verificada en el emulador con (90, 87):
+        # Same shape as the one verified in the emulator with (90, 87):
         # cmp r1,#4; beq S; cmp r1,#90; beq F;
         # b 0x17700; F: ldr r0,=FX1_INDEX; ldr.w r0,[r0,r1,lsl #2];
-        # b buscar; S: ldr r0,=arreglo; buscar: ldr.w r0,[r0,r2,lsl #2];
-        # bx lr; literales FX1_INDEX y arreglo.
+        # b lookup; S: ldr r0,=array; lookup: ldr.w r0,[r0,r2,lsl #2];
+        # bx lr; literals FX1_INDEX and array.
         stub = an.fx2_stub(0x80365E44, (90,))
         self.assertEqual(stub.hex(), "042906d05a2900d046e00448"
                          "50f8210000e00348" "50f822007047" "0000"
                          "08623680" "445e3680")
 
     def test_choose_fx2_stub(self):
-        # Gate y wave shaper: literales; + fuzz: rango 89-90; + bazz:
-        # lista; fuzz + bazz: rango 87-90 (88 sin cambiar).
+        # Gate and Wave Shaper: literals; + fuzz: range 89-90; + bazz:
+        # list; fuzz + bazz: range 87-90 (88 unchanged).
         s = an.param_entries(self.fw, FX1)[0]
         self.assertEqual(an.choose_fx2_stub(self.fw, s, (90,)),
                          an.fx2_stub_tables([(4, s), (90, an._u32(
@@ -148,7 +148,7 @@ class Rename(unittest.TestCase):
         self.assertGreater(len(an.fx2_stub(s, (89, 90, 87))), 40)
 
     def test_fx2_stub_three_algorithms_fit(self):
-        # Gate, wave shaper y Bazz Fuss: los 40 bytes justos.
+        # Gate, Wave Shaper and Bazz Fuss: exactly the 40 bytes.
         stub = an.fx2_stub(0x80365E44, (90, 87))
         self.assertEqual(len(stub), len(an.CAVE_ORIGINAL) - an.NAMES_SPACE)
         self.assertEqual(stub[:12].hex(), "042908d05a2902d0572900d0")
@@ -186,19 +186,19 @@ class Rename(unittest.TestCase):
                 an.rename(self.fw, NEW, effect)
 
     def test_rejects_wrong_or_patched_firmware(self):
-        with self.assertRaisesRegex(AsmError, "nombres actuales"):
+        with self.assertRaisesRegex(AsmError, "current names"):
             an.rename(self.new, NEW)
         for addr in (an.CAVE, an.FX2_BRANCH, an.FX2_PATH):
             bad = bytearray(self.fw)
             bad[an.file_offset(self.fw, addr)] ^= 1
             bad[patch.CHECKSUM_OFFSET] = patch.checksum(bad)
-            with self.assertRaisesRegex(AsmError, "esperado"):
+            with self.assertRaisesRegex(AsmError, "expected"):
                 an.rename(bytes(bad), NEW)
         bad = bytearray(self.fw)
         bad[an.file_offset(self.fw, an.EFFECT_NAME)] ^= 1
         bad[patch.CHECKSUM_OFFSET] = patch.checksum(bad)
-        an.rename(bytes(bad), NEW)                    # sin --effect: no importa
-        with self.assertRaisesRegex(AsmError, "esperado"):
+        an.rename(bytes(bad), NEW)                    # without --effect: does not matter
+        with self.assertRaisesRegex(AsmError, "expected"):
             an.rename(bytes(bad), NEW, "Asym Gate")
 
 

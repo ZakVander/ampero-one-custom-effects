@@ -197,11 +197,11 @@ this description.
 
 The editor (V1.6.0) reads the effects from XML files in its installation
 folder, not from the executable. `tools/editor_xml.py` generates the
-modified files from the installer's (they are not versioned: they belong to
-Hotone):
+modified files from the originals, read from the ZIP downloaded from Hotone
+(they are not versioned: they belong to Hotone):
 
 ```
-python3 -B tools/editor_xml.py work/editor/nsis/Resource/Ampero \
+python3 -B tools/editor_xml.py "Ampero Editor Setup V1.6.0 for Windows.zip" \
     -o work/editor-asym-gate
 ```
 

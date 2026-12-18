@@ -1,12 +1,14 @@
 """Tests of the Ampero Editor XML adaptation (editor_xml).
-They need the files of the V1.6.0 editor installer (AMPERO_EDITOR:
-the Resource/Ampero folder).
+They need the V1.6.0 editor: AMPERO_EDITOR (the ZIP downloaded from
+Hotone, the installer or a Resource/Ampero folder); by default, the
+"Ampero Editor Setup*" ZIP or installer in the repository root.
 
 Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
 import filecmp
+import glob
 import os
 import re
 import sys
@@ -16,11 +18,12 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import build_firmware as bf  # noqa: E402
+import editor_installer as ei  # noqa: E402
 import editor_xml as ex  # noqa: E402
 
-RESOURCE = os.environ.get("AMPERO_EDITOR", os.path.join(
-    os.path.dirname(__file__), "..", "..", "work", "editor", "nsis",
-    "Resource", "Ampero"))
+ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+EDITOR = os.environ.get("AMPERO_EDITOR") or next(iter(sorted(
+    glob.glob(os.path.join(ROOT, "Ampero Editor Setup*")))), "")
 
 TARGETS = (ex.GATE, ex.WAVE_SHAPER, ex.BAZZ, ex.FUZZ, ex.TONE_BENDER)
 HEAVY = (ex.BAZZ, ex.FUZZ, ex.TONE_BENDER)
@@ -43,17 +46,35 @@ def _knobs(block):
                                              block)]
 
 
-@unittest.skipUnless(os.path.isdir(RESOURCE), "editor not available")
+class Files(unittest.TestCase):
+    def test_same_files_as_the_reader(self):
+        self.assertEqual(set(ei.FILES), {ex.ALGORITHMS, ex.DESCRIPTIONS})
+
+    def test_thumbnails(self):
+        """There is a custom 140 px thumbnail (transparent background) for
+        each new effect."""
+        for t in TARGETS:
+            path = ex.thumbnail(t.new_name)
+            self.assertIsNotNone(path, t.new_name)
+            with open(path, "rb") as f:
+                head = f.read(26)
+            self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(int.from_bytes(head[16:20], "big"), 140)
+            self.assertEqual(head[25], 6, t.new_name)      # RGBA
+
+
+@unittest.skipUnless(os.path.exists(EDITOR), "editor not available")
 class EditorXml(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.out = cls.tmp.name
-        cls.written = ex.build(RESOURCE, cls.out, fuzz=True, bazz=True,
+        cls.originals = ei.read_originals(EDITOR)
+        cls.written = ex.build(cls.originals, cls.out, fuzz=True, bazz=True,
                                tone_bender=True)
-        cls.alg_old = _read(os.path.join(RESOURCE, ex.ALGORITHMS))
+        cls.alg_old = cls.originals[ex.ALGORITHMS]
         cls.alg_new = _read(os.path.join(cls.out, ex.ALGORITHMS))
-        cls.desc_old = _read(os.path.join(RESOURCE, ex.DESCRIPTIONS))
+        cls.desc_old = cls.originals[ex.DESCRIPTIONS]
         cls.desc_new = _read(os.path.join(cls.out, ex.DESCRIPTIONS))
 
     @classmethod
@@ -172,24 +193,12 @@ class EditorXml(unittest.TestCase):
                  "tone_bender": ex.TONE_BENDER}
         for key, target in flags.items():
             with tempfile.TemporaryDirectory() as out:
-                written = ex.build(RESOURCE, out,
+                written = ex.build(self.originals, out,
                                    **{k: k == key for k in flags})
                 alg = _read(os.path.join(out, ex.ALGORITHMS))
             self.assertEqual(len(written), 4, key)
             self.assertEqual(_others(alg, "Index", (target,)),
                              _others(self.alg_old, "Index", (target,)))
-
-    def test_thumbnails(self):
-        """There is a custom 140 px thumbnail (transparent background) for
-        each new effect."""
-        for t in TARGETS:
-            path = ex.thumbnail(t.new_name)
-            self.assertIsNotNone(path, t.new_name)
-            with open(path, "rb") as f:
-                head = f.read(26)
-            self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n")
-            self.assertEqual(int.from_bytes(head[16:20], "big"), 140)
-            self.assertEqual(head[25], 6, t.new_name)      # RGBA
 
     def test_rejects_already_patched(self):
         with self.assertRaises(ex.EditorError):

@@ -161,36 +161,39 @@ five effects) is the one tested on the pedal.
 
 The pedal works without this step, but the Ampero Editor keeps showing the
 original effects in the replaced slots. The editor only exists for
-Windows; the tool that adapts it runs anywhere, and its output is copied
+Windows; the script that adapts it runs anywhere, and you paste its output
 into the editor on the Windows PC.
 
-The editor's files belong to Hotone and are not included: the tool needs
-the `Resource/Ampero` folder of Ampero Editor V1.6.0.
+The editor's files belong to Hotone and are not included: the script
+reads them from the ZIP you download from Hotone (Ampero Editor V1.6.0).
+Nothing else is needed.
 
-1. **Find `Resource/Ampero`.** On Windows, it is inside the folder where
-   the editor is installed. On Linux or macOS, extract it from the
-   installer with 7-Zip (`7z`):
-   ```bash
-   mkdir -p work/installer
-   unzip "Ampero Editor Setup V1.6.0 for Windows"*.zip -d work/installer
-   7z x -y -owork/installer/files "work/installer/Ampero Editor Setup V1.6.0 for Windows.exe"
-   ```
-   The folder is then `work/installer/files/Resource/Ampero`.
-2. **Generate the files**, with the same effect options as the firmware:
+1. **Copy the editor ZIP** (`Ampero Editor Setup V1.6.0 for Windows....zip`)
+   into the repository folder, next to the firmware.
+2. **Generate the two folders**, with the same effect options as the
+   firmware:
 
    Windows:
    ```bat
-   py -B tools\editor_xml.py "<path to Resource\Ampero>" -o work\editor --bazz --fuzz --tone-bender
+   py -B tools\editor_xml.py "Ampero Editor Setup V1.6.0 for Windows.zip" --bazz --fuzz --tone-bender
    ```
    macOS / Linux:
    ```bash
-   python3 -B tools/editor_xml.py work/installer/files/Resource/Ampero \
-       -o work/editor --bazz --fuzz --tone-bender
+   python3 -B tools/editor_xml.py "Ampero Editor Setup V1.6.0 for Windows.zip" \
+       --bazz --fuzz --tone-bender
    ```
-3. **Install them** on the Windows PC: back up `File\algorithm.xml` and
-   `File\description_en.xml` of the editor's `Resource\Ampero` folder and
-   copy the contents of `work/editor` over it. Reinstalling the editor
-   undoes the change.
+   Use the exact name of your ZIP (Hotone adds a number to it; typing the
+   start and pressing Tab completes it). The result is in `work/editor`:
+   the folders `File` and `Image`.
+3. **Paste them** into the editor's `Resource\Ampero` folder on the
+   Windows PC, replacing the files (back up `File\algorithm.xml` and
+   `File\description_en.xml` first). To find the editor's folder,
+   right-click its shortcut > *Open file location*; `Resource` is inside.
+   Reinstalling the editor undoes the change.
+
+The script also accepts the installer `.exe` or the `Resource\Ampero`
+folder of an installed editor instead of the ZIP. It checks that the files
+are the V1.6.0 originals and stops with a clear message otherwise.
 
 ### Flash and recover
 
@@ -262,6 +265,7 @@ Main tools:
 |---|---|
 | `build_firmware.py` | Builds the complete firmware from the official one |
 | `editor_xml.py` | Generates the modified Ampero Editor files |
+| `editor_installer.py` | Reads the original editor files from the Hotone ZIP or installer |
 | `fwtool.py` | Firmware header, checksum and ARM extraction |
 | `sharc_disasm.py` | SHARC disassembler (48-bit ISA and VISA) |
 | `sharc_encode.py`, `sharc_asm.py` | SHARC instruction encoder and two-pass assembler |
@@ -286,8 +290,9 @@ Tests that need Hotone files are skipped when the files are not found:
 
 - the official firmware, from the `AMPERO_FW` environment variable (default
   `~/Documents/Ampero One_firmware_V3.1.bin`);
-- the editor's `Resource/Ampero` folder, from `AMPERO_EDITOR` (default
-  `work/editor/nsis/Resource/Ampero`).
+- the Ampero Editor V1.6.0, from `AMPERO_EDITOR`: the ZIP downloaded from
+  Hotone, the installer or a `Resource/Ampero` folder (default: the
+  `Ampero Editor Setup*` file in the repository root).
 
 ## Documentation index
 

@@ -1,0 +1,54 @@
+* Fuzz Factory (traza Rev 1.1, M. Chittum 2008), tal cual, con 2N3904.
+* Uso: incluir este archivo desde un banco de pruebas (*.sp) que defina
+* la fuente de entrada entre "gtr" y tierra y el analisis.
+*
+* Perillas como fraccion fisica 0..1 (el mapeo al sentido de giro real
+* se decide despues):
+*   stab_r : fraccion de los 5k de Stab en serie con la alimentacion
+*   comp_r : fraccion de los 10k de Comp (V+ -> emisor de Q3)
+*   gate_r : fraccion de los 10k de Gate (470 -> tierra)
+*   drive_x: posicion del cursor de Drive medida desde V+ (0 = en V+)
+*   vol_x  : posicion del cursor de Volume medida desde tierra
+.param stab_r=0.0 comp_r=0.5 gate_r=0.5 drive_x=0.5 vol_x=0.5
+.param rmin=1
+
+* Los modelos de transistor los incluye cada banco de pruebas (modelos.lib
+* o modelos_em.lib) ANTES de este archivo.
+
+* Alimentacion y Stab (reostato)
+VBAT bat 0 DC 9
+RSTAB bat vp {max(5k*stab_r, rmin)}
+
+* Pastilla de guitarra (bobina simple tipica) + cable
+RPU gtr pu1 6k
+LPU pu1 in 2.5
+CCAB in 0 470p
+
+* Q1: 2N3904 emisor comun autopolarizado
+CIN in b1 10u
+R220A c1 b1 220k
+R10K vp c1 10k
+Q1 c1 b1 0 2N3904
+
+* Acople y realimentacion de DC
+C100N c1 b2 100n
+R47K b2 e3 47k
+
+* Q2: AC128, emisor a V+, colector a base de Q3 y a Gate
+Q2 c2 b2 vp AC128
+R470 c2 g1 470
+RGATE g1 0 {max(10k*gate_r, rmin)}
+
+* Q3: AC128, emisor a V+ por Comp y Drive
+Q3 c3 c2 e3 AC128
+RCOMP vp e3 {max(10k*comp_r, rmin)}
+RDRV_A vp dw {max(10k*drive_x, rmin)}
+RDRV_B dw e3 {max(10k*(1-drive_x), rmin)}
+CDRV vp dw 10u
+
+* Salida: 5k1 + Volume, acople y carga
+R5K1 c3 vt 5.1k
+RVOL_A vt vw {max(5k*(1-vol_x), rmin)}
+RVOL_B vw 0 {max(5k*vol_x, rmin)}
+COUT vw out 10u
+R220B out 0 220k

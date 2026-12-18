@@ -1,0 +1,11 @@
+{
+ "n_f": 1.0,
+ "is_f": 6.6734166477531925e-15,
+ "beta_f": 134.94648373688815,
+ "n_d": 1.752,
+ "is_d": 2.52e-09,
+ "n_r": 1.0945649720065722,
+ "is_r": 1.1547302306584008e-13,
+ "beta_r": 1.905955851479657,
+ "_origen": "tools/bazz_fit.py contra el modelo del 2N3904 (ngspice); no editar a mano"
+}

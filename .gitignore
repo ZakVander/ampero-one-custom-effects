@@ -1,0 +1,17 @@
+# Binarios de Hotone: no versionar (derechos de autor)
+firmware/original/
+*.zip
+*.bin
+*.hfw
+*.dxe
+
+# Archivos extraídos / temporales del análisis
+work/
+
+# Python
+__pycache__/
+
+# Modelo SPICE del MPSA13 (Symmetry/MODPEX, uso comercial restringido): no versionar
+effects/bazz-fuss/spice/mpsa13.sub
+effects/bazz-fuss/spice/2n3904.sub
+effects/tone-bender/spice/ref/ondas.npz

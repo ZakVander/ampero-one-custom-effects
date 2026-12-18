@@ -1,0 +1,17 @@
+* Modelos de transistores para la simulacion del Fuzz Factory.
+*
+* 2N3904: modelo estandar de Fairchild (el que traen LTspice y KiCad).
+.model 2N3904 NPN(IS=6.734f XTI=3 EG=1.11 VAF=74.03 BF=416.4 NE=1.259
++ ISE=6.734f IKF=66.78m XTB=1.5 BR=.7371 NC=2 ISC=0 IKR=0 RC=1
++ CJC=3.638p MJC=.3085 VJC=.75 FC=.5 CJE=4.493p MJE=.2593 VJE=.75
++ TR=239.5n TF=301.2p ITF=.4 VTF=4 XTF=2 RB=10)
+*
+* AC128 (germanio PNP): modelo de Jim Hagerman, "AC128 Ge PNP Transistor
+* SPICE Model" (16/01/2020), ajustado a la hoja de datos (hFE 90,
+* IS de Vbe = 150 mV a 6 mA, fT = 1.5 MHz, Ccb = 100 pF). UNICO CAMBIO:
+* BR = 2 en vez de 100m. Hagerman ajusto BR a mano (no se puede calcular
+* de la hoja de datos); con BR <= 0.3 el circuito nunca oscila, lo que
+* contradice el manual ("many 'incorrect' settings on this pedal squeal").
+* BR = 2 es el menor valor que lo reproduce; por encima casi no cambia.
+.model AC128 PNP(BF=90 IS=17u RE=220m BR=2 VAF=30 ISE=190n TF=106n
++ TR=10u CJC=100p)

@@ -1,0 +1,13 @@
+* Bazz Fuss (referencia para ngspice)
+* Nodos: in = A*Vi (fuente ideal), b = base, c = colector, a = salida antes
+* del volumen. V_o = alpha*v(a) se calcula fuera del simulador.
+* Lo incluye tools/bazz_ref.py, que agrega la fuente VIN y el análisis.
+.include mpsa13.sub
+.include diodos.lib
+VCC vcc 0 9
+C1 in b 2.2u
+D1 c b D1N914
+R1 vcc c 10k
+X1 c b 0 MPSA13
+C2 c a 0.1u
+RP a 0 100k

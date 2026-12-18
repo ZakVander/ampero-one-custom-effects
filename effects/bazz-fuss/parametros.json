@@ -1,0 +1,11 @@
+{
+ "n_f": 2.0,
+ "is_f": 1.8223708008477447e-12,
+ "beta_f": 11259.406799248412,
+ "n_d": 1.752,
+ "is_d": 2.52e-09,
+ "n_r": 1.2238414296043452,
+ "is_r": 1.7683041149218877e-13,
+ "beta_r": 0.20692331010346268,
+ "_origen": "tools/bazz_fit.py contra el macromodelo del MPSA13 (ngspice); no editar a mano"
+}

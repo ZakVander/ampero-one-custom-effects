@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""Modelo de referencia del Fuzz Factory por el método DK (effects/fuzz-factory/).
+"""Reference model of the Fuzz Factory by the DK method (effects/fuzz-factory/).
 
-Lee el MISMO netlist que ngspice (effects/fuzz-factory/spice/fuzz_factory.cir
-y modelos.lib), así que el circuito tiene una sola fuente de verdad.
+It reads the SAME netlist as ngspice (effects/fuzz-factory/spice/
+fuzz_factory.cir and models.lib), so the circuit has a single source of
+truth.
 
-Método (Yeh; Holters y Zölzer): análisis nodal modificado con capacitores e
-inductores discretizados por la regla trapezoidal (bilineal). Con estado x
-(uno por capacitor/inductor), entradas u (batería y guitarra), tensiones de
-las uniones v e intensidades de las uniones i(v):
+Method (Yeh; Holters and Zölzer): modified nodal analysis with capacitors
+and inductors discretized by the trapezoidal (bilinear) rule. With state
+x (one per capacitor/inductor), inputs u (battery and guitar), junction
+voltages v and junction currents i(v):
 
-    v[n] = D x[n-1] + E u[n] + F i(v[n])      <- Newton (M = 6 uniones)
+    v[n] = D x[n-1] + E u[n] + F i(v[n])      <- Newton (M = 6 junctions)
     y[n] = Do x[n-1] + Eo u[n] + Fo i(v[n])
     x[n] = A x[n-1] + B u[n] + C i(v[n])
 
-Transistores: Ebers-Moll de transporte (IS, BF, BR, con GMIN como ngspice)
-más la recombinación de Gummel-Poon (ISE/NE, ISC/NC; ISE es lo que fija la
-frecuencia de la oscilación); CJC y CJE como capacitores LINEALES. Lo demás de la tarjeta (VAF, RE, ISE,
-TF, TR, ...) se ignora; ignored_parameters() lo lista. Todo en float64.
+Transistors: transport Ebers-Moll (IS, BF, BR, with GMIN like ngspice)
+plus the Gummel-Poon recombination (ISE/NE, ISC/NC; ISE is what sets the
+oscillation frequency); CJC and CJE as LINEAR capacitors. The rest of the
+card (VAF, RE, TF, TR, ...) is ignored; ignored_parameters() lists it.
+Everything in float64.
 
-Uso:
-  fuzz_factory_model.py              punto de operación con perillas a la mitad
+Usage:
+  fuzz_factory_model.py              operating point with the knobs at noon
 """
 
 import math
@@ -30,21 +32,21 @@ import re
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPICE_DIR = os.path.join(HERE, "..", "effects", "fuzz-factory", "spice")
 NETLIST = os.path.join(SPICE_DIR, "fuzz_factory.cir")
-MODELS = os.path.join(SPICE_DIR, "modelos.lib")
+MODELS = os.path.join(SPICE_DIR, "models.lib")
 
-VT = 1.380649e-23 * 300.15 / 1.602176634e-19   # kT/q a 27 °C (TNOM de ngspice)
-GMIN = 1e-12                                     # S, como ngspice
-GUITAR = ("vg", "gtr", "0")                      # fuente de la guitarra
+VT = 1.380649e-23 * 300.15 / 1.602176634e-19   # kT/q at 27 °C (ngspice TNOM)
+GMIN = 1e-12                                     # S, like ngspice
+GUITAR = ("vg", "gtr", "0")                      # guitar source
 KNOBS = ("stab_r", "comp_r", "gate_r", "drive_x", "vol_x")
 USED_MODEL_PARAMS = ("is", "bf", "br", "ise", "ne", "isc", "nc", "cjc", "cje")
 
-NEWTON_TOL = 1e-10      # V, paso máximo para dar por convergido
+NEWTON_TOL = 1e-10      # V, maximum step to call it converged
 NEWTON_MAX_ITER = 100
-NEWTON_STALL = 8        # iteraciones seguidas sin bajar el residuo
-RESCUE_TRIES = 500      # arranques del rescate
+NEWTON_STALL = 8        # consecutive iterations without the residual going down
+RESCUE_TRIES = 500      # rescue starts
 
 
-# --- Lectura del netlist -------------------------------------------------
+# --- Netlist reading -----------------------------------------------------
 
 _SUFFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3,
            "k": 1e3, "meg": 1e6, "g": 1e9, "t": 1e12}
@@ -53,7 +55,7 @@ _NUMBER = re.compile(
 
 
 def spice_value(text, params=None):
-    """Evalúa un valor o expresión de SPICE ({...}, sufijos k, u, meg...)."""
+    """Evaluates a SPICE value or expression ({...}, suffixes k, u, meg...)."""
     expr = text.strip().strip("{}").lower()
 
     def number(match):
@@ -63,11 +65,11 @@ def spice_value(text, params=None):
     expr = _NUMBER.sub(number, expr)
     names = {"max": max, "min": min, "__builtins__": {}}
     names.update(params or {})
-    return float(eval(expr, names))  # noqa: S307 (netlist propio)
+    return float(eval(expr, names))  # noqa: S307 (own netlist)
 
 
 def _logical_lines(path):
-    """Líneas del archivo con las continuaciones '+' unidas, sin comentarios."""
+    """Lines of the file with the '+' continuations joined, no comments."""
     lines = []
     with open(path, encoding="ascii") as f:
         for raw in f:
@@ -82,7 +84,7 @@ def _logical_lines(path):
 
 
 def parse_models(path):
-    """Tarjetas .model: {nombre: (tipo, {parámetro: valor})}."""
+    """.model cards: {name: (type, {parameter: value})}."""
     models = {}
     for line in _logical_lines(path):
         m = re.match(r"\.model\s+(\S+)\s+(npn|pnp)\s*\((.*)\)", line)
@@ -94,8 +96,8 @@ def parse_models(path):
 
 
 def parse_netlist(path):
-    """Devuelve (parámetros por defecto, elementos). Cada elemento es
-    (tipo, nombre, nodos, valor) con el valor como texto de SPICE."""
+    """Returns (default parameters, elements). Each element is
+    (type, name, nodes, value) with the value as SPICE text."""
     params, elements = {}, []
     for line in _logical_lines(path):
         if line.startswith(".param"):
@@ -114,22 +116,22 @@ def parse_netlist(path):
 
 
 def ignored_parameters(models):
-    """Parámetros de las tarjetas que el modelo de Python no usa."""
+    """Card parameters the Python model does not use."""
     return {name: sorted(k for k in p if k not in USED_MODEL_PARAMS)
             for name, (_, p) in models.items()}
 
 
-# --- Álgebra lineal mínima (sin numpy) ------------------------------------
+# --- Minimal linear algebra (no numpy) ------------------------------------
 
 def mat_inv(a):
-    """Inversa por Gauss-Jordan con pivoteo parcial."""
+    """Inverse by Gauss-Jordan with partial pivoting."""
     n = len(a)
     m = [list(row) + [float(i == j) for j in range(n)]
          for i, row in enumerate(a)]
     for col in range(n):
         piv = max(range(col, n), key=lambda r: abs(m[r][col]))
         if abs(m[piv][col]) < 1e-300:
-            raise ZeroDivisionError("matriz singular")
+            raise ZeroDivisionError("singular matrix")
         m[col], m[piv] = m[piv], m[col]
         inv_p = 1.0 / m[col][col]
         m[col] = [v * inv_p for v in m[col]]
@@ -150,7 +152,7 @@ def mat_vec(a, v):
 
 
 def solve(a, b):
-    """Resuelve a·x = b (eliminación gaussiana con pivoteo; a pequeña)."""
+    """Solves a·x = b (Gaussian elimination with pivoting; a is small)."""
     n = len(b)
     m = [list(row) + [b[i]] for i, row in enumerate(a)]
     for col in range(n):
@@ -173,10 +175,10 @@ def solve(a, b):
 # --- Transistor ------------------------------------------------------------
 
 class Bjt:
-    """Ebers-Moll de transporte más las corrientes de recombinación de
-    Gummel-Poon (ISE/NE en base-emisor, ISC/NC en base-colector). Puertos:
-    (b, e) y (b, c); las corrientes de puerto son las que van de la base al
-    emisor y de la base al colector por dentro del dispositivo."""
+    """Transport Ebers-Moll plus the Gummel-Poon recombination currents
+    (ISE/NE at base-emitter, ISC/NC at base-collector). Ports: (b, e) and
+    (b, c); the port currents are the ones going from the base to the
+    emitter and from the base to the collector inside the device."""
 
     def __init__(self, polarity, mp):
         self.s = 1.0 if polarity == "npn" else -1.0
@@ -187,14 +189,14 @@ class Bjt:
 
     @staticmethod
     def _diode(i_s, n, v):
-        """(corriente, conductancia) de i_s·(e^(v/(n·VT)) − 1)."""
+        """(current, conductance) of i_s·(e^(v/(n·VT)) − 1)."""
         if i_s == 0.0:
             return 0.0, 0.0
         e = math.exp(min(v / (n * VT), 80.0))
         return i_s * (e - 1.0), i_s * e / (n * VT)
 
     def currents(self, vbe, vbc):
-        """(i_be, i_bc, jacobiano 2x2 respecto de (vbe, vbc))."""
+        """(i_be, i_bc, 2x2 Jacobian with respect to (vbe, vbc))."""
         s = self.s
         i_f, gf = self._diode(self.is_, 1.0, s * vbe)
         i_r, gr = self._diode(self.is_, 1.0, s * vbc)
@@ -209,7 +211,7 @@ class Bjt:
         return s * (ib + ic), -s * ic, jac
 
     def limit(self, v_new, v_old):
-        """Limitación de paso de unión (pnjlim de SPICE)."""
+        """Junction step limiting (SPICE pnjlim)."""
         s = self.s
         vn, vo = s * v_new, s * v_old
         if vn > self.vcrit and abs(vn - vo) > 2.0 * VT:
@@ -221,12 +223,12 @@ class Bjt:
         return s * vn
 
 
-# --- Circuito --------------------------------------------------------------
+# --- Circuit ---------------------------------------------------------------
 
 class FuzzFactory:
-    """Modelo DK del circuito. fs: frecuencia de muestreo INTERNA (ya
-    sobremuestreada). knobs: valores para KNOBS (0..1); los que falten
-    quedan con el valor por defecto del netlist."""
+    """DK model of the circuit. fs: INTERNAL sampling rate (already
+    oversampled). knobs: values for KNOBS (0..1); the missing ones keep
+    the netlist's default value."""
 
     def __init__(self, fs, knobs=None, netlist=NETLIST, models=MODELS,
                  output="out"):
@@ -237,11 +239,11 @@ class FuzzFactory:
         params.update(knobs or {})
         self.knobs = {k: params[k] for k in KNOBS}
         self._build(elements, params, output)
-        self.iterations = []       # iteraciones de Newton por muestra
-        self.rescues = 0           # muestras que necesitaron rescate
+        self.iterations = []       # Newton iterations per sample
+        self.rescues = 0           # samples that needed a rescue
         self.dc()
 
-    # Construcción de las matrices ------------------------------------
+    # Building the matrices -------------------------------------------
     def _build(self, elements, params, output):
         t = 1.0 / self.fs
         nodes, res, states, sources, self.bjts, ports = {}, [], [], [], [], []
@@ -308,7 +310,7 @@ class FuzzFactory:
                 v[pair[1]] -= 1.0
             return v
 
-        # Columnas del lado derecho: estados (·z), fuentes, uniones (−).
+        # Right-hand side columns: states (·z), sources, junctions (−).
         cols = [[z * x for x in incidence(p)] for p, _, z in states]
         cols += [[float(i == nn + k) for i in range(size)]
                  for k in range(ns)]
@@ -333,9 +335,9 @@ class FuzzFactory:
         self.D, self.E, self.F = ([r[k] for r in vp] for k in range(3))
         self.Do, self.Eo, self.Fo = split(rows([(out, None)])[0])
 
-    # Parte no lineal ----------------------------------------------------
+    # Nonlinear part -----------------------------------------------------
     def _currents(self, v):
-        """Corrientes de las 6 uniones y su jacobiano (diagonal por bloques)."""
+        """Currents of the 6 junctions and their Jacobian (block diagonal)."""
         i, jac = [], []
         for k, q in enumerate(self.bjts):
             ibe, ibc, j = q.currents(v[2 * k], v[2 * k + 1])
@@ -344,7 +346,7 @@ class FuzzFactory:
         return i, jac
 
     def _residual(self, p, f_mat, v):
-        """g(v) = p + F·i(v) − v, con i(v) y su jacobiano."""
+        """g(v) = p + F·i(v) − v, with i(v) and its Jacobian."""
         i, jac = self._currents(v)
         m = len(v)
         g = [p[r] + sum(f_mat[r][c] * i[c] for c in range(m)) - v[r]
@@ -353,7 +355,7 @@ class FuzzFactory:
 
     @staticmethod
     def _jacobian(f_mat, jac):
-        """dg/dv = F·di/dv − I (di/dv es diagonal por bloques de 2x2)."""
+        """dg/dv = F·di/dv − I (di/dv is block diagonal with 2x2 blocks)."""
         m = len(f_mat)
         jm = [[-float(r == c) for c in range(m)] for r in range(m)]
         for r in range(m):
@@ -364,12 +366,12 @@ class FuzzFactory:
         return jm
 
     def _newton(self, p, f_mat, v0):
-        """Resuelve v = p + F·i(v) partiendo de v0. Devuelve (v, i, iters).
+        """Solves v = p + F·i(v) starting from v0. Returns (v, i, iters).
 
-        Newton amortiguado: se recorre la dirección de Newton dv y, si el
-        paso no reduce ‖g‖², se acorta a la mitad (hasta 1/1024). Cada
-        candidato pasa por la limitación de unión (pnjlim). Sin esto, en
-        el salto de una oscilación de relajación Newton entra en ciclo."""
+        Damped Newton: it walks the Newton direction dv and, if the step
+        does not reduce ‖g‖², it is halved (down to 1/1024). Each candidate
+        goes through junction limiting (pnjlim). Without this, at the jump
+        of a relaxation oscillation Newton goes into a cycle."""
         v = list(v0)
         g, i, jac = self._residual(p, f_mat, v)
         norm = sum(x * x for x in g)
@@ -392,17 +394,17 @@ class FuzzFactory:
                 return v, i, it
             if stalled > NEWTON_STALL:
                 break
-        raise ArithmeticError("Newton no convergió")
+        raise ArithmeticError("Newton did not converge")
 
     def _solve(self, p, v0):
-        """Newton desde la solución anterior y, si falla, rescate.
+        """Newton from the previous solution and, if it fails, a rescue.
 
-        En el salto de una oscilación de relajación, con poco
-        sobremuestreo, la solución puede estar en otra rama: la curva de
-        soluciones tiene forma de S (pliegue) y Newton se estanca en un
-        mínimo local del residuo. El rescate prueba arranques
-        pseudoaleatorios con semilla fija (determinista) y cuenta el
-        evento en self.rescues; a 8x de sobremuestreo no hace falta."""
+        At the jump of a relaxation oscillation, with little oversampling,
+        the solution can be on another branch: the solution curve is
+        S-shaped (a fold) and Newton stalls in a local minimum of the
+        residual. The rescue tries pseudo-random starts with a fixed seed
+        (deterministic) and counts the event in self.rescues; at 8x
+        oversampling it is not needed."""
         try:
             return self._newton(p, self.F, v0)
         except ArithmeticError:
@@ -417,11 +419,11 @@ class FuzzFactory:
                 return self._newton(p, self.F, start)
             except ArithmeticError:
                 continue
-        raise ArithmeticError("sin solución tras el rescate")
+        raise ArithmeticError("no solution after the rescue")
 
-    # Punto de operación -------------------------------------------------
+    # Operating point ----------------------------------------------------
     def dc(self):
-        """Estado de equilibrio con la guitarra en 0 V (rampa de fuentes)."""
+        """Equilibrium state with the guitar at 0 V (source ramp)."""
         n = len(self.A)
         ima = [[float(r == c) - self.A[r][c] for c in range(n)]
                for r in range(n)]
@@ -442,9 +444,9 @@ class FuzzFactory:
         self.v = v
         return v
 
-    # Simulación ---------------------------------------------------------
+    # Simulation ---------------------------------------------------------
     def step(self, vin):
-        """Avanza una muestra con la guitarra en vin; devuelve la salida."""
+        """Advances one sample with the guitar at vin; returns the output."""
         u = self.u_const[:-1] + [vin]
         x = self.x
         p = [sum(a * b for a, b in zip(dr, x)) +
@@ -465,16 +467,16 @@ class FuzzFactory:
         return [self.step(s) for s in vin]
 
     def junction_voltages(self):
-        """{transistor k: (vbe, vbc)} del estado actual."""
+        """{transistor k: (vbe, vbc)} of the current state."""
         return {k: (self.v[2 * k], self.v[2 * k + 1])
                 for k in range(len(self.bjts))}
 
 
-# --- Medición de oscilaciones (compartida con fuzz_ref.py) ---------------
+# --- Oscillation measurement (shared with fuzz_ref.py) -------------------
 
 def osc_metrics(y, fs):
-    """(vpp, frecuencia en Hz o None) de un tramo de señal. La frecuencia se
-    estima con los cruces ascendentes por la media (interpolados)."""
+    """(vpp, frequency in Hz or None) of a stretch of signal. The frequency
+    is estimated from the rising crossings of the mean (interpolated)."""
     vpp = max(y) - min(y)
     mean = sum(y) / len(y)
     cross = [k + (mean - y[k]) / (y[k + 1] - y[k])
@@ -486,10 +488,10 @@ def osc_metrics(y, fs):
 
 def main():
     m = FuzzFactory(44100 * 4)
-    print("Uniones (vbe, vbc) con perillas a la mitad:")
+    print("Junctions (vbe, vbc) with the knobs at noon:")
     for k, (vbe, vbc) in m.junction_voltages().items():
         print(f"  Q{k + 1}: vbe = {vbe:+.6f} V   vbc = {vbc:+.6f} V")
-    print("Ignorado de las tarjetas:", ignored_parameters(m.models))
+    print("Ignored from the cards:", ignored_parameters(m.models))
 
 
 if __name__ == "__main__":

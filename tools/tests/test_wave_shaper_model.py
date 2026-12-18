@@ -1,7 +1,7 @@
-"""Pruebas del modelo de referencia del wave shaper (wave_shaper_model).
-No necesitan el firmware.
+"""Tests of the Wave Shaper reference model (wave_shaper_model).
+They do not need the firmware.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -19,9 +19,9 @@ import wave_shaper_model as ws  # noqa: E402
 
 
 def _exact_coefficients(taps):
-    """Coeficientes exactos del polinomio de grado 4 por los 5 puntos
-    (lo que da polyfit de Octave con 5 puntos), por Lagrange en
-    fracciones."""
+    """Exact coefficients of the degree-4 polynomial through the 5 points
+    (what Octave's polyfit gives with 5 points), by Lagrange in
+    fractions."""
     xs = [Fraction(x) for x in ws.TAP_POINTS]
     coeffs = [Fraction(0)] * 5
     for i, (xi, ti) in enumerate(zip(xs, taps)):
@@ -42,7 +42,7 @@ def _poly(c, x):
 
 class Controls(unittest.TestCase):
     def test_device_values_match_the_arm(self):
-        # Emulación de FUN_000201ec (conversión 0-100 -> 0-255 del ARM).
+        # Emulation of FUN_000201ec (the ARM's 0-100 -> 0-255 conversion).
         for pct, dev in ((0, 0), (1, 2), (25, 63), (50, 127), (75, 191),
                          (99, 252), (100, 255)):
             self.assertEqual(ws.to_device(pct), dev)
@@ -56,7 +56,7 @@ class Controls(unittest.TestCase):
         taps = [ws.tap(v) for v in range(256)]
         self.assertEqual(taps, sorted(taps))
         self.assertEqual((taps[0], taps[-1]), (-1.0, 1.0))
-        # Fuera de v = 0, el paso es 1/128.
+        # Away from v = 0, the step is 1/128.
         self.assertEqual(taps[1], -126 / 128)
 
     def test_gain_range(self):
@@ -111,8 +111,8 @@ class Polynomial(unittest.TestCase):
                 self.assertAlmostEqual(_poly(c, x), t, delta=1e-5)
 
     def test_clipping(self):
-        # Todos los taps en 1: p(u) = 1 dentro de [-1, 1]; con u = 2 el
-        # polinomio sale de rango y se recorta.
+        # All taps at 1: p(u) = 1 inside [-1, 1]; with u = 2 the
+        # polynomial goes out of range and is clipped.
         c = ws.coefficients([1.0, -1.0, 1.0, -1.0, 1.0])
         self.assertEqual(ws.shape(2.0, c), 1.0)
         self.assertEqual(ws.shape(-2.0, c), 1.0)
@@ -133,8 +133,8 @@ class Processing(unittest.TestCase):
         self.assertEqual(ws.WaveShaper().process(buf, params, False), buf)
 
     def test_default_is_close_to_identity(self):
-        # Con los valores por defecto solo actúan el Pre-LP a 20 kHz y el
-        # HPF de DC: un seno de 440 Hz pasa casi igual.
+        # With the default values only the 20 kHz Pre-LP and the DC HPF
+        # act: a 440 Hz sine passes almost unchanged.
         x = self._sine(4000)
         params = [ws.to_device(p) for p in ws.DEFAULTS]
         y = ws.WaveShaper().process([v for s in x for v in (s, s)],
@@ -143,8 +143,8 @@ class Processing(unittest.TestCase):
         self.assertLess(err, 0.02)
 
     def test_dc_offset_is_removed(self):
-        # Tap 0 en 0.5 y el resto en 0.5: p(u) = 0.5 constante; el HPF de
-        # DC lo lleva a 0.
+        # Tap 0 at 0.5 and the rest at 0.5: p(u) = 0.5 constant; the DC
+        # HPF takes it to 0.
         params = [191] * 5 + [0, 255]
         y = ws.WaveShaper().process([0.0] * 2 * 44100, params, True)
         self.assertEqual(y[0], 0.5)
@@ -157,8 +157,8 @@ class Processing(unittest.TestCase):
             params = [rnd.randrange(256) for _ in range(7)]
             y = ws.WaveShaper().process([v for s in x for v in (s, s)],
                                         params, True)
-            # Recorte a ±1 antes del HPF de DC: el HPF puede sumar como
-            # mucho el doble.
+            # Clipped to ±1 before the DC HPF: the HPF can add at most
+            # twice as much.
             self.assertLessEqual(max(abs(v) for v in y), 2.0)
 
 

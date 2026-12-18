@@ -14,7 +14,7 @@ the open questions below still apply.
 - Firmware builds (`build_firmware.py --fuzz`):
   - `work/patched/ampero_cfw_fuzz.bin`: compact 6x6x3x2 tables, checksum
     0x6D.
-  - `work/patched/ampero_cfw_fuzz_fina.bin`: fine 9x9x5x2 tables in two
+  - `work/patched/ampero_cfw_fuzz_fine.bin`: fine 9x9x5x2 tables in two
     slots (88 and 89), checksum 0x96.
 - Cost: ~1925 cycles/sample (target <= 2000; ~5900 free with a typical
   chain).

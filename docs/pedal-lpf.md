@@ -157,7 +157,7 @@ path, so it is used as a temporary and restored.
 04b14  .word  0                  ; acc4
 ```
 
-With a second-order filter (`--pedal-filtro 2o-4hz`, etc.), `0x4AD4`
+With a second-order filter (`--pedal-filter 2nd-4hz`, etc.), `0x4AD4`
 starts with `asrs r1,r2,#12`, followed by the dead zone, and the rest is
 `nop`.
 
@@ -172,7 +172,7 @@ inside the same block. Earlier versions of the dead zone used the message at
   `cave_code` encode the Thumb code; `set_lowpass(fw, d, ks)` writes both
   pieces (it first checks the original bytes of both; it rejects firmware
   with `exp4`/`cnt63` or that is already patched).
-- `tools/build_firmware.py --pedal-lpf [--pedal-zona D] [--pedal-filtro N]`:
+- `tools/build_firmware.py --pedal-lpf [--pedal-zone D] [--pedal-filter N]`:
   complete firmware with the low-pass filter and dead zone instead of the
   threshold and counter. Not the default until it is tested on the pedal.
 - Emulation in Ghidra (`tools/ghidra/EmuPedal.java`): writes both pieces,
@@ -184,8 +184,8 @@ inside the same block. Earlier versions of the dead zone used the message at
   (3387), and 2nd order at 4 Hz with D = 4 (3235).
 
 ```bash
-S=work/emu; D=3; N=4o-3.5hz; E=4; mkdir -p $S   # E: stages (2 or 4)
-python3 -B tools/pedal_lpf_model.py --vectores $S/vec.txt --zona $D --filtro $N
+S=work/emu; D=3; N=4th-3.5hz; E=4; mkdir -p $S   # E: stages (2 or 4)
+python3 -B tools/pedal_lpf_model.py --vectors $S/vec.txt --zone $D --filter $N
 python3 -B -c "import sys; sys.path.insert(0,'tools'); import arm_pedal as p, \
   pedal_lpf_model as m; ks = m.FILTERS['$N']; \
   print(f'{p.LPF_START:x} {p.lowpass_code(ks).hex()}'); \
@@ -194,8 +194,8 @@ python3 -B -c "import sys; sys.path.insert(0,'tools'); import arm_pedal as p, \
 /opt/ghidra/support/analyzeHeadless work/arm-ghidra ampero_arm -process \
   -noanalysis -readOnly -scriptPath tools/ghidra -postScript EmuPedal.java \
   "$PWD/$S/vec.txt" "$PWD/$S/emu.txt" "$PWD/$S/patch.txt" $E
-python3 -B tools/pedal_lpf_model.py --comparar $S/vec.txt $S/emu.txt \
-  --zona $D --filtro $N
+python3 -B tools/pedal_lpf_model.py --compare $S/vec.txt $S/emu.txt \
+  --zone $D --filter $N
 ```
 
 ## Test on the pedal
@@ -217,8 +217,8 @@ With the gate and the Wave Shaper. Recalibrate the pedal after flashing.
 4. Fast sweep: the latency should not be annoying (~130 ms to 90 %).
 5. Volume or wah assigned to the pedal: still work.
 
-If it oscillates, go back to D = 4 (`--pedal-zona 4`); the tested reference
-is `--pedal-filtro 2o-4hz --pedal-zona 4`.
+If it oscillates, go back to D = 4 (`--pedal-zone 4`); the tested reference
+is `--pedal-filter 2nd-4hz --pedal-zone 4`.
 
 ## Result
 

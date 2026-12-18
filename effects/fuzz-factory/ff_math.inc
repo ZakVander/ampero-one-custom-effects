@@ -1,10 +1,10 @@
-; Fuzz Factory: subrutinas de cálculo (las incluye ff_core.inc).
-; Cada una es la función homónima de tools/fuzz_sharc_model.py con el MISMO
-; ORDEN DE OPERACIONES. Convención: argumento en F0, resultado en F0;
-; pisan solo R0-R3, salvo donde se indica.
+; Fuzz Factory: math subroutines (included by ff_core.inc).
+; Each one is the function of the same name in tools/fuzz_sharc_model.py
+; with the SAME ORDER OF OPERATIONS. Convention: argument in F0, result in
+; F0; they only clobber R0-R3, except where noted.
 
-; Horner de grado 6 de la tabla en I4 (c0..c6) evaluado en F0: F2 = p.
-; Pisa R3 e I4.
+; Degree-6 Horner of the table at I4 (c0..c6) evaluated at F0: F2 = p.
+; Clobbers R3 and I4.
 horner6:
         MODIFY(I4,6)
         R2 = DM(I4,M7)             ; c6
@@ -15,7 +15,7 @@ horner6_end:
         F2 = F2 + F3
         RTS
 
-; log2f: x > 0 normal. log2 = e + t·p(t), con m = 1 + t la mantisa.
+; log2f: x > 0 normal. log2 = e + t·p(t), with m = 1 + t the mantissa.
 log2f:
         R1 = LSHIFT R0 BY -23
         R2 = 127
@@ -34,7 +34,7 @@ log2f:
         F0 = F1 + F0
         NOP
 
-; exp2f: 2^y con y recortado a [-125, 126]; 2^n se suma al exponente.
+; exp2f: 2^y with y clipped to [-125, 126]; 2^n is added to the exponent.
 exp2f:
         R1 = -125.0
         F0 = MAX(F0, F1)
@@ -50,7 +50,7 @@ exp2f:
         R0 = R2 + R1
         NOP
 
-; recipf: 1/x para x > 0 (semilla mágica y 3 pasos de Newton).
+; recipf: 1/x for x > 0 (magic seed and 3 Newton steps).
 recipf:
         R1 = 0x7EF311C3
         R1 = R1 - R0
@@ -66,7 +66,7 @@ recipf:
         F2 = F3 - F2
         F0 = F1 * F2
 
-; rsqrtf: 1/raíz(x) para x >= 1 (semilla mágica y 3 pasos de Newton).
+; rsqrtf: 1/sqrt(x) for x >= 1 (magic seed and 3 Newton steps).
 rsqrtf:
         R1 = LSHIFT R0 BY -1
         R2 = 0x5F3759DF
@@ -84,8 +84,8 @@ rsqrt_end:
         F0 = PASS F1
         NOP
 
-; fo_a1: a1 = (k - 1)/(k + 1) de la sección bilineal en f = 2^lf (F0 = lf),
-; k = tan(pi·f/fs) por polinomio. Pisa además R4 e I4.
+; fo_a1: a1 = (k - 1)/(k + 1) of the bilinear section at f = 2^lf (F0 = lf),
+; k = tan(pi·f/fs) by polynomial. Also clobbers R4 and I4.
 fo_a1:
         R1 = DM(k_log2_pi_fsi)
         CALL exp2f (DB)
@@ -111,8 +111,8 @@ fo_a1_tan:
         F0 = F4 * F0
         NOP
 
-; tanh_e: x >= 0 en F0 -> F0 = tanh(x), F4 = 1 - tanh²(x), con
-; e = 2^(-2·log2e·x). Pisa además R4, R8 e I4.
+; tanh_e: x >= 0 in F0 -> F0 = tanh(x), F4 = 1 - tanh²(x), with
+; e = 2^(-2·log2e·x). Also clobbers R4, R8 and I4.
 tanh_e:
         R1 = DM(k_m2log2e)
         CALL exp2f (DB)
@@ -131,7 +131,7 @@ tanh_e:
         F0 = F8 * F0
         NOP
 
-; leak: 1 - exp(-1/(tau·fs)) con tau = 2^ltau (F0 = ltau). Pisa I4.
+; leak: 1 - exp(-1/(tau·fs)) with tau = 2^ltau (F0 = ltau). Clobbers I4.
 leak:
         F0 = -F0
         R1 = DM(k_log2_fsi)
@@ -146,8 +146,8 @@ leak:
         R1 = 1.0
         F0 = F1 - F0
 
-; clip_norm: x >= 0 en F0 -> F0 = T(x), F1 = L(x) de la tabla lineal de
-; tanh y su integral. Pisa R2, R3, R4 e I4.
+; clip_norm: x >= 0 in F0 -> F0 = T(x), F1 = L(x) from the linear table of
+; tanh and its integral. Clobbers R2, R3, R4 and I4.
 clip_norm:
         R1 = DM(k_clip_x)
         COMP(F0, F1)

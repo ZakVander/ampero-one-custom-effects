@@ -6,8 +6,8 @@ Screamood and the other effects in Sound Clone 2 to 5).
 
 | Effect | build_firmware option | Replaces | FX1 | FX2 | Parameters |
 |---|---|---|---|---|---|
-| Asym Gate | default (`--sin-gate` to omit) | Custom Gate | 11 | 33 | Upper, Lower, Pre-LP, Octave up*, Aggressive* |
-| Wave Shaper | default (`--sin-wave-shaper` to omit) | Behemoth M | 82 | 82 | Tap −1 … Tap +1, Gain, Pre-LP |
+| Asym Gate | default (`--no-gate` to omit) | Custom Gate | 11 | 33 | Upper, Lower, Pre-LP, Octave up*, Aggressive* |
+| Wave Shaper | default (`--no-wave-shaper` to omit) | Behemoth M | 82 | 82 | Tap −1 … Tap +1, Gain, Pre-LP |
 | Bazz Fuss | `--bazz` | Smart Gate | 9 | 31 | Gain, Volume, R1*, Transistor* |
 | Fuzz Factory | `--fuzz` | Basshammer 1 | 83 | 83 | Drive, Volume, Gate, Comp, Stab |
 | Tone Bender | `--tone-bender` | Basshammer 2 | 84 | 84 | Tone, Volume, Fuzz |
@@ -69,7 +69,7 @@ expected values.
 
 `editor_xml.py` replaces, in `algorithm.xml`, the name and controls of the
 same slots (FX1 and FX2), the help text in `description_en.xml` and the
-image (thumbnails from `effects/miniaturas/`). The heavy effects (Bazz Fuss,
+image (thumbnails from `effects/thumbnails/`). The heavy effects (Bazz Fuss,
 Fuzz Factory and Tone Bender, ~1800-2000 cycles per sample each) warn in
 their help text that, combined with other demanding effects, the pedal may
 overload.

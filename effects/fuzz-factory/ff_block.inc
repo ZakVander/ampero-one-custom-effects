@@ -1,9 +1,9 @@
-; Fuzz Factory: recálculo por bloque (lo incluye ff_core.inc): la función
-; SharcFuzz._block de tools/fuzz_sharc_model.py, con el MISMO ORDEN DE
-; OPERACIONES. Pisa R0-R4, R8-R12, I0-I2, I4 e I5.
+; Fuzz Factory: per-block recomputation (included by ff_core.inc): the
+; function SharcFuzz._block of tools/fuzz_sharc_model.py, with the SAME
+; ORDER OF OPERATIONS. Clobbers R0-R4, R8-R12, I0-I2, I4 and I5.
 
-; bracket: I5 = eje (grilla, n - 2, paso en el índice), F0 = v -> F0 = t,
-; R1 = k·paso, R2 = k. El inverso del paso se calcula (recipf).
+; bracket: I5 = axis (grid, n - 2, step in the index), F0 = v -> F0 = t,
+; R1 = k·step, R2 = k. The inverse of the step is computed (recipf).
 bracket:
         R1 = DM(0,I5)
         I4 = R1
@@ -36,7 +36,7 @@ br_found:
         R8 = DM(I4,M6)             ; g[k]
         F4 = F0 - F8               ; v - g[k]
         R0 = DM(I4,M5)             ; g[k + 1]
-        F0 = F0 - F8               ; paso
+        F0 = F0 - F8               ; step
         R12 = PASS R1
         R8 = PASS R2
         CALL recipf
@@ -46,9 +46,9 @@ br_found:
         R2 = PASS R8
         NOP
 
-; corners: I5 = 4 ejes seguidos, t_cv = los 4 valores -> cn_w (pesos) y cn_i
-; (desplazamiento del registro) de las 16 esquinas; el bit a de la esquina
-; elige el punto de arriba en el eje a.
+; corners: I5 = 4 consecutive axes, t_cv = the 4 values -> cn_w (weights)
+; and cn_i (record offset) of the 16 corners; bit a of the corner picks the
+; upper point on axis a.
 corners:
         I0 = t_cv
         I1 = ax_t
@@ -74,7 +74,7 @@ corners_ax:
         DM(t_base) = R1
         I0 = cn_w
         I1 = cn_i
-        R12 = 0                    ; esquina
+        R12 = 0                    ; corner
         LCNTR = 16, DO corners_c UNTIL LCE
         R1 = DM(t_base)
         R2 = 1
@@ -119,7 +119,7 @@ corners_c:
         R12 = R12 + 1
         RTS
 
-; fields: Σ peso·byte por campo (esquinas en orden) y valor = d + e·Σ.
+; fields: Σ weight·byte per field (corners in order) and value = d + e·Σ.
 fields:
         I2 = t_acc
         R12 = ff_rows
@@ -135,8 +135,8 @@ fields:
         R0 = DM(I1,M6)
         R0 = R0 + R12
         I4 = R0
-        R1 = DM(I0,M6)             ; peso
-        R0 = DM(I4,M5)             ; palabra
+        R1 = DM(I0,M6)             ; weight
+        R0 = DM(I4,M5)             ; word
         R2 = R0 AND R3
         F2 = FLOAT R2
         F2 = F1 * F2
@@ -176,7 +176,7 @@ fields_v:
         DM(I4,M6) = R0
         RTS
 
-; level: nivel de la nota (t_level) y su log2 (t_ll).
+; level: level of the note (t_level) and its log2 (t_ll).
 level:
         R0 = DM(vals + FI_LNORM)
         CALL exp2f
@@ -190,9 +190,9 @@ level:
         DM(t_ll) = R0
         NOP
 
-; lock: enganche (SharcFuzz._lock_rel y _lock_gain) -> t_lg y t_gain. La
-; tabla está en el relleno de los registros: el valor j en el registro
-; j >> 2, palabra LOCK_WORD, bits 16 + 4·(j & 3).
+; lock: lock (SharcFuzz._lock_rel and _lock_gain) -> t_lg and t_gain. The
+; table is in the record padding: value j in record j >> 2, word LOCK_WORD,
+; bits 16 + 4·(j & 3).
 lock:
         R0 = DM(knobs + 4)         ; stab, gate, comp, drive
         DM(t_cv + 0) = R0
@@ -204,7 +204,7 @@ lock:
         DM(t_cv + 3) = R0
         I5 = ax_lock
         CALL corners
-        R8 = 0                     ; Σ peso·valor
+        R8 = 0                     ; Σ weight·value
         R3 = 0xF
         I0 = cn_w
         I1 = cn_i
@@ -227,7 +227,7 @@ lock:
         IF NE R4 = LSHIFT R4 BY -8
         R4 = R4 AND R3
         F4 = FLOAT R4
-        R1 = DM(I0,M6)             ; peso
+        R1 = DM(I0,M6)             ; weight
         F4 = F1 * F4
 lock_c:
         F8 = F8 + F4
@@ -262,7 +262,7 @@ lock_c:
         DM(t_gain) = R0
         NOP
 
-; level_fields: campos del nivel interpolados en log2(nivel·ganancia) ->
+; level_fields: level fields interpolated in log2(level·gain) ->
 ; lv[6].
 level_fields:
         R0 = DM(t_ll)
@@ -284,8 +284,8 @@ level_f:
         DM(I1,M6) = R2
         RTS
 
-; set_filters: coeficientes de la entrada (b, a en c_pre_ba) y de los
-; filtros de salida.
+; set_filters: coefficients of the input (b, a in c_pre_ba) and of the
+; output filters.
 set_filters:
         I1 = vals + FI_LFL1
         I2 = c_pre_ba + 1
@@ -334,7 +334,7 @@ set_pre:
         DM(c_pre_ba + 6) = R0
         NOP
 
-; set_core: parámetros del núcleo del bloque.
+; set_core: core parameters of the block.
 set_core:
         R0 = DM(lv + 1)            ; vp
         CALL exp2f
@@ -412,7 +412,7 @@ set_core_lim:
         R1 = DM(c_b0)
         F0 = F1 + F0
         DM(c_theta) = R0
-; Cota de la sujeción: c <= max(b0 + margen·g·amp - theta, 0).
+; Clamp bound: c <= max(b0 + margin·g·amp - theta, 0).
         R0 = DM(st_env)
         R1 = DM(k_inv_csine)
         F0 = F0 * F1
@@ -437,7 +437,7 @@ set_core_lim:
         R0 = DM(lv + 5)            ; td
         CALL leak
         DM(c_kd) = R0
-; f1 = F(u1) con los v nuevos.
+; f1 = F(u1) with the new v.
         R0 = DM(st_u1)
         F0 = PASS F0
         IF LT JUMP set_core_uneg
@@ -460,16 +460,16 @@ set_core_f1:
         DM(st_f1) = R1
         NOP
 
-; set_osc: oscilador del bloque (esquinas que oscilan, desvanecido y
-; apagado por la nota). t_cv = (stab, gate, comp, drive), como lo dejó lock
-; (nada lo pisa en el medio).
+; set_osc: block oscillator (corners that oscillate, fade and turning off
+; by the note). t_cv = (stab, gate, comp, drive), as lock left it (nothing
+; overwrites it in between).
 set_osc:
         I5 = ax_osc
         CALL corners
-        R8 = 0                     ; peso
+        R8 = 0                     ; weight
         R9 = 0                     ; log2 Vpp
         R10 = 0                    ; log2 f
-        R11 = 0                    ; ciclo
+        R11 = 0                    ; duty
         R3 = 0xFF
         R12 = ff_osc
         I0 = cn_w
@@ -549,7 +549,7 @@ set_osc_v:
         DM(t_fade) = R0
         R0 = DM(t_level)
         R1 = DM(t_gain)
-        F0 = F0 * F1               ; nivel con el enganche
+        F0 = F0 * F1               ; level with the lock
         R1 = DM(k_osc_inv_l0)
         F0 = F0 * F1
         R1 = DM(k_min_ratio)

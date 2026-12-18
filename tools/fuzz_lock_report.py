@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
-"""Informe del enganche de la oscilación a la nota (etapa osc_lock de
+"""Report of the oscillation locking to the note (osc_lock stage of
 fuzz_char.py, ngspice).
 
-Con Stab la oscilación puede engancharse al tono de la nota y sostenerla
-(el "sustain" del pedal). Por bloque de 50 ms compara la salida con Stab y
-la de la nota sola (Stab en 0, mismas perillas) y lo clasifica:
+With Stab the oscillation can lock to the pitch of the note and sustain it
+(the pedal's "sustain"). Per 50 ms block it compares the output with Stab
+and that of the note alone (Stab at 0, same knobs) and classifies it:
 
-- nota: la salida con Stab no supera a la nota sola por más de SUSTAIN_DB;
-- enganche: la supera y casi toda la energía es armónica de la nota
-  (no armónica < LOCKED_DB);
-- libre: domina la oscilación con su propio tono (no armónica > FREE_DB);
-- mezcla: el resto (la nota y la oscilación libre a la vez).
+- note: the output with Stab does not exceed the note alone by more than
+  SUSTAIN_DB;
+- locked: it exceeds it and almost all the energy is harmonic of the note
+  (non-harmonic < LOCKED_DB);
+- free: the oscillation dominates with its own pitch (non-harmonic > FREE_DB);
+- mixed: the rest (the note and the free oscillation at once).
 
-Para cada caso informa el tramo de enganche más largo: nivel de entrada al
-empezar y al soltarse (la nota es LOCK_AMP·e^(−θt)) y nivel sostenido.
+For each case it reports the longest locked stretch: input level when it
+starts and when it lets go (the note is LOCK_AMP·e^(−θt)) and sustained level.
 
-Uso (desde la raíz del repo):
-  python3 -B tools/fuzz_lock_report.py            resumen
-  python3 -B tools/fuzz_lock_report.py --casos    además, un renglón por caso
-  python3 -B tools/fuzz_lock_report.py --wav N... exporta las ondas del caso
-                                                  N (con y sin Stab) a WAV
+Usage (from the repository root):
+  python3 -B tools/fuzz_lock_report.py            summary
+  python3 -B tools/fuzz_lock_report.py --cases    also, one line per case
+  python3 -B tools/fuzz_lock_report.py --wav N... exports the waves of case
+                                                  N (with and without Stab) to WAV
 """
 
 import argparse
@@ -46,8 +47,8 @@ def load():
 
 
 def pairs(char):
-    """[(con Stab, nota sola)] en el orden de la corrida: por cada θ, los
-    LOCK_N casos con Stab y después los mismos con Stab en 0."""
+    """[(with Stab, note alone)] in run order: for each θ, the LOCK_N cases
+    with Stab and then the same ones with Stab at 0."""
     out = []
     lock = char["osc_lock"]
     for theta, _ in char["lock_decays"]:
@@ -58,7 +59,7 @@ def pairs(char):
 
 
 def classify(with_stab, alone):
-    """Clase de cada bloque de 50 ms (ver el docstring del módulo)."""
+    """Class of each 50 ms block (see the module docstring)."""
     step = round(fc.OSC_NOTE_BLOCK / fc.GATE_BLOCK)
     out = []
     for i, nh in enumerate(with_stab["nonharm_db"]):
@@ -66,30 +67,30 @@ def classify(with_stab, alone):
         b = alone["env_db"][i * step:(i + 1) * step]
         diff = sum(a) / len(a) - sum(b) / len(b)
         if nh > FREE_DB:
-            out.append("libre")
+            out.append("free")
         elif diff <= SUSTAIN_DB:
-            out.append("nota")
+            out.append("note")
         elif nh < LOCKED_DB:
-            out.append("enganche")
+            out.append("locked")
         else:
-            out.append("mezcla")
+            out.append("mixed")
     return out
 
 
 def longest_lock(classes):
-    """(primer bloque, cantidad) del tramo de enganche más largo."""
+    """(first block, count) of the longest locked stretch."""
     best, start = (0, 0), None
-    for i, c in enumerate(classes + ["fin"]):
-        if c == "enganche" and start is None:
+    for i, c in enumerate(classes + ["end"]):
+        if c == "locked" and start is None:
             start = i
-        elif c != "enganche" and start is not None:
+        elif c != "locked" and start is not None:
             best = max(best, (i - start, start), key=lambda b: b[0])
             start = None
     return best[1], best[0]
 
 
 def input_db(char, theta, block):
-    """Nivel de la nota de entrada (pico, dB re 1 V) a mitad del bloque."""
+    """Level of the input note (peak, dB re 1 V) in the middle of the block."""
     t = (block + 0.5) * fc.OSC_NOTE_BLOCK
     return fc.db(char["lock_amp"] * math.exp(-theta * t))
 
@@ -116,27 +117,27 @@ def report(char, per_case):
     for theta, _ in char["lock_decays"]:
         part = [r for r in rows if r["theta"] == theta]
         locked = [r for r in part if r["lock_s"] >= 2 * fc.OSC_NOTE_BLOCK]
-        print(f"θ = {theta:g} 1/s (τ = {1 / theta:.2f} s): {len(locked)} de "
-              f"{len(part)} casos con enganche de 100 ms o más")
+        print(f"θ = {theta:g} 1/s (τ = {1 / theta:.2f} s): {len(locked)} of "
+              f"{len(part)} cases locked for 100 ms or more")
         if locked:
-            for key, label in (("lock_s", "duración (s)"),
-                               ("in_from_db", "entrada al engancharse (dB)"),
-                               ("in_to_db", "entrada al soltarse (dB)"),
-                               ("held_db", "nivel sostenido (dB)"),
-                               ("held_span_db", "variación sostenida (dB)")):
+            for key, label in (("lock_s", "duration (s)"),
+                               ("in_from_db", "input when locking (dB)"),
+                               ("in_to_db", "input when letting go (dB)"),
+                               ("held_db", "sustained level (dB)"),
+                               ("held_span_db", "sustained variation (dB)")):
                 v = sorted(r[key] for r in locked)
-                print(f"  {label:30s} mín {v[0]:6.2f}  mediana "
-                      f"{v[len(v) // 2]:6.2f}  máx {v[-1]:6.2f}")
+                print(f"  {label:30s} min {v[0]:6.2f}  median "
+                      f"{v[len(v) // 2]:6.2f}  max {v[-1]:6.2f}")
         counts = {}
         for r in part:
             for c in r["classes"]:
                 counts[c] = counts.get(c, 0) + 1
         total = sum(counts.values())
-        print("  bloques: " + ", ".join(f"{c} {100 * n / total:.0f} %"
+        print("  blocks: " + ", ".join(f"{c} {100 * n / total:.0f} %"
                                          for c, n in sorted(counts.items())))
     if per_case:
-        symbol = {"nota": ".", "enganche": "E", "libre": "o", "mezcla": "m"}
-        print("\nN    θ   stab  gate  comp  drive  bloques (50 ms)")
+        symbol = {"note": ".", "locked": "E", "free": "o", "mixed": "m"}
+        print("\nN    θ   stab  gate  comp  drive  blocks (50 ms)")
         for i, r in enumerate(rows):
             print(f"{i:<3d} {r['theta']:4g}  " +
                   "  ".join(f"{v:4.2f}" for v in r["knobs"]) + "  " +
@@ -145,8 +146,8 @@ def report(char, per_case):
 
 
 def export_wav(index, out_dir):
-    """Ondas del caso `index` de --casos (con Stab y la nota sola), del
-    archivo LOCK_WAVES que guarda fuzz_char, a WAV de 16 bits."""
+    """Waves of case `index` of --cases (with Stab and the note alone), from
+    the LOCK_WAVES file saved by fuzz_char, to 16-bit WAV."""
     import numpy as np
     char = load()
     n_knobs = len(char["osc_lock"]) // (2 * len(char["lock_decays"]))
@@ -154,22 +155,22 @@ def export_wav(index, out_dir):
     theta = char["lock_decays"][block][0]
     data = np.load(fc.LOCK_WAVES)
     os.makedirs(out_dir, exist_ok=True)
-    for tag, idx in (("stab", k), ("sola", k + n_knobs)):
+    for tag, idx in (("stab", k), ("alone", k + n_knobs)):
         w = data[f"t{theta:g}_{idx}"]
         w = w / max(float(np.max(np.abs(w))), 1e-9) * 0.9
-        path = os.path.join(out_dir, f"caso{index}_{tag}.wav")
+        path = os.path.join(out_dir, f"case{index}_{tag}.wav")
         with wave.open(path, "wb") as f:
             f.setnchannels(1)
             f.setsampwidth(2)
             f.setframerate(fc.FS)
             f.writeframes(b"".join(struct.pack("<h", round(v * 32767))
                                    for v in w))
-        print("escrito", path)
+        print("wrote", path)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--casos", action="store_true")
+    ap.add_argument("--cases", action="store_true")
     ap.add_argument("--wav", type=int, nargs="+")
     ap.add_argument("--dir", default=os.path.dirname(fc.LOCK_WAVES))
     args = ap.parse_args()
@@ -177,7 +178,7 @@ def main():
         for n in args.wav:
             export_wav(n, args.dir)
         return
-    report(load(), args.casos)
+    report(load(), args.cases)
 
 
 if __name__ == "__main__":

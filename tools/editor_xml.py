@@ -1,34 +1,33 @@
 #!/usr/bin/env python3
-"""Adapta los archivos del Ampero Editor (V1.6.0) al Asym Gate y al wave
-shaper.
+"""Adapts the Ampero Editor (V1.6.0) files to the custom effects.
 
-El editor no trae los efectos en el ejecutable: los lee de XML en su
-carpeta de instalación (Resource/Ampero/):
+The editor does not carry the effects in its executable: it reads them
+from XML in its installation folder (Resource/Ampero/):
 
-- File/algorithm.xml: efectos de la Ampero One por bloque ("Module") y
-  número interno ("Index"; Screamood = FX1 33 y FX2 4), con sus perillas e
-  interruptores.
-- File/description_en.xml: texto de ayuda, por bloque ("Catalog") e "ID"
-  (el mismo número).
-- Image/<bloque>/<nombre>.png: la imagen del efecto, buscada por nombre.
+- File/algorithm.xml: Ampero One effects per block ("Module") and internal
+  number ("Index"; Screamood = FX1 33 and FX2 4), with their knobs and
+  switches.
+- File/description_en.xml: help text, per block ("Catalog") and "ID" (the
+  same number).
+- Image/<block>/<name>.png: the effect image, looked up by name.
 
-Los XML no son XML estricto (hay atributos duplicados), así que no se
-reescriben: se cambia el texto en su lugar y se conserva el formato. No se
-modifica la instalación: se escribe una carpeta con los archivos cambiados,
-con la misma estructura, para copiarla sobre Resource/Ampero/.
+The XML files are not strict XML (there are duplicate attributes), so they
+are not rewritten: the text is changed in place and the format is kept.
+The installation is not modified: a folder with the changed files is
+written, with the same structure, to be copied over Resource/Ampero/.
 
-Cada efecto propio reemplaza, en FX1 y FX2, al mismo efecto que en el
-firmware (build_firmware.py): Asym Gate a Custom Gate, Wave Shaper a
-Behemoth M, Bazz Fuss a Smart Gate, Fuzz Factory a Basshammer 1 y Tone
-Bender a Basshammer 2. Se reemplazan el nombre, las perillas e
-interruptores (con sus valores por defecto), la ayuda y la imagen
-(miniaturas propias de effects/miniaturas/). Screamood y los Sound Clone
-quedan como en fábrica.
+Each custom effect replaces, in FX1 and FX2, the same effect as in the
+firmware (build_firmware.py): Asym Gate for Custom Gate, Wave Shaper for
+Behemoth M, Bazz Fuss for Smart Gate, Fuzz Factory for Basshammer 1 and
+Tone Bender for Basshammer 2. The name, the knobs and switches (with their
+default values), the help and the image are replaced (custom thumbnails
+from effects/thumbnails/). Screamood and the Sound Clones stay as they
+come from the factory.
 
-Uso:
-  editor_xml.py <Resource/Ampero del editor> -o <carpeta de salida>
-  editor_xml.py ... --sin-gate --sin-wave-shaper --bazz --fuzz --tone-bender
-  (las mismas opciones que el firmware)
+Usage:
+  editor_xml.py <editor Resource/Ampero> -o <output folder>
+  editor_xml.py ... --no-gate --no-wave-shaper --bazz --fuzz --tone-bender
+  (the same options as the firmware)
 
 """
 
@@ -53,7 +52,7 @@ def _slots(slot):
     return (("FX1", str(slot[0])), ("FX2", str(slot[1])))
 
 
-# Controles originales de las ranuras (los del editor V1.6.0).
+# Original controls of the slots (those of editor V1.6.0).
 OLD_CONTROLS = {
     GATE_REPLACES: ("Threshold", "Attack", "Release"),
     WS_REPLACES: ("Gain", "Blend", "Volume", "Low", "Low Mid", "High Mid",
@@ -62,30 +61,30 @@ OLD_CONTROLS = {
     FF_REPLACES: ("Gain", "Master", "Bass", "Middle", "Mid Freq", "Treble"),
     TB_REPLACES: ("Gain", "Master", "Bass", "Middle", "Mid Freq", "Treble"),
 }
-# Como Screamood: 3 perillas arriba y 2 interruptores abajo.
+# Like Screamood: 3 knobs on top and 2 switches below.
 GATE_POSITIONS = ((83, 70), (228, 70), (373, 70), (156, 188), (302, 188))
 GATE_KINDS = ("knob",) * 3 + ("switch",) * 2
-# Perillas del wave shaper: (DisplayMin, DisplayMax) y posición (la de
-# Squeezer, otro efecto de 7 perillas: 4 arriba y 3 abajo). El valor real
-# va de 0 a 100 (Min/Max, como la perilla "Fine" de los efectos de
-# fábrica): sin Min/Max el editor toma la escala mostrada como valor real.
-# El editor solo muestra enteros (probado): taps en % (-100 a 100) y Gain
-# en décimas (10 a 50 = x1.0 a x5.0).
+# Wave Shaper knobs: (DisplayMin, DisplayMax) and position (that of
+# Squeezer, another 7-knob effect: 4 on top and 3 below). The real value
+# goes from 0 to 100 (Min/Max, like the "Fine" knob of the factory
+# effects): without Min/Max the editor takes the displayed scale as the
+# real value. The editor only shows integers (tested): taps in % (-100 to
+# 100) and Gain in tenths (10 to 50 = x1.0 to x5.0).
 WS_DISPLAY = ((-100.0, 100.0),) * 5 + ((10.0, 50.0), (0.0, 100.0))
 WS_POSITIONS = ((72, 70), (176, 70), (280, 70), (384, 70),
                 (72, 188), (176, 188), (280, 188))
-# Como Screamood: perillas arriba, interruptores abajo.
+# Like Screamood: knobs on top, switches below.
 BZ_POSITIONS = ((83, 70), (228, 70), (156, 188), (302, 188))
 BZ_KINDS = ("knob", "knob", "switch", "switch")
 FF_POSITIONS = ((83, 70), (228, 70), (373, 70), (156, 188), (302, 188))
-TB_POSITIONS = ((83, 133), (228, 133), (373, 133))  # como Green Drive
-# Miniaturas propias (140 px, como las de fábrica), por nombre de efecto;
-# si falta una, se copia la imagen de fábrica del Target.
+TB_POSITIONS = ((83, 133), (228, 133), (373, 133))  # like Green Drive
+# Custom thumbnails (140 px, like the factory ones), by effect name; if one
+# is missing, the factory image of the Target is copied.
 THUMBNAILS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
-                          "effects", "miniaturas", "140px")
+                          "effects", "thumbnails", "140px")
 ALGORITHMS = os.path.join("File", "algorithm.xml")
 DESCRIPTIONS = os.path.join("File", "description_en.xml")
-# En inglés, como el resto de las descripciones del editor.
+# In English, like the rest of the editor descriptions.
 DESCRIPTION = (
     "Asym Gate is an asymmetric gate (a custom effect that replaces "
     "Custom Gate). Each half of the waveform has its own threshold: "
@@ -100,9 +99,9 @@ DESCRIPTION = (
     "get an octave up\r\n"
     "Aggressive: Keeps the full level of what passes the thresholds for "
     "a harsher sound")
-# Aviso para los efectos pesados (Bazz Fuss, Fuzz Factory y Tone Bender:
-# cerca de 2000 ciclos por muestra cada uno, de unos 5900 libres con una
-# cadena típica; effects/cpu-load/description.md).
+# Warning for the heavy effects (Bazz Fuss, Fuzz Factory and Tone Bender:
+# about 2000 cycles per sample each, out of some 5900 free with a typical
+# chain; effects/cpu-load/description.md).
 HEAVY_NOTE = (
     "\r\n\r\nCaution: this is a heavy effect that uses a large part of the "
     "DSP. Use it with care together with other demanding effects (amps, "
@@ -165,14 +164,14 @@ DESCRIPTION_TB = (
 
 
 class Target:
-    """Un efecto del editor a cambiar: casillas, nombres viejos y nuevos."""
+    """An editor effect to change: blocks, old and new names."""
 
     def __init__(self, slots, old_name, old_params, new_name, description,
                  new_params, knobs=None, defaults=None, image=None):
-        """knobs: si se da, las perillas se reemplazan por estas
-        (nombre, defecto, (DisplayMin, DisplayMax), (x, y)); si no, solo
-        se cambian los nombres (new_params) y los valores por defecto de
-        `defaults` ({nombre nuevo: valor})."""
+        """knobs: if given, the knobs are replaced by these
+        (name, default, (DisplayMin, DisplayMax), (x, y)); otherwise, only
+        the names (new_params) and the default values of `defaults`
+        ({new name: value}) are changed."""
         self.slots, self.old_name, self.old_params = slots, old_name, \
             old_params
         self.new_name, self.description = new_name, description
@@ -201,7 +200,7 @@ FUZZ = _target(FF_SLOT, FF_REPLACES, FF_EFFECT, DESCRIPTION_FF, FF_PARAMS,
 TONE_BENDER = _target(TB_SLOT, TB_REPLACES, TB_EFFECT, DESCRIPTION_TB,
                       TB_PARAMS, TB_DEFAULTS, TB_POSITIONS)
 
-# Etiqueta de apertura; los valores entre comillas pueden contener ">".
+# Opening tag; the quoted values may contain ">".
 _TAG = re.compile(r'<(Algorithm|Catalog)\b((?:[^>"]|"[^"]*")*)>')
 _ATTR = re.compile(r'(\w+)\s*=\s*"([^"]*)"')
 
@@ -211,7 +210,7 @@ class EditorError(Exception):
 
 
 def _attrs(text):
-    """Atributos de una etiqueta (si se repite uno, vale el primero)."""
+    """Attributes of a tag (if one is repeated, the first one counts)."""
     out = {}
     for k, v in _ATTR.findall(text):
         out.setdefault(k, v)
@@ -219,8 +218,8 @@ def _attrs(text):
 
 
 def algorithms(xml):
-    """[(catálogo, atributos, inicio, fin)] de cada <Algorithm>...</Algorithm>
-    (inicio y fin abarcan el elemento completo)."""
+    """[(catalog, attributes, start, end)] of each <Algorithm>...</Algorithm>
+    (start and end span the whole element)."""
     out, catalog = [], None
     for m in _TAG.finditer(xml):
         attrs = _attrs(m.group(2))
@@ -229,7 +228,7 @@ def algorithms(xml):
             continue
         end = xml.find("</Algorithm>", m.end())
         if end < 0:
-            raise EditorError("<Algorithm> sin cerrar")
+            raise EditorError("unclosed <Algorithm>")
         out.append((catalog, attrs, m.start(), end + len("</Algorithm>")))
     return out
 
@@ -238,22 +237,22 @@ def _find(xml, catalog, key, value):
     hits = [a for a in algorithms(xml)
             if a[0] == catalog and a[1].get(key) == value]
     if len(hits) != 1:
-        raise EditorError(f"se esperaba un efecto {catalog} {key}={value}, "
-                          f"hay {len(hits)}")
+        raise EditorError(f"expected one {catalog} effect {key}={value}, "
+                          f"there are {len(hits)}")
     return hits[0]
 
 
 def controls(block):
-    """[(tipo, nombre)] de las perillas, interruptores y menús."""
+    """[(kind, name)] of the knobs, switches and menus."""
     return [(m.group(1), _attrs(m.group(2)).get("Name"))
             for m in re.finditer(r'<(Knob|Switch|Combox)\b([^>]*)>', block)]
 
 
 def _rename_attr(tag, old, new):
-    """Cambia el valor de Name en una etiqueta, conservando el formato."""
+    """Changes the value of Name in a tag, keeping the format."""
     m = re.search(r'(Name\s*=\s*")' + re.escape(old) + '"', tag)
     if not m:
-        raise EditorError(f"no se encontró Name=\"{old}\"")
+        raise EditorError(f"Name=\"{old}\" not found")
     return tag[:m.start()] + m.group(1) + new + '"' + tag[m.end():]
 
 
@@ -264,8 +263,9 @@ def patch_algorithms(xml, target=GATE):
         if attrs.get("Module") != module or \
                 attrs.get("Name") != target.old_name or \
                 [n for _, n in controls(block)] != list(target.old_params):
-            raise EditorError(f"{module} {index} no es el {target.old_name} "
-                              "esperado (¿otra versión o ya modificado?)")
+            raise EditorError(f"{module} {index} is not the expected "
+                              f"{target.old_name} (another version or "
+                              "already modified?)")
         head_end = _TAG.match(block).end()
         new = _rename_attr(block[:head_end], target.old_name,
                            target.new_name)
@@ -289,21 +289,21 @@ def patch_algorithms(xml, target=GATE):
 def _set_default(tag, old, new):
     m = re.search(r'(DefaultValue\s*=\s*")' + str(old) + '"', tag)
     if not m:
-        raise EditorError(f"no se encontró DefaultValue=\"{old}\"")
+        raise EditorError(f"DefaultValue=\"{old}\" not found")
     return tag[:m.start()] + m.group(1) + str(new) + '"' + tag[m.end():]
 
 
 def _knob_lines(rest, knobs, module="FX1"):
-    """Reemplaza las perillas de `rest` (el bloque sin su etiqueta de
-    apertura) por `knobs`, con el formato y la sangría originales."""
+    """Replaces the knobs of `rest` (the block without its opening tag)
+    with `knobs`, with the original format and indentation."""
     m = re.match(r'(\r\n)([ \t]*)<Knob\b', rest)
     if not m:
-        raise EditorError("no se encontró la primera perilla")
+        raise EditorError("the first knob was not found")
     nl, indent = m.groups()
     close = rest.rindex(nl, 0, rest.index("</Algorithm>"))
     lines = []
     for k, (name, default, (lo, hi), (x, y), *kind) in enumerate(knobs):
-        if kind == ["switch"]:      # como Fat y Air de Screamood
+        if kind == ["switch"]:      # like Screamood's Fat and Air
             lines.append(f'{indent}<Switch Name     ="{name}" DefaultValue='
                          f'"{default}"  ID="{k + 1}"  CenterX="{x}" '
                          f'CenterY="{y}" SizeW="67" SizeH="100" '
@@ -322,9 +322,9 @@ def patch_descriptions(xml, target=GATE):
     for module, index in target.slots:
         _, attrs, start, end = _find(xml, module, "ID", index)
         if attrs.get("Name") != target.old_name:
-            raise EditorError(f"la descripción {module} {index} no es la de "
-                              f"{target.old_name} (¿otra versión o ya "
-                              "modificada?)")
+            raise EditorError(f"the description {module} {index} is not "
+                              f"that of {target.old_name} (another version "
+                              "or already modified?)")
         block = xml[start:end]
         block = _rename_attr(block, target.old_name, target.new_name)
         block = re.sub(r'(description\s*=\s*")[^"]*"',
@@ -335,7 +335,7 @@ def patch_descriptions(xml, target=GATE):
 
 
 def thumbnail(name):
-    """Ruta de la miniatura propia del efecto, o None."""
+    """Path of the effect's custom thumbnail, or None."""
     path = os.path.join(THUMBNAILS, name + ".png")
     return path if os.path.isfile(path) else None
 
@@ -353,7 +353,7 @@ def _write(path, text):
 
 def build(resource, out, wave_shaper=True, fuzz=False, bazz=False,
           tone_bender=False, gate=True):
-    """Escribe en `out` los archivos cambiados; devuelve sus rutas."""
+    """Writes the changed files to `out`; returns their paths."""
     targets = tuple(t for t, on in ((GATE, gate), (WAVE_SHAPER, wave_shaper),
                                     (BAZZ, bazz), (FUZZ, fuzz),
                                     (TONE_BENDER, tone_bender)) if on)
@@ -369,8 +369,8 @@ def build(resource, out, wave_shaper=True, fuzz=False, bazz=False,
         written.append(rel)
     for target in targets:
         for module, _ in target.slots:
-            # La imagen se busca por nombre: la miniatura propia o, si no
-            # hay, una copia de la de fábrica.
+            # The image is looked up by name: the custom thumbnail or, if
+            # there is none, a copy of the factory one.
             rel = os.path.join("Image", module, target.new_name + ".png")
             src = thumbnail(target.new_name) or os.path.join(
                 resource, "Image", module, target.image + ".png")
@@ -383,22 +383,22 @@ def build(resource, out, wave_shaper=True, fuzz=False, bazz=False,
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("resource", help="carpeta Resource/Ampero del editor")
+    ap.add_argument("resource", help="the editor's Resource/Ampero folder")
     ap.add_argument("-o", "--output", required=True)
-    ap.add_argument("--sin-gate", action="store_true",
-                    help="sin el Asym Gate")
-    ap.add_argument("--sin-wave-shaper", action="store_true",
-                    help="sin el Wave Shaper")
+    ap.add_argument("--no-gate", action="store_true",
+                    help="without the Asym Gate")
+    ap.add_argument("--no-wave-shaper", action="store_true",
+                    help="without the Wave Shaper")
     ap.add_argument("--fuzz", action="store_true",
-                    help="también el Fuzz Factory")
+                    help="also the Fuzz Factory")
     ap.add_argument("--bazz", action="store_true",
-                    help="también el Bazz Fuss")
+                    help="also the Bazz Fuss")
     ap.add_argument("--tone-bender", action="store_true",
-                    help="también el Tone Bender")
+                    help="also the Tone Bender")
     a = ap.parse_args()
     try:
-        written = build(a.resource, a.output, not a.sin_wave_shaper, a.fuzz,
-                        a.bazz, a.tone_bender, not a.sin_gate)
+        written = build(a.resource, a.output, not a.no_wave_shaper, a.fuzz,
+                        a.bazz, a.tone_bender, not a.no_gate)
     except (EditorError, OSError) as e:
         sys.exit(f"error: {e}")
     for rel in written:

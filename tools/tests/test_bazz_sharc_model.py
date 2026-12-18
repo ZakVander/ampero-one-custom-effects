@@ -1,9 +1,9 @@
-"""Pruebas del modelo de tiempo real del Bazz Fuss (bazz_sharc_model):
-filtros de media banda, tabla, perillas (M7), robustez (M8), error contra
-la referencia float64 (M9) y arranque (M11). M10 (aliasing) necesita numpy:
+"""Tests of the Bazz Fuss real-time model (bazz_sharc_model): half-band
+filters, table, knobs (M7), robustness (M8), error against the float64
+reference (M9) and start-up (M11). M10 (aliasing) needs numpy:
 tools/bazz_rt_study.py m10.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -46,8 +46,8 @@ def _pluck(freq, n, peak, seed=1):
 class TestHalfband(unittest.TestCase):
 
     def test_stages_reject_images(self):
-        """Cada etapa: ≥ 80 dB desde (fs de entrada − 20 kHz) y ondulación
-        < 0.01 dB hasta 20 kHz."""
+        """Each stage: ≥ 80 dB from (input fs − 20 kHz) and ripple
+        < 0.01 dB up to 20 kHz."""
         for k, taps in enumerate(sm.STAGES):
             fin = FS * 2 ** k
             rate, stop = 2 * fin, fin - 20000.0
@@ -55,8 +55,8 @@ class TestHalfband(unittest.TestCase):
                                        / 100, rate) for i in range(101))
             ripple = max(abs(hb.response_db(taps, 200.0 * i, rate))
                          for i in range(101))
-            self.assertLess(worst, -80.0, f"etapa {k}")
-            self.assertLess(ripple, 0.01, f"etapa {k}")
+            self.assertLess(worst, -80.0, f"stage {k}")
+            self.assertLess(ripple, 0.01, f"stage {k}")
 
     def test_cascade_is_transparent(self):
         c = hb.Cascade(sm.STAGES)
@@ -67,15 +67,15 @@ class TestHalfband(unittest.TestCase):
 class TestTable(unittest.TestCase):
 
     def test_size(self):
-        """Las filas de los dos lados entran en la zona de datos de la
-        casilla (16 KB) con el resto del módulo."""
+        """The rows of both sides fit in the block's data area (16 KB)
+        with the rest of the module."""
         words = 2 * (TABLE.ncell + 1) * sm.ROW_WORDS
         self.assertLessEqual(words * 4, 11 * 1024)
 
     def test_cells(self):
-        """El reposo (d = 0) es el borde de la celda 0 de ambos lados, la
-        celda junto al reposo mide BIAS/(celdas por octava) y |d| = D_MAX cae en la celda de
-        relleno."""
+        """The rest point (d = 0) is the edge of cell 0 on both sides, the
+        cell next to the rest point measures BIAS/(cells per octave) and
+        |d| = D_MAX falls in the padding cell."""
         self.assertEqual(TABLE.cell(0.0), (1, 0, 0.0))
         self.assertEqual(TABLE.cell(-1e-9)[:2], (-1, 0))
         side, k, x = TABLE.cell(sm.BIAS / 2 ** (24 - sm.CELL_SHIFT))
@@ -83,7 +83,7 @@ class TestTable(unittest.TestCase):
         self.assertEqual(TABLE.cell(-50.0)[1:], (TABLE.ncell, 0.0))
 
     def test_rest_point(self):
-        """En el reposo de la tabla p y q son prácticamente cero."""
+        """At the table's rest point p and q are practically zero."""
         fx = sm.SharcBazz(TABLE)
         p, q = TABLE.lookup(fx.cd, 1.0)
         self.assertLess(abs(p), 1e-9)
@@ -93,7 +93,7 @@ class TestTable(unittest.TestCase):
 class TestRealtime(unittest.TestCase):
 
     def test_gain_table(self):
-        """M7: perilla de ganancia 0 -> A = 0.05, 255 -> A = 5."""
+        """M7: gain knob 0 -> A = 0.05, 255 -> A = 5."""
         g = sm.gain_table()
         self.assertEqual(len(g), 256)
         self.assertAlmostEqual(g[0], bm.GAIN_MIN * bm.VOLTS_PER_UNIT, places=9)
@@ -105,12 +105,12 @@ class TestRealtime(unittest.TestCase):
         self.assertTrue(all(v == 0.0 for v in y))
 
     def test_start_is_silent(self):
-        """M11: un cuarto de segundo de silencio queda bajo −80 dB."""
+        """M11: a quarter of a second of silence stays below −80 dB."""
         y = sm.SharcBazz(TABLE).process([0.0] * (FS // 4), (128, 255))
         self.assertLess(max(abs(v) for v in y), 1e-4)
 
     def test_full_scale_is_finite(self):
-        """M8: escala completa con la ganancia al máximo."""
+        """M8: full scale with the gain at maximum."""
         x = [1.0 if (k // 40) % 2 else -1.0 for k in range(400)]
         y = sm.SharcBazz(TABLE).process(x, (255, 255))
         self.assertTrue(all(math.isfinite(v) for v in y))
@@ -122,14 +122,14 @@ class TestRealtime(unittest.TestCase):
                          sum(b * b for b in r))
 
     def test_matches_reference(self):
-        """M9: error RMS < 1 % contra float64 con Newton (mismos filtros)."""
+        """M9: RMS error < 1 % against float64 with Newton (same filters)."""
         n = int(0.03 * FS)
         for x, p in ((_pluck(329.6, n, 0.8), 0), (_sine(1000, 0.8, n), 128),
                      (_pluck(82.4, n, 0.8), 255)):
-            self.assertLess(self._error(x, p), 0.01, f"perilla {p}")
+            self.assertLess(self._error(x, p), 0.01, f"knob {p}")
 
     def test_matches_reference_2n3904(self):
-        """M9 con el 2N3904, R1 de 10 kΩ y de 100 kΩ."""
+        """M9 with the 2N3904, R1 of 10 kΩ and of 100 kΩ."""
         n = int(0.03 * FS)
         for r1, t_step in sm.R1_OPTIONS:
             circuit = bm.Circuit(r1=r1)
@@ -141,23 +141,23 @@ class TestRealtime(unittest.TestCase):
                 r = sm.ReferenceBazz(circuit, Q2N3904).process(x, (p, 255))
                 err = math.sqrt(sum((a - b) ** 2 for a, b in zip(y, r)) /
                                 sum(b * b for b in r))
-                self.assertLess(err, 0.01, f"R1 {r1} perilla {p}")
+                self.assertLess(err, 0.01, f"R1 {r1} knob {p}")
 
     def test_matches_reference_r1_100k(self):
-        """M9 con R1 = 100 kΩ (su tabla y su T_STEP)."""
+        """M9 with R1 = 100 kΩ (its table and its T_STEP)."""
         n = int(0.03 * FS)
         circuit = bm.Circuit(r1=R1_100K)
         for x, p in ((_pluck(329.6, n, 0.8), 0), (_sine(1000, 0.8, n), 128),
                      (_pluck(82.4, n, 0.8), 255)):
             self.assertLess(self._error(x, p, TABLE_100K, circuit), 0.01,
-                            f"perilla {p}")
+                            f"knob {p}")
 
 
 class TestSwitches(unittest.TestCase):
 
     def test_rows_come_from_nodes(self):
-        """Las filas son las cúbicas de los nodos guardados (lo que calcula
-        el DSP) y el relleno es constante."""
+        """The rows are the cubics of the stored nodes (what the DSP
+        computes) and the padding is constant."""
         for side in (1, -1):
             self.assertEqual(TABLE.sides[side], sm.expand_rows(
                 TABLE.recs[side]))
@@ -166,7 +166,7 @@ class TestSwitches(unittest.TestCase):
                                 for c3, c2, c1, _ in last))
 
     def test_position(self):
-        """Interruptores: encendidos con cualquier valor distinto de 0."""
+        """Switches: on with any value other than 0."""
         self.assertEqual([sm.position((0, 0, p, 0)) for p in (0, 1, 127,
                                                              255)],
                          [0, 1, 1, 1])
@@ -174,9 +174,9 @@ class TestSwitches(unittest.TestCase):
         self.assertEqual(sm.position((0, 0)), 0)
 
     def test_switch_mutes_then_runs_the_new_circuit(self):
-        """Al cambiar de posición: silencio mientras se calculan las filas
-        (ROWS_PER_PAIR por par) y luego el circuito nuevo desde el
-        reposo."""
+        """When the position changes: silence while the rows are computed
+        (ROWS_PER_PAIR per pair) and then the new circuit from the rest
+        point."""
         fx = sm.SharcBazz(tables=[TABLE, TABLE_100K] * 2)
         fresh = sm.SharcBazz(tables=[TABLE_100K] * 4)
         x = _sine(330, 0.5, 40)

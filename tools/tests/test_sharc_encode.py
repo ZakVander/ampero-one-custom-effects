@@ -1,9 +1,9 @@
-"""Pruebas del codificador (capa 1, sharc_encode).
+"""Tests of the encoder (layer 1, sharc_encode).
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
-La prueba de ida y vuelta usa el firmware de AMPERO_FW (por defecto
-~/Documentos/Ampero One_firmware_V3.1.bin) y se omite si no existe.
+The round-trip test uses the firmware from AMPERO_FW (default
+~/Documents/Ampero One_firmware_V3.1.bin) and is skipped if it is missing.
 """
 
 import os
@@ -16,9 +16,9 @@ import sharc_encode as asm  # noqa: E402
 import sharc_disasm as sd  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 
-# (pc, texto, palabra) tomados del firmware: deben coincidir bit a bit.
+# (pc, text, word) taken from the firmware: they must match bit for bit.
 KNOWN = [
     (0x08E3A2, "R8 = 0x9800D", 0x0F080009800D),
     (0x08E3A3, "R4 = R4 - R8, DM(I7,M7) = R12", 0x5FFE86002448),
@@ -77,15 +77,15 @@ class KnownWords(unittest.TestCase):
 
 class Errors(unittest.TestCase):
     BAD = [
-        "R16 = PASS R1",                          # registro inexistente
-        "DM(I8,M0) = R1",                         # DM usa I0-I7
-        "FOO R1",                                 # mnemónico desconocido
-        "R1 = 0x1FFFFFFFF",                       # dato de más de 32 bits
-        "F1 = F1 + F2, DM(-40,I6) = R2",          # desp. de 6 bits + cómputo
-        "IF EQ DM(0x10) = R1",                    # dirección 32 bits + cond.
-        "IF EQ F1 = F1 + F2, DM(I0,M0) = R1, PM(I8,M8) = R2",  # tipo 1
-        "F1 = F1 * F4, R2 = R3 * R4",             # dos cómputos sin forma
-        "CALL 0x100, ELSE F1 = F1 + F2, DM(I0,M0) = R1",  # tipo 10 sin CALL
+        "R16 = PASS R1",                          # nonexistent register
+        "DM(I8,M0) = R1",                         # DM uses I0-I7
+        "FOO R1",                                 # unknown mnemonic
+        "R1 = 0x1FFFFFFFF",                       # data wider than 32 bits
+        "F1 = F1 + F2, DM(-40,I6) = R2",          # 6-bit offset + compute
+        "IF EQ DM(0x10) = R1",                    # 32-bit address + cond.
+        "IF EQ F1 = F1 + F2, DM(I0,M0) = R1, PM(I8,M8) = R2",  # type 1
+        "F1 = F1 * F4, R2 = R3 * R4",             # two computes, no form
+        "CALL 0x100, ELSE F1 = F1 + F2, DM(I0,M0) = R1",  # type 10 without CALL
         "",
     ]
 
@@ -100,7 +100,7 @@ class Errors(unittest.TestCase):
             asm.encode("JUMP 0x200, F1 = F1 + F2", 0x100)
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class RoundTrip(unittest.TestCase):
     def test_firmware_roundtrip(self):
         with open(FW, "rb") as f:

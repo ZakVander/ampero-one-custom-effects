@@ -1,5 +1,5 @@
-* Barrido amplio sin senal: Stab x Comp x Drive x Gate
-.include modelos.lib
+* Wide sweep without a signal: Stab x Comp x Drive x Gate
+.include models.lib
 .include fuzz_factory.cir
 VG gtr 0 PULSE(0 1m 1m 10u 10u 100u 1)
 .control

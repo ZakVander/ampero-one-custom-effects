@@ -7,9 +7,9 @@ is original work based on them.
 | File | Contents |
 |---|---|
 | `tone_bender.cir` | The circuit, with the knobs as 0..1 parameters (`rf`, `tn`, `vr`); it includes no source or analysis |
-| `modelos.lib` | OC44 (Holmes, Holters and van Walstijn, DAFx-17; card by G. Whitehead, MIT), OC44L (Q3, leakier) and 1N270 |
-| `ref/caracterizacion.json` | Operating point, small signal, sines, notes and burst (`tools/tb_ref.py`) |
-| `ref/ondas.npz` | Waveforms at 44.1 kHz; **not versioned** (11 MB): `tools/tb_ref.py` regenerates it in ~20 s |
+| `models.lib` | OC44 (Holmes, Holters and van Walstijn, DAFx-17; card by G. Whitehead, MIT), OC44L (Q3, leakier) and 1N270 |
+| `ref/characterization.json` | Operating point, small signal, sines, notes and burst (`tools/tb_ref.py`) |
+| `ref/waves.npz` | Waveforms at 44.1 kHz; **not versioned** (11 MB): `tools/tb_ref.py` regenerates it in ~20 s |
 
 Run: `python3 -B tools/tb_ref.py` (needs ngspice).
 

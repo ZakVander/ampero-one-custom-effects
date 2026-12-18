@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""Ensamblador mínimo de SHARC (ADSP-214xx), capa 2: archivos fuente.
+"""Minimal SHARC assembler (ADSP-214xx), layer 2: source files.
 
-Sintaxis (una instrucción o directiva por línea):
-  ; comentario   // comentario
-  etiqueta:                 puede ir sola o delante de una instrucción
-  .code DIR                 bloque de instrucciones de 48 bits en DIR
-  .data DIR                 bloque de datos de 32 bits en DIR
-  .equ NOMBRE, expr         constante
-  .word expr, ...           datos enteros (o direcciones)
-  .float 0.5, ...           datos en punto flotante (IEEE-754 simple)
-  .zero N                   N palabras de datos en cero
-  .raw 0x..., ...           palabras de 48 bits tal cual (en .code)
-  .include "archivo"        ensambla otro archivo en este punto (ruta
-                            relativa al archivo que lo incluye)
+Syntax (one instruction or directive per line):
+  ; comment   // comment
+  label:                    may stand alone or before an instruction
+  .code ADDR                block of 48-bit instructions at ADDR
+  .data ADDR                block of 32-bit data at ADDR
+  .equ NAME, expr           constant
+  .word expr, ...           integer data (or addresses)
+  .float 0.5, ...           floating-point data (IEEE-754 single)
+  .zero N                   N zero data words
+  .raw 0x..., ...           48-bit words as they are (in .code)
+  .include "file"           assembles another file at this point (path
+                            relative to the including file)
 
-Las instrucciones usan la sintaxis de sharc_disasm.py (ver sharc_encode).
-En los operandos se pueden usar símbolos, sumas y restas (estado+1) y
-números con punto decimal (R1 = 0.5 se convierte en 0x3F000000).
-Los símbolos no distinguen mayúsculas y no pueden ser palabras reservadas.
+Instructions use the sharc_disasm.py syntax (see sharc_encode).
+Operands can use symbols, sums and differences (state+1) and numbers with
+a decimal point (R1 = 0.5 becomes 0x3F000000).
+Symbols are case-insensitive and cannot be reserved words.
 
-Uso:
-  sharc_asm.py fuente.asm [--list]
-  sharc_asm.py --roundtrip firmware.bin   (prueba del codificador)
+Usage:
+  sharc_asm.py source.asm [--list]
+  sharc_asm.py --roundtrip firmware.bin   (encoder test)
 """
 
 import argparse
@@ -44,7 +44,7 @@ _KIND = {"inst": "code", "raw": "code", "word": "data", "float": "data",
 _SECTION = {"inst": "code", "raw": "code", "word": "data", "float": "data",
             "zero": "data"}
 
-# --- Palabras reservadas y expresiones ---------------------------------------
+# --- Reserved words and expressions ------------------------------------------
 
 _KEYWORDS = ("JUMP CALL RTS RTI DB LA CI LR ELSE IF DO UNTIL LCNTR MODIFY "
              "BITREV CJUMP RFRAME NOP IDLE EMUIDLE DM PM LW BIT BY").split()
@@ -73,8 +73,8 @@ def _is_register(word):
 
 
 def _with_sign(text, start):
-    """Incluye un '-' previo como signo si no es una resta (no lo precede un
-    dígito ni ')'): '(-16+2' y 'BY -2' sí; 'R2 - 3' no."""
+    """Includes a preceding '-' as a sign if it is not a subtraction (not
+    preceded by a digit or ')'): '(-16+2' and 'BY -2' yes; 'R2 - 3' no."""
     k = start
     while k > 0 and text[k - 1] == " ":
         k -= 1
@@ -98,7 +98,7 @@ def _sub_floats(text):
 
 
 def _fold(text):
-    """Calcula cadenas de sumas y restas de números ('16+2-1' -> '17')."""
+    """Computes chains of sums and differences of numbers ('16+2-1' -> '17')."""
     out, pos = [], 0
     for m in _CHAIN.finditer(text):
         start, neg = _with_sign(text, m.start())
@@ -110,52 +110,52 @@ def _fold(text):
     return "".join(out) + text[pos:]
 
 
-# --- Ensamblador -------------------------------------------------------------
+# --- Assembler ---------------------------------------------------------------
 
 class _Source:
     def __init__(self, name):
         self.name, self.symbols, self.stmts = name, {}, []
         self.section = self.addr = None
         self.line = 0
-        self.including = []     # archivos abiertos, para detectar ciclos
+        self.including = []     # open files, to detect cycles
 
     def error(self, msg):
         return AsmError(f"{self.name}:{self.line}: {msg}")
 
-    # Expresiones
+    # Expressions
 
     def resolve(self, text):
-        """Reemplaza floats y símbolos por números y calcula sumas."""
+        """Replaces floats and symbols with numbers and computes sums."""
         def sym(m):
             word = m[1].upper()
             if word in self.symbols:
                 return str(self.symbols[word])
             if word not in RESERVED and not _is_register(word):
-                raise self.error(f"símbolo no definido: {m[1]}")
+                raise self.error(f"undefined symbol: {m[1]}")
             return m[1]
         return _fold(_IDENT.sub(sym, _sub_floats(text)))
 
     def eval(self, text):
         value = self.resolve(text.strip())
         if not re.fullmatch(rf"[+-]?{_N}", value):
-            raise self.error(f"se esperaba un número: {text.strip()}")
+            raise self.error(f"a number was expected: {text.strip()}")
         return int(value, 0)
 
     def define(self, name, value):
         key = name.upper()
         if key in RESERVED or _is_register(key):
-            raise self.error(f"nombre reservado: {name}")
+            raise self.error(f"reserved name: {name}")
         if key in self.symbols:
-            raise self.error(f"símbolo duplicado: {name}")
+            raise self.error(f"duplicate symbol: {name}")
         self.symbols[key] = value
 
-    # Primera pasada: direcciones y símbolos
+    # First pass: addresses and symbols
 
     def emit(self, op, arg, size=1):
         if self.section is None:
-            raise self.error("falta .code o .data antes de esta línea")
+            raise self.error("missing .code or .data before this line")
         if self.section != _SECTION[op]:
-            raise self.error(f"no permitido en .{self.section}")
+            raise self.error(f"not allowed in .{self.section}")
         self.stmts.append(_Stmt(self.name, self.line, self.section,
                                 self.addr, op, arg))
         self.addr += size
@@ -176,24 +176,24 @@ class _Source:
         elif name == ".zero":
             n = self.eval(rest)
             if n <= 0:
-                raise self.error(".zero necesita una cantidad positiva")
+                raise self.error(".zero needs a positive count")
             self.emit("zero", n, n)
         else:
-            raise self.error(f"directiva desconocida: {name}")
+            raise self.error(f"unknown directive: {name}")
 
     def include(self, arg):
         m = re.fullmatch(r'"([^"]+)"', arg)
         if not m:
-            raise self.error('.include necesita una ruta entre comillas')
+            raise self.error('.include needs a path in quotes')
         path = os.path.normpath(os.path.join(os.path.dirname(self.name),
                                              m[1]))
         if path in self.including or path == os.path.normpath(self.name):
-            raise self.error(f"inclusión circular: {m[1]}")
+            raise self.error(f"circular include: {m[1]}")
         try:
             with open(path, encoding="utf-8") as f:
                 text = f.read()
         except OSError as e:
-            raise self.error(f"no se puede leer {m[1]}: {e.strerror}") \
+            raise self.error(f"cannot read {m[1]}: {e.strerror}") \
                 from None
         outer = self.name, self.line
         self.including.append(os.path.normpath(self.name))
@@ -209,7 +209,7 @@ class _Source:
             m = label_rx.fullmatch(s)
             if m:
                 if self.section is None:
-                    raise self.error("etiqueta antes de .code o .data")
+                    raise self.error("label before .code or .data")
                 self.define(m[1], self.addr)
                 s = m[2].strip()
             if s.startswith("."):
@@ -217,7 +217,7 @@ class _Source:
             elif s:
                 self.emit("inst", s)
 
-    # Segunda pasada: codificación
+    # Second pass: encoding
 
     def words(self, st):
         if st.op == "inst":
@@ -232,7 +232,7 @@ class _Source:
                 return [struct.unpack("<I", struct.pack("<f", float(st.arg)))
                         [0]]
             except (ValueError, OverflowError):
-                raise self.error(f"float inválido: {st.arg}") from None
+                raise self.error(f"invalid float: {st.arg}") from None
         return [0] * st.arg
 
     def second_pass(self):
@@ -258,12 +258,12 @@ def _check_overlap(blocks, name):
                        if b.kind in space)
         for (a0, a1), (b0, _) in zip(spans, spans[1:]):
             if b0 < a1:
-                raise AsmError(f"{name}: bloques solapados en 0x{b0:X} "
-                               f"(el anterior empieza en 0x{a0:X})")
+                raise AsmError(f"{name}: overlapping blocks at 0x{b0:X} "
+                               f"(the previous one starts at 0x{a0:X})")
 
 
-def assemble(text, name="<fuente>"):
-    """Program con los bloques (code/data/zero) y la tabla de símbolos."""
+def assemble(text, name="<source>"):
+    """Program with the blocks (code/data/zero) and the symbol table."""
     src = _Source(name)
     src.first_pass(text)
     blocks = src.second_pass()
@@ -271,11 +271,11 @@ def assemble(text, name="<fuente>"):
     return Program(blocks, dict(src.symbols))
 
 
-# --- Línea de comandos -------------------------------------------------------
+# --- Command line ------------------------------------------------------------
 
 def listing(prog):
     for b in prog.blocks:
-        print(f"; {b.kind}: {len(b.words)} palabras en 0x{b.addr:X}")
+        print(f"; {b.kind}: {len(b.words)} words at 0x{b.addr:X}")
         for pc, w in enumerate(b.words, b.addr):
             if b.kind == "code":
                 print(f"{pc:06X}  {w:012X}  {sd.decode(w, pc)}")
@@ -286,9 +286,9 @@ def listing(prog):
 def _roundtrip_cli(path):
     with open(path, "rb") as f:
         total, unknown, exact, fails = enc.roundtrip(f.read())
-    print(f"{total} palabras, {unknown} sin decodificar, {exact} idénticas, "
-          f"{total - unknown - exact - len(fails)} equivalentes, "
-          f"{len(fails)} fallos")
+    print(f"{total} words, {unknown} not decoded, {exact} identical, "
+          f"{total - unknown - exact - len(fails)} equivalent, "
+          f"{len(fails)} failures")
     for pc, w, text, why in fails[:40]:
         print(f"  {pc:06X} {w:012X}  {text}  ->  {why}")
     return 1 if fails else 0
@@ -299,13 +299,13 @@ def main():
                                  formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("source", nargs="?")
     ap.add_argument("--list", action="store_true",
-                    help="muestra cada palabra con su desensamblado")
+                    help="shows each word with its disassembly")
     ap.add_argument("--roundtrip", metavar="FIRMWARE")
     a = ap.parse_args()
     if a.roundtrip:
         sys.exit(_roundtrip_cli(a.roundtrip))
     if not a.source:
-        ap.error("falta el archivo fuente")
+        ap.error("missing source file")
     with open(a.source, encoding="utf-8") as f:
         try:
             prog = assemble(f.read(), a.source)
@@ -314,7 +314,7 @@ def main():
     if a.list:
         listing(prog)
     for b in prog.blocks:
-        print(f"{b.kind:5} 0x{b.addr:06X}  {len(b.words)} palabras")
+        print(f"{b.kind:5} 0x{b.addr:06X}  {len(b.words)} words")
 
 
 if __name__ == "__main__":

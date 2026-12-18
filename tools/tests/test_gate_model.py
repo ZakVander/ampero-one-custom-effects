@@ -1,7 +1,7 @@
-"""Pruebas del modelo de referencia del gate asimétrico (gate_model) y de
-la tabla de coeficientes del Pre-Lowpass. No necesitan el firmware.
+"""Tests of the asymmetric gate reference model (gate_model) and of the
+Pre-Lowpass coefficient table. They do not need the firmware.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -17,7 +17,7 @@ import gate_model as gm  # noqa: E402
 import sharc_asm as asm  # noqa: E402
 
 FS = gm.SAMPLE_RATE
-LP_OPEN = gm.PARAM_MAX   # Pre-Lowpass al máximo (20 kHz)
+LP_OPEN = gm.PARAM_MAX   # Pre-Lowpass at maximum (20 kHz)
 
 
 def _sine(freq, n, amp=0.5):
@@ -26,7 +26,7 @@ def _sine(freq, n, amp=0.5):
 
 
 def _pairs(x0, x1=None):
-    """Buffer en pares (x0, x1); por defecto x1 es basura distinta de x0."""
+    """Buffer in (x0, x1) pairs; by default x1 is garbage different from x0."""
     x1 = x1 if x1 is not None else [9.0] * len(x0)
     return [v for pair in zip(x0, x1) for v in pair]
 
@@ -36,7 +36,7 @@ def _params(gain=0, tone=0, volume=LP_OPEN, fat=0, air=0):
 
 
 def _response(c, freq):
-    """|H(e^jw)| del biquad con los coeficientes c."""
+    """|H(e^jw)| of the biquad with coefficients c."""
     b0, b1, b2, a1, a2 = c
     z = cmath.exp(-1j * 2 * math.pi * freq / FS)
     return abs((b0 + b1 * z + b2 * z * z) / (1 + a1 * z + a2 * z * z))
@@ -94,7 +94,7 @@ class CoeffTable(unittest.TestCase):
 
     def test_source_assembles_to_the_same_bits(self):
         prog = asm.assemble("        .data 0xC0000\n" + gm.table_source(),
-                            "tabla")
+                            "table")
         words = prog.blocks[0].words
         self.assertEqual(len(words), 256 * 5)
         bits = [gm.f32_bits(c) for row in self.table for c in row]
@@ -103,10 +103,10 @@ class CoeffTable(unittest.TestCase):
 
     def test_committed_table_is_up_to_date(self):
         path = os.path.join(os.path.dirname(__file__), "..", "..", "effects",
-                            "gate-asimetrico", "lp_table.inc")
+                            "asym-gate", "lp_table.inc")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), gm.table_source(),
-                             "regenerar con gate_model.py --table")
+                             "regenerate with gate_model.py --table")
 
 
 class SplitCombine(unittest.TestCase):
@@ -121,8 +121,8 @@ class SplitCombine(unittest.TestCase):
                                                   aggressive), abs(x))
 
     def test_inside_band_is_dropped(self):
-        # Los bordes solo se distinguen con Aggressive en On (en Off,
-        # x − th da 0 igual).
+        # The edges can only be told apart with Aggressive On (with Off,
+        # x − th gives 0 anyway).
         th1, th2 = gm.f32(0.5), gm.f32(0.2)
         for octave in (False, True):
             for aggressive in (False, True):
@@ -157,8 +157,8 @@ class Process(unittest.TestCase):
         self.assertEqual(out, other)
 
     def test_identity_like_with_zero_thresholds(self):
-        # Gate, umbrales en 0, Pre-Lowpass a 20 kHz: una nota de 440 Hz
-        # sale casi igual (solo el filtro y el HPF de DC la tocan).
+        # Gate, thresholds at 0, Pre-Lowpass at 20 kHz: a 440 Hz note
+        # comes out almost the same (only the filter and the DC HPF touch it).
         x = _sine(440, 4410)
         y = gm.Gate().process(_pairs(x), _params(), True)[0::2]
         tail = slice(2205, None)
@@ -176,7 +176,7 @@ class Process(unittest.TestCase):
         g = gm.Gate()
         y = g.process(_pairs([0.5] * 44100), _params(), True)[0::2]
         self.assertLess(abs(y[-1]), 1e-3)
-        # 1.er orden con corte en 10 Hz: |H(82 Hz)| = 82/√(82² + 10²),
+        # 1st order with a 10 Hz cutoff: |H(82 Hz)| = 82/√(82² + 10²),
         # −0.06 dB.
         x = _sine(82, 44100)
         y = gm.Gate().process(_pairs(x), _params(), True)[0::2]
@@ -192,7 +192,7 @@ class Process(unittest.TestCase):
         self.assertLess(_peak(dark[-441:]), 0.01)
 
     def test_thresholds_cut_low_level(self):
-        quiet = _sine(440, 4410, amp=0.05)   # por debajo de 0.08
+        quiet = _sine(440, 4410, amp=0.05)   # below 0.08
         y = gm.Gate().process(_pairs(quiet), _params(gain=110, tone=110),
                               True)[0::2]
         self.assertEqual(_peak(y), 0.0)

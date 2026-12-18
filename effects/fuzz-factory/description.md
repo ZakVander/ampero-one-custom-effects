@@ -108,7 +108,7 @@ pulling of the oscillator frequency by the note.
 | `ff_block.inc` | per-block recomputation (tables, coefficients) |
 | `ff_math.inc` | log2, exp2, 1/x, 1/√x, tan, tanh and the clipping table |
 | `ff_data.inc` | tables and constants, **generated**: `tools/fuzz_sharc_model.py --data` |
-| `ff_fx1_fina.asm`, `ff_fx2_fina.asm`, `ff_data_fina.inc` | test variant with the fine tables (`--fina`) |
+| `ff_fx1_fine.asm`, `ff_fx2_fine.asm`, `ff_data_fine.inc` | test variant with the fine tables (`--fine`) |
 
 Reference model: `tools/fuzz_sharc_model.py` (float32, B2). The module
 matches it **bit for bit** in the simulator (`tools/sharc_sim.py`; tests in
@@ -157,9 +157,9 @@ python3 -B tools/fuzz_sharc_model.py --data effects/fuzz-factory/ff_data.inc
 python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
     -o ampero_cfw.bin --fuzz
 # test variant with the fine tables:
-python3 -B tools/fuzz_sharc_model.py --fina --data effects/fuzz-factory/ff_data_fina.inc
+python3 -B tools/fuzz_sharc_model.py --fine --data effects/fuzz-factory/ff_data_fine.inc
 python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
-    -o ampero_cfw_fina.bin --fuzz-fina
+    -o ampero_cfw_fine.bin --fuzz-fine
 ```
 
 ## Test on the pedal (B4)

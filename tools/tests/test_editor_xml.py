@@ -1,8 +1,8 @@
-"""Pruebas de la adaptación de los XML del Ampero Editor (editor_xml).
-Necesitan los archivos del instalador del editor V1.6.0 (AMPERO_EDITOR:
-carpeta Resource/Ampero).
+"""Tests of the Ampero Editor XML adaptation (editor_xml).
+They need the files of the V1.6.0 editor installer (AMPERO_EDITOR:
+the Resource/Ampero folder).
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -32,7 +32,7 @@ def _read(path):
 
 
 def _others(xml, key, targets=TARGETS):
-    """Texto de todos los efectos salvo los de las ranuras."""
+    """Text of every effect except the ones in the slots."""
     slots = {s for t in targets for s in t.slots}
     return [xml[s:e] for cat, attrs, s, e in ex.algorithms(xml)
             if (cat, attrs.get(key)) not in slots]
@@ -43,7 +43,7 @@ def _knobs(block):
                                              block)]
 
 
-@unittest.skipUnless(os.path.isdir(RESOURCE), "editor no disponible")
+@unittest.skipUnless(os.path.isdir(RESOURCE), "editor not available")
 class EditorXml(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -61,7 +61,7 @@ class EditorXml(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_original_matches_the_firmware_numbering(self):
-        """Mismo número interno que el firmware para cada ranura."""
+        """Same internal number as the firmware for each slot."""
         for t in TARGETS:
             for module, index in t.slots:
                 _, attrs, s, e = ex._find(self.alg_old, module, "Index",
@@ -91,7 +91,7 @@ class EditorXml(unittest.TestCase):
                 for k in knobs:
                     if "Image" in k:
                         self.assertEqual(k["Image"], f"Knob/{module}.png")
-                # Misma sangría y CRLF que el resto del archivo.
+                # Same indentation and CRLF as the rest of the file.
                 self.assertNotIn("\n ", block.replace("\r\n", ""))
 
     def test_same_as_the_firmware(self):
@@ -119,8 +119,8 @@ class EditorXml(unittest.TestCase):
                              {("0.0", "100.0")})
 
     def test_tone_bender_layout(self):
-        """3 perillas en las posiciones de los efectos de fábrica de 3
-        perillas (Green Drive)."""
+        """3 knobs in the positions of the 3-knob factory effects
+        (Green Drive)."""
         green = ex._find(self.alg_old, "FX1", "Name", "Green Drive")
         green_pos = re.findall(r'CenterX="(\d+)" CenterY="(\d+)"',
                                self.alg_old[green[2]:green[3]])
@@ -144,8 +144,8 @@ class EditorXml(unittest.TestCase):
                                  t in HEAVY, t.new_name)
 
     def test_everything_else_is_unchanged(self):
-        """Screamood, los Sound Clone, el bloque NR (con sus Smart Gate y
-        Custom Gate) y el resto quedan igual."""
+        """Screamood, the Sound Clones, the NR block (with its Smart Gate
+        and Custom Gate) and the rest stay the same."""
         self.assertEqual(_others(self.alg_new, "Index"),
                          _others(self.alg_old, "Index"))
         self.assertEqual(_others(self.desc_new, "ID"),
@@ -166,7 +166,7 @@ class EditorXml(unittest.TestCase):
                                  t.new_name + ".png"), shallow=False))
 
     def test_subsets(self):
-        """Cada efecto solo: cambia solo su ranura."""
+        """Each effect alone: only its slot changes."""
         flags = {"gate": ex.GATE, "wave_shaper": ex.WAVE_SHAPER,
                  "bazz": ex.BAZZ, "fuzz": ex.FUZZ,
                  "tone_bender": ex.TONE_BENDER}
@@ -180,8 +180,8 @@ class EditorXml(unittest.TestCase):
                              _others(self.alg_old, "Index", (target,)))
 
     def test_thumbnails(self):
-        """Hay miniatura propia de 140 px (fondo transparente) para cada
-        efecto nuevo."""
+        """There is a custom 140 px thumbnail (transparent background) for
+        each new effect."""
         for t in TARGETS:
             path = ex.thumbnail(t.new_name)
             self.assertIsNotNone(path, t.new_name)

@@ -7,13 +7,13 @@ import ghidra.pcode.emulate.BreakCallBack;
 import ghidra.pcode.pcoderaw.PcodeOpRaw;
 import java.io.*; import java.math.BigInteger; import java.nio.file.*;
 
-// Args: salida, archivo de parche ("-" = sin parche; líneas "dir hex") y,
-// opcionalmente, direcciones de código del parche a desensamblar.
-// El parche se aplica solo en memoria (usar con -readOnly).
-// Ejecuta GetParaName (0x1758C) para todos los tipos 0..8, algoritmos y
-// parámetros, y escribe "tipo alg param nombre | defecto máximo" (valor por
-// defecto: FUN_00016790; máximo: GetParaMaxVal, FUN_000168CC) y, por
-// algoritmo, sus parámetros vinculados (FUN_0001B3F8): "S tipo alg p->v".
+// Args: output, patch file ("-" = no patch; "addr hex" lines) and,
+// optionally, code addresses of the patch to disassemble.
+// The patch is applied in memory only (use with -readOnly).
+// Runs GetParaName (0x1758C) for every type 0..8, algorithm and
+// parameter, and writes "type alg param name | default maximum" (default
+// value: FUN_00016790; maximum: GetParaMaxVal, FUN_000168CC) and, per
+// algorithm, its linked parameters (FUN_0001B3F8): "S type alg p->v".
 public class EmuNames extends GhidraScript {
   static final long RET = 0x00FFFF00L;
   long call(EmulatorHelper e, long fn, long a0, long a1, long a2) throws Exception {
@@ -23,9 +23,9 @@ public class EmuNames extends GhidraScript {
     e.writeRegister(e.getPCRegister(), fn);
     for (int k = 0; k < 20000; k++) {
       if (e.getExecutionAddress().getOffset() == RET) return e.readRegister("r0").longValue();
-      // "bx Rm", "pop {..., pc}", "tbb/tbh" y "bl" a mano: el modificador de ARM de
-      // Ghidra falla al cambiar de modo dentro de step(); aquí todo el
-      // código es Thumb.
+      // "bx Rm", "pop {..., pc}", "tbb/tbh" and "bl" by hand: Ghidra's ARM
+      // modifier fails when switching modes inside step(); here all the
+      // code is Thumb.
       Address pc = e.getExecutionAddress();
       Instruction ins = getInstructionAt(pc);
       if (ins != null && ins.getMnemonicString().equals("bx")) {
@@ -59,7 +59,7 @@ public class EmuNames extends GhidraScript {
         e.writeRegister(e.getPCRegister(), ins.getFlows()[0].getOffset()); continue; }
       if (!e.step(monitor)) throw new Exception("error en " + pc + ": " + e.getLastError());
     }
-    throw new Exception("no vuelve: " + a0 + " " + a1 + " " + a2);
+    throw new Exception("does not return: " + a0 + " " + a1 + " " + a2);
   }
   String str(EmulatorHelper e, long a) {
     if (a == 0) return "<0>";
@@ -93,8 +93,8 @@ public class EmuNames extends GhidraScript {
              new AddressSet(toAddr(0x176f8L), toAddr(0x176ffL)), true)) out.println("# " + i.getAddress() + "  " + i);
     }
     EmulatorHelper e = new EmulatorHelper(currentProgram);
-    // Todo el código es Thumb: el cambio de modo de "bx" no hace nada
-    // (evita el error "emulator is not STOPPED" del modificador de ARM).
+    // All the code is Thumb: the mode switch of "bx" does nothing
+    // (avoids the "emulator is not STOPPED" error of the ARM modifier).
     for (String op : new String[]{"setISAMode", "SetThumbMode", "setThumbMode"})
       try { e.registerCallOtherCallback(op, new BreakCallBack() {
               public boolean pcodeCallback(PcodeOpRaw o) { return true; } });
@@ -107,8 +107,8 @@ public class EmuNames extends GhidraScript {
         for (int p = 0; p < np; p++)
           out.println(t + " " + alg + " " + p + " " + str(e, call(e, 0x1758cL, t, alg, p))
                       + " | " + call(e, 0x16790L, t, alg, p) + " " + call(e, 0x168ccL, t, alg, p));
-        // Parámetros vinculados (FUN_0001B3F8, SyncTab.c): "S tipo alg
-        // parámetro->vinculado ...". Solo hay tablas para los tipos 0, 1, 6 y 7.
+        // Linked parameters (FUN_0001B3F8, SyncTab.c): "S type alg
+        // parameter->linked ...". There are only tables for types 0, 1, 6 and 7.
         if (t == 0 || t == 1 || t == 6 || t == 7) {
           long buf = 0x20020000L;
           long nl = call(e, 0x1b3f8L, t, alg, buf);

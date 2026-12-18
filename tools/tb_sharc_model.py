@@ -1,34 +1,36 @@
 #!/usr/bin/env python3
-"""Modelo de tiempo real del Tone Bender MK III en float32 para el SHARC.
+"""Real-time model of the Tone Bender MK III in float32 for the SHARC.
 
-Es la especificación del módulo ensamblado (effects/tone-bender/): cada
-operación de float se redondea como el SHARC (sharc_float) en el orden en
-que la ejecuta el ensamblador, así que el módulo en el simulador tiene que
-dar exactamente estos valores. Con exact=True las mismas cuentas van en
-float64 con exp, log y 1/x exactos (para separar el efecto del redondeo).
+It is the specification of the assembled module (effects/tone-bender/):
+each float operation is rounded like the SHARC (sharc_float) in the order
+the assembly executes it, so the module in the simulator has to give
+exactly these values. With exact=True the same computations run in
+float64 with exact exp, log and 1/x (to separate the effect of rounding).
 
-Es el modelo de tiempo real de tb_model.ToneBender (iteraciones fijas de
-Newton con pnjlim: 2 en el lazo de la etapa 1 y 1 en Q3; saturación de la
-etapa 1 explícita), reformulado para float32
+It is the real-time model of tb_model.ToneBender (fixed Newton
+iterations with pnjlim: 2 in the stage 1 loop and 1 in Q3; explicit
+stage 1 saturation), reformulated for float32
 (effects/tone-bender/model.md):
-- Las historias de los capacitores y los nudos que se acumulan se guardan
-  como desviación del reposo (en float32, h7 ≈ −9 no puede acumular
-  incrementos de 1e-7; una desviación cercana a cero sí).
-- El lazo del emisor de la etapa 1 se resuelve en z = rs·ie (la tensión
-  sobre rs, de ~50 µV) en vez de en v: ie = (vx − v)/rs pierde la
-  precisión en la resta.
-- La linealización del colector de la etapa 1 sale con una sola división.
-- La carga del Volume sobre la red de tono queda fija (R10 + 100k a la
-  mitad: varía de 311k a 320k): la red de tono depende solo de Tone, con
-  sus coeficientes en una tabla de 256 posiciones.
-- exp con 2^y (exponente por bits y polinomio de grado 5), log2 y 1/x de
-  fuzz_sharc_model (polinomio y semilla mágica, sin RECIPS).
-- Sobremuestreo 8x con las tres primeras medias bandas del Bazz Fuss.
-- Perillas por bloque desde tablas (0-255): Fuzz (rf3 y 1/rf3) y Volume
-  directas; Tone con 65 filas e interpolación lineal (la imagen del módulo
-  tiene que entrar en el lugar del original).
+- The capacitor histories and the accumulating nodes are stored as the
+  deviation from the rest point (in float32, h7 ≈ −9 cannot accumulate
+  increments of 1e-7; a deviation close to zero can).
+- The stage 1 emitter loop is solved in z = rs·ie (the voltage across rs,
+  ~50 µV) instead of in v: ie = (vx − v)/rs loses precision in the
+  subtraction.
+- The linearization of the stage 1 collector comes out with a single
+  division.
+- The Volume load on the tone network is fixed (R10 + 100k at the
+  midpoint: it varies from 311k to 320k): the tone network depends only on
+  Tone, with its coefficients in a 256-position table.
+- exp with 2^y (exponent by bits and a degree-5 polynomial), log2 and 1/x
+  from fuzz_sharc_model (polynomial and magic seed, without RECIPS).
+- 8x oversampling with the first three half-band filters of the Bazz
+  Fuss.
+- Knobs per block from tables (0-255): Fuzz (rf3 and 1/rf3) and Volume
+  directly; Tone with 65 rows and linear interpolation (the module image
+  has to fit in the place of the original).
 
-Con --data genera effects/tone-bender/tb_data.inc.
+With --data it generates effects/tone-bender/tb_data.inc.
 """
 
 import math
@@ -43,43 +45,43 @@ OS = 8
 FSI = FS * OS
 PARAM_MAX = 255
 PARAM_NAMES = ("fuzz", "tone", "volume")
-VOLTS_PER_UNIT = 0.5               # escala de la Ampero (como el Bazz)
+VOLTS_PER_UNIT = 0.5               # Ampero scale (like the Bazz)
 STAGES = [hb.halfband_taps(115, 8.2), hb.halfband_taps(23, 7.86),
           hb.halfband_taps(15, 7.2)]
 
 LOG2E = 1.0 / math.log(2.0)
 LN2 = math.log(2.0)
-EXP_MAX2 = f32(tm.EXP_MAX * LOG2E)  # tope del exponente (en log2)
+EXP_MAX2 = f32(tm.EXP_MAX * LOG2E)  # exponent limit (in log2)
 EXP_MIN2 = -125.0
 EXP2_C = fm._lsq_poly(lambda f: 2.0 ** f, -0.5, 0.5, 5, fixed0=1.0)
 
-# Perillas.
-R_Q3 = 7.5e3          # resistencia de entrada de Q3 (escala de la curva)
+# Knobs.
+R_Q3 = 7.5e3          # input resistance of Q3 (scale of the curve)
 RLW_TONE = tm.R10 + 0.5 * tm.POT + (0.5 * tm.POT * tm.RL /
                                      (0.5 * tm.POT + tm.RL))
-OUTPUT_TRIM = 1.0     # escala física (0.5 V por unidad a la entrada y a
-                      # la salida): pico de ~1 con Volume al máximo
+OUTPUT_TRIM = 1.0     # physical scale (0.5 V per unit at the input and at
+                      # the output): peak of ~1 with Volume at maximum
 
 
 def fuzz_resistance(k):
-    """Perilla de Fuzz (0..1) -> resistencia en serie [Ω]: curva para que
-    la ganancia en pequeña señal cambie parejo en dB (al máximo, 0 Ω)."""
+    """Fuzz knob (0..1) -> series resistance [Ω]: a curve so that the
+    small-signal gain changes evenly in dB (at maximum, 0 Ω)."""
     return R_Q3 * ((1.0 + tm.POT / R_Q3) ** (1.0 - k) - 1.0)
 
 
 def tone_position(k):
-    """Perilla de Tone (0..1, 1 = agudos) -> tn del circuito (lineal)."""
+    """Tone knob (0..1, 1 = treble) -> circuit tn (linear)."""
     return 1.0 - k
 
 
 def volume_position(k):
-    """Perilla de Volume (0..1) -> fracción del cursor (curva A: 10 % a la
-    mitad)."""
+    """Volume knob (0..1) -> wiper fraction (A curve: 10 % at the
+    midpoint)."""
     return (10.0 ** (2.0 * k) - 1.0) / 99.0
 
 
 def volume_gain(k):
-    """Salida (unidades de la Ampero por voltio de w) con Volume en k."""
+    """Output (Ampero units per volt of w) with Volume at k."""
     vr = volume_position(k)
     rvl = max(vr * tm.POT, tm.RMIN)
     rvl = rvl * tm.RL / (rvl + tm.RL)
@@ -88,8 +90,8 @@ def volume_gain(k):
 
 
 class Consts:
-    """Constantes del circuito (float64), el reposo y las tablas por
-    perilla."""
+    """Circuit constants (float64), the rest point and the per-knob
+    tables."""
 
     def __init__(self, fs=FSI):
         ref = tm.ToneBender(fs, rf=0.0, tn=0.5, vr=0.5)
@@ -109,7 +111,7 @@ class Consts:
         self.ab = g4 / gb
         self.r7p = ref.r7p
         self.g7p = 1.0 / ref.r7p
-        self.rss = ref.r7p + 1.0 / gb     # lazo con la etapa 1 saturada
+        self.rss = ref.r7p + 1.0 / gb     # loop with stage 1 saturated
         self.grss = 1.0 / self.rss
         self.iVAF = 1.0 / tm.VAF
         self.VAF = tm.VAF
@@ -119,7 +121,7 @@ class Consts:
         self.iR3 = 1.0 / tm.R3
         self.iR5G4 = 1.0 / tm.R5 + g4
         self.iG2 = 1.0 / g2
-        # Reposo (float64).
+        # Rest point (float64).
         self.b1o, self.e2o, self.c12o = ref.b1, ref.e2, ref.c12
         self.b3o, self.uo, self.ieo = ref.b3, ref.c3, ref.ie
         self.vo = ref.v
@@ -148,10 +150,10 @@ class Consts:
                       "d": ref.vcrit_d}
 
     def tone_words(self, tn):
-        """Coeficientes de la red del colector para tn: a, cm10, cm20, c0o
-        (c3 = a·I + c0, c0 = c0o + δh3·cm10 + δh5·cm20) y, con u = c3,
-        δh3' = T0·δu + T1·δh3 + T2·δh5, δh5' = T3·δu + T4·δh3 + T5·δh5,
-        w = T6·δu + T7·δh3 + T8·δh5."""
+        """Coefficients of the collector network for tn: a, cm10, cm20,
+        c0o (c3 = a·I + c0, c0 = c0o + δh3·cm10 + δh5·cm20) and, with
+        u = c3, δh3' = T0·δu + T1·δh3 + T2·δh5, δh5' = T3·δu + T4·δh3 +
+        T5·δh5, w = T6·δu + T7·δh3 + T8·δh5."""
         ref = self.ref
         ref.rlw = RLW_TONE
         ref.rtb = max((1 - tn) * tm.POT, tm.RMIN)
@@ -159,11 +161,11 @@ class Consts:
         ref._collector_matrix()
         cm = ref.cm
         a = cm[0][0]
-        # Corriente de reposo de Q3 y c0 de reposo.
+        # Rest current of Q3 and rest c0.
         h3o, h5o = ref.G3 * self.uo, ref.G5 * ref.n6
         c0o = h3o * cm[1][0] + h5o * cm[2][0] + cm[3][0]
         # nudo_k = I·cm0k + h3·cm1k + h5·cm2k + cm3k con I = (u − c0)/a:
-        # en desviaciones, nudo_k = δu·cm0k/a + δh3·(cm1k − cm0k·cm10/a)
+        # in deviations, node_k = δu·cm0k/a + δh3·(cm1k − cm0k·cm10/a)
         # + δh5·(cm2k − cm0k·cm20/a).
         def lin(k):
             return (cm[0][k] / a, cm[1][k] - cm[0][k] * cm[1][0] / a,
@@ -174,25 +176,25 @@ class Consts:
         h5n = tuple(g5x2 * (x - y) for x, y in zip(n6, t3))
         h3n = (h3n[0], h3n[1] - 1.0, h3n[2])
         h5n = (h5n[0], h5n[1], h5n[2] - 1.0)
-        # Las historias de tb_model son G·(v) + i; aquí se guardan en
-        # unidades de corriente igual que allá (δh3, δh5).
+        # The tb_model histories are G·(v) + i; here they are stored in
+        # current units just like there (δh3, δh5).
         return [a, cm[1][0], cm[2][0], c0o] + list(h3n) + list(h5n) + \
             list(w)
 
 
 TONE_WORDS = 13
-Q3_ITERS = 1          # Newton de Q3 por paso (la etapa 1 hace 2; con 1 en
-                      # Q3, contra ngspice el nivel queda en ±0.8 dB)
-TONE_SEGMENTS = 64                 # filas de Tone: TONE_SEGMENTS + 1
-# Orden de los parámetros del módulo (el de las perillas del pedal, de
-# izquierda a derecha; además ese arreglo de nombres ya está en el
-# firmware: build_firmware --tone-bender no ocupa espacio con él).
+Q3_ITERS = 1          # Q3 Newton per step (stage 1 does 2; with 1 in Q3,
+                      # against ngspice the level stays within ±0.8 dB)
+TONE_SEGMENTS = 64                 # Tone rows: TONE_SEGMENTS + 1
+# Order of the module parameters (that of the pedal knobs, from left to
+# right; also, that name array is already in the firmware:
+# build_firmware --tone-bender takes no space with it).
 P_TONE, P_VOLUME, P_FUZZ = 0, 1, 2
 TONE_SCALE = f32(TONE_SEGMENTS / PARAM_MAX)
 
 
 class Tables:
-    """Tablas de las perillas (float64; el módulo guarda float32)."""
+    """Knob tables (float64; the module stores float32)."""
 
     def __init__(self, consts):
         g2 = 1.0 / consts.ref.G2
@@ -207,14 +209,14 @@ class Tables:
 
 
 class SharcToneBender:
-    """El circuito a 8x en float32 (o float64 con exact=True)."""
+    """The circuit at 8x in float32 (or float64 with exact=True)."""
 
     def __init__(self, consts=None, exact=False, fuzz=1.0, tone=0.5):
         self.k = consts or Consts()
         self.exact = exact
         self.r = (lambda x: x) if exact else f32
         k, r = self.k, self.r
-        # Constantes redondeadas a float32 (lo que guarda el módulo).
+        # Constants rounded to float32 (what the module stores).
         self.c = {name: r(val) for name, val in vars(k).items()
                   if isinstance(val, float)}
         self.nvt = {n: r(v) for n, v in k.nvt.items()}
@@ -239,8 +241,8 @@ class SharcToneBender:
         self.tw = [r(v) for v in self.k.tone_words(tone_position(tone))]
 
     def set_params(self, params):
-        """Perillas del bloque (0-255): Tone, Volume, Fuzz (P_*). Devuelve
-        la ganancia de salida."""
+        """Block knobs (0-255): Tone, Volume, Fuzz (P_*). Returns the
+        output gain."""
         r = self.r
         self.rf3, self.gs = self.t_fuzz[params[P_FUZZ]]
         x = r(float(params[P_TONE]) * TONE_SCALE)
@@ -251,8 +253,8 @@ class SharcToneBender:
         return self.t_vol[params[P_VOLUME]]
 
     def process(self, x, params):
-        """x en unidades de la Ampero (un bloque, una muestra por par);
-        params = (tone, volume, fuzz) de 0 a 255 (P_*)."""
+        """x in Ampero units (one block, one sample per pair);
+        params = (tone, volume, fuzz) from 0 to 255 (P_*)."""
         r = self.r
         out_k = self.set_params(params)
         out = []
@@ -269,9 +271,9 @@ class SharcToneBender:
         self.v1, self.vb, self.u = c["vo"], c["b3o"], c["uo"]
         self.cascade = hb.Cascade(STAGES, exact=self.exact)
 
-    # --- funciones -------------------------------------------------------
+    # --- functions -------------------------------------------------------
     def exp2(self, y):
-        """2^y con y recortado (exponente por bits, polinomio de grado 5)."""
+        """2^y with y clipped (exponent by bits, degree-5 polynomial)."""
         y = min(max(y, EXP_MIN2), EXP_MAX2)
         if self.exact:
             return 2.0 ** y
@@ -281,11 +283,11 @@ class SharcToneBender:
         return fm.from_bits(fm.bits(p) + ((n << 23) & fm.MASK))
 
     def recip(self, x):
-        """1/x para x > 0."""
+        """1/x for x > 0."""
         return 1.0 / x if self.exact else fm.recipf(x)
 
     def srecip(self, x):
-        """1/x con signo."""
+        """Signed 1/x."""
         if self.exact:
             return 1.0 / x
         y = fm.recipf(abs(x))
@@ -295,7 +297,7 @@ class SharcToneBender:
         return math.log2(x) if self.exact else fm.log2f(x)
 
     def pnj(self, vn, vo, j, kind):
-        """pnjlim de SPICE: vn nueva, vo anterior, j = nombre del nvt."""
+        """SPICE pnjlim: new vn, previous vo, j = name of the nvt."""
         r = self.r
         d = r(vn - vo)
         if vn > self.vcrit[kind] and abs(d) > self.two[j]:
@@ -307,10 +309,10 @@ class SharcToneBender:
             return r(self.log2(r(vn * self.inv[j])) * self.lnk[j])
         return vn
 
-    # --- etapa 1 ----------------------------------------------------------
+    # --- stage 1 ----------------------------------------------------------
     def loop1(self, z, vx, ism, rs):
-        """z = rs·f(vx − z) (lazo del emisor), dos iteraciones de Newton
-        con pnjlim sobre v = vx − z."""
+        """z = rs·f(vx − z) (emitter loop), two Newton iterations with
+        pnjlim on v = vx − z."""
         r, c = self.r, self.c
         for _ in range(2):
             v = r(vx - z)
@@ -327,8 +329,8 @@ class SharcToneBender:
 
     # --- Q3 ---------------------------------------------------------------
     def solve_q3(self, vth, rth):
-        """Base (v) y colector (u) de Q3: Newton 2×2, Q3_ITERS
-        iteraciones."""
+        """Base (v) and collector (u) of Q3: 2×2 Newton, Q3_ITERS
+        iterations."""
         r, c, t = self.r, self.c, self.tw
         a = t[0]
         c0 = r(r(r(self.dh3 * t[1]) + t[3]) + r(self.dh5 * t[2]))
@@ -340,7 +342,7 @@ class SharcToneBender:
             ee = self.exp2(r(v * c["k_e"]))
             er = self.exp2(r(vu * c["k_r"]))
             erc = self.exp2(r(vu * c["k_c"]))
-            # corrientes
+            # currents
             ib = r(r(r(c["a_f"] * ef) + r(c["a_e"] * ee)) +
                    r(r(c["a_r"] * er) + r(c["a_c"] * erc)))
             ib = r(ib - c["a_sum"])
@@ -356,11 +358,11 @@ class SharcToneBender:
             fv = r(c["is_vaf"] * fr)
             dic_v = r(r(r(sl * early) + fv) + dr)
             dic_u = r(r(r(c["is_nr"] * er) * early) + r(fv + dr))  # −dic/du
-            # sistema
+            # system
             f1 = r(r(v - vth) + r(rth * i))
             f2 = r(r(u - r(a * ic)) - c0)
             j11 = r(r(rth * div) + 1.0)
-            j12 = r(rth * dr)                  # −j12 del modelo
+            j12 = r(rth * dr)                  # −j12 of the model
             j21 = r(a * dic_v)                 # −j21
             j22 = r(r(a * dic_u) + 1.0)
             det = r(r(j11 * j22) - r(j12 * j21))
@@ -373,10 +375,10 @@ class SharcToneBender:
             v, u = vn, r(vn + wn)
         self.vb, self.u = v, u
 
-    # --- paso -------------------------------------------------------------
+    # --- step -------------------------------------------------------------
     def step(self, x):
-        """Una muestra interna; x en unidades de la Ampero. Devuelve w [V]
-        (sin el volumen)."""
+        """One internal sample; x in Ampero units. Returns w [V] (without
+        the volume)."""
         r, c = self.r, self.c
         vin = r(x * c["kv"])
         dbeta = r(r(vin * c["kvin"]) + r(r(self.dh1 + self.dh4) * c["kh"]))
@@ -389,7 +391,7 @@ class SharcToneBender:
         v1 = r(vx - z)
         ie = r(z * c["g7p"])
         die = r(ie - c["ieo"])
-        # q = 1/a: a = A0 + N/D con D = s·m·VAF y N = x·ab·m·VAF + ie·s.
+        # q = 1/a: a = A0 + N/D with D = s·m·VAF and N = x·ab·m·VAF + ie·s.
         xg = r(ie * c["inf"])
         s = r(r(xg * c["r7p"]) + 1.0)
         mv = r(m * c["VAF"])
@@ -428,14 +430,14 @@ class SharcToneBender:
             die = r(ie - c["ieo"])
             de2 = r(r(self.dh7 - die) * c["r7p"])
             db1 = r(r(r(r(die + dir3) - dct) * c["kh"]) + db10)
-        # Red del colector (Tone) con u = c3.
+        # Collector network (Tone) with u = c3.
         t = self.tw
         du = r(self.u - c["uo"])
         dh3, dh5 = self.dh3, self.dh5
         self.dh3 = r(r(r(du * t[4]) + r(dh3 * t[5])) + r(dh5 * t[6]))
         self.dh5 = r(r(r(du * t[7]) + r(dh3 * t[8])) + r(dh5 * t[9]))
         w = r(r(r(du * t[10]) + r(dh3 * t[11])) + r(dh5 * t[12]))
-        # Historias de la etapa 1.
+        # Stage 1 histories.
         self.dh1 = r(r(r(db1 - vin) * c["G1x2"]) - self.dh1)
         self.dh4 = r(r(r(db1 - dc12) * c["G4x2"]) - self.dh4)
         self.dh7 = r(r(de2 * c["G7x2"]) - self.dh7)
@@ -446,8 +448,8 @@ class SharcToneBender:
 
 
 class ReferenceToneBender:
-    """El mismo efecto en float64 desde tb_model (iteraciones fijas, la
-    carga real del Volume sobre el tono): mismos filtros y perillas."""
+    """The same effect in float64 from tb_model (fixed iterations, the
+    real Volume load on the tone): same filters and knobs."""
 
     def __init__(self):
         self.m = None
@@ -470,11 +472,11 @@ class ReferenceToneBender:
                 for v in x]
 
 
-# --- Datos para el ensamblador (effects/tone-bender/tb_data.inc) ---------
+# --- Data for the assembly (effects/tone-bender/tb_data.inc) -------------
 
-# Constantes en el orden de la zona kconst (el módulo las lee con
-# DM(K_nombre,I1), I1 = kconst + KBIAS). Las que el modelo usa negadas se
-# guardan negadas (la negación es exacta).
+# Constants in the order of the kconst area (the module reads them with
+# DM(K_name,I1), I1 = kconst + KBIAS). Those the model uses negated are
+# stored negated (the negation is exact).
 KCONST = (
     "kv", "kvin", "kh", "ab", "iVAF", "mo", "IS2", "r7p", "vxo", "k_be1",
     "inf", "g7p", "VAF", "A0", "ieo", "iR3", "-ir3o", "G4", "ksat", "iG2",
@@ -482,7 +484,7 @@ KCONST = (
     "k_d", "k_f", "k_e", "k_r", "k_c", "a_f", "a_e", "a_r", "a_c", "a_sum",
     "isd", "d_d", "d_f", "d_e", "d_r", "d_c", "IS", "a_rc", "is_nr",
     "is_nf", "is_vaf", "vo", "exp_min", "exp_max", "one", "two",
-    # pnjlim por unión (pj_be, pj_d, pj_bc): vcrit, 2·nvt, 1/nvt, nvt·ln 2
+    # pnjlim per junction (pj_be, pj_d, pj_bc): vcrit, 2·nvt, 1/nvt, nvt·ln 2
     "vcrit_be", "two_f", "inv_f", "lnk_f",
     "vcrit_d", "two_d", "inv_d", "lnk_d",
     "vcrit_bc", "two_r", "inv_r", "lnk_r")
@@ -491,7 +493,7 @@ KBIAS = 32
 
 
 def kconst_values(fx):
-    """Valores de KCONST (float32) de un SharcToneBender."""
+    """KCONST values (float32) of a SharcToneBender."""
     c = dict(fx.c)
     c["-ir3o"] = -c["ir3o"]
     for kind in ("be", "bc", "d"):
@@ -521,10 +523,9 @@ def _name(n):
 
 
 def asm_data(fx=None):
-    """Texto de tb_data.inc: tamaños y desplazamientos (.equ); en
-    DATA_TABLES (memoria interna) los coeficientes de las medias bandas, de
-    exp2 y log2 y las constantes; en TABLE_BASE (SDRAM) las tablas de las
-    perillas."""
+    """Text of tb_data.inc: sizes and offsets (.equ); in DATA_TABLES
+    (internal memory) the coefficients of the half-band filters, of exp2
+    and log2 and the constants; in TABLE_BASE (SDRAM) the knob tables."""
     fx = fx or SharcToneBender()
     eq = []
     for k, taps in enumerate(STAGES):
@@ -537,8 +538,8 @@ def asm_data(fx=None):
     eq += [("TONE_WORDS", TONE_WORDS), ("TONE_SEGMENTS", TONE_SEGMENTS),
            ("KWORDS", len(KCONST)), ("KBIAS", KBIAS)]
     eq += [(_name(n), i - KBIAS) for i, n in enumerate(KCONST)]
-    out = ["; Generado por: python3 -B tools/tb_sharc_model.py --data "
-           "effects/tone-bender/tb_data.inc", "; No editar a mano.", ""]
+    out = ["; Generated by: python3 -B tools/tb_sharc_model.py --data "
+           "effects/tone-bender/tb_data.inc", "; Do not edit by hand.", ""]
     out += [f"        .equ {k}, {v}" for k, v in eq]
     out += ["", "        .data DATA_TABLES"]
     for k, taps in enumerate(STAGES):

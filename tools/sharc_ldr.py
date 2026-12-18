@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Ensamblador mínimo de SHARC, capa 3: imagen .ldr de un módulo.
+"""Minimal SHARC assembler, layer 3: .ldr image of a module.
 
-Convierte el programa de sharc_asm en la imagen de arranque que el programa
-base carga en una casilla de la cadena (FX1, FX2, ...). Del módulo original
-que se reemplaza toma el núcleo de arranque, la cabecera "eh_ges" (7
-palabras al inicio de la ventana de código) y el FINAL_INIT, que el cargador
-del programa base no usa pero forman parte del formato.
+Turns the sharc_asm program into the boot image that the base program
+loads into a block of the chain (FX1, FX2, ...). From the original module
+being replaced it takes the boot kernel, the "eh_ges" header (7 words at
+the start of the code window) and the FINAL_INIT, which the base program's
+loader does not use but which are part of the format.
 
-Comprueba lo mismo que el cargador (tabla de zonas en 0x985F8 del programa
-base) y algo más, porque el cargador descarta sin avisar los bloques cuya
-dirección inicial no cae en una zona:
-- cada bloque, completo, dentro de una zona de su casilla;
-- el código no pisa la cabecera;
-- las palabras 0 y 1 de la zona de datos interna son los punteros a init y
-  process, y apuntan a código del programa.
+It checks the same as the loader (area table at 0x985F8 of the base
+program) and a bit more, because the loader silently drops the blocks
+whose start address does not fall in an area:
+- each block, entirely, inside an area of its block;
+- the code does not overwrite the header;
+- words 0 and 1 of the internal data area are the pointers to init and
+  process, and they point to the program's code.
 
-Uso:
-  sharc_ldr.py firmware.bin FX1 33 fuente.asm -o modulo.ldr
+Usage:
+  sharc_ldr.py firmware.bin FX1 33 source.asm -o module.ldr
 """
 
 import argparse
@@ -29,17 +29,17 @@ import sharc_disasm as sd
 from sharc_encode import AsmError
 
 LdrBlock = collections.namedtuple("LdrBlock", "tag count addr payload")
-Zones = collections.namedtuple("Zones", "code data")  # listas de (inicio, n)
+Zones = collections.namedtuple("Zones", "code data")  # lists of (start, n)
 
-ZONE_TABLE = 0x985F8  # en el programa base: 9 filas de 10 columnas
-INTERNAL_DATA_SIZE = 0x10  # constante en el cargador (R14 = 0x10)
+ZONE_TABLE = 0x985F8  # in the base program: 9 rows of 10 columns
+INTERNAL_DATA_SIZE = 0x10  # constant in the loader (R14 = 0x10)
 TAG_FINAL, TAG_ZERO, TAG_L32, TAG_L48 = 0, 1, 4, 5
 
 
-# --- Formato --------------------------------------------------------------
+# --- Format ---------------------------------------------------------------
 
 def parse_blocks(img, start, size):
-    """Bloques de una imagen, con la cabecera y los datos tal cual."""
+    """Blocks of an image, with the header and the data as they are."""
     out = []
     for tag, _, _, pos, length in sd.ldr_blocks(img, start, size):
         _, count, addr = struct.unpack_from("<3I", img, pos - 12)
@@ -66,10 +66,10 @@ def l32_block(addr, words):
                     struct.pack(f"<{len(words)}I", *words))
 
 
-# --- Zonas de cada casilla ------------------------------------------------
+# --- Areas of each block --------------------------------------------------
 
 def read_zones(fw, slot):
-    """Zonas de la casilla (índice en sd.TYPES) según el programa base."""
+    """Areas of the block (index in sd.TYPES) according to the base program."""
     core = sd.core_image(fw)
     for b in parse_blocks(core, 0, len(core)):
         if b.tag == TAG_L32 and b.addr <= ZONE_TABLE < b.addr + b.count:
@@ -78,7 +78,7 @@ def read_zones(fw, slot):
             row = [words[base + 10 * r + slot] for r in range(9)]
             break
     else:
-        raise AsmError("no se encontró la tabla de zonas del programa base")
+        raise AsmError("the base program's area table was not found")
     internal, _, _, c0, cn, d0, dn, s0, sn = row
     return Zones(code=[(c0, cn)],
                  data=[(internal, INTERNAL_DATA_SIZE), (d0, dn), (s0, sn)])
@@ -89,17 +89,17 @@ def _inside(addr, n, zones):
 
 
 def check_program(prog, zones, header):
-    """Errores de ubicación y de punteros de entrada del programa."""
+    """Placement and entry pointer errors of the program."""
     code = [(b.addr, len(b.words)) for b in prog.blocks if b.kind == "code"]
     for b in prog.blocks:
         n, space = len(b.words), (zones.code if b.kind == "code"
                                   else zones.data)
         if not _inside(b.addr, n, space):
-            raise AsmError(f"bloque {b.kind} 0x{b.addr:X}+{n} fuera de las "
-                           f"zonas de la casilla: {_fmt(space)}")
+            raise AsmError(f"{b.kind} block 0x{b.addr:X}+{n} outside the "
+                           f"block's areas: {_fmt(space)}")
         if b.kind == "code" and b.addr < header.addr + header.count and \
                 header.addr < b.addr + n:
-            raise AsmError(f"el código en 0x{b.addr:X} pisa la cabecera "
+            raise AsmError(f"the code at 0x{b.addr:X} overwrites the header "
                            f"(0x{header.addr:X}+{header.count})")
     _check_entries(prog, zones.data[0][0], code)
 
@@ -110,26 +110,26 @@ def _check_entries(prog, base, code):
     for k, name in enumerate(("init", "process")):
         ptr = data.get(base + k)
         if ptr is None:
-            raise AsmError(f"falta el puntero a {name} en 0x{base + k:X} "
+            raise AsmError(f"missing pointer to {name} at 0x{base + k:X} "
                            f"(.data 0x{base:X} / .word init, process)")
         if not any(a <= ptr < a + n for a, n in code):
-            raise AsmError(f"el puntero a {name} (0x{ptr:X}) no apunta al "
-                           "código del programa")
+            raise AsmError(f"the pointer to {name} (0x{ptr:X}) does not point "
+                           "to the program's code")
 
 
 def _fmt(zones):
     return ", ".join(f"0x{z0:X}-0x{z0 + zn - 1:X}" for z0, zn in zones)
 
 
-# --- Módulo -----------------------------------------------------------------
+# --- Module -----------------------------------------------------------------
 
 def module_image(prog, template, zones):
-    """Imagen .ldr del programa usando el módulo original como plantilla
-    (bytes de la imagen original completa)."""
+    """.ldr image of the program using the original module as a template
+    (bytes of the complete original image)."""
     tb = parse_blocks(template, 0, len(template))
     header, final = tb[0], tb[-1]
     if header.tag != TAG_L48 or header.count != 7 or final.tag != TAG_FINAL:
-        raise AsmError("la plantilla no tiene la estructura esperada")
+        raise AsmError("the template does not have the expected structure")
     check_program(prog, zones, header)
     blocks = [header]
     blocks += [l48_block(b.addr, b.words) for b in prog.blocks
@@ -146,8 +146,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("firmware")
-    ap.add_argument("slot", help="casilla: FX1, FX2, AMP, ...")
-    ap.add_argument("number", type=int, help="módulo que se reemplaza")
+    ap.add_argument("slot", help="block: FX1, FX2, AMP, ...")
+    ap.add_argument("number", type=int, help="module being replaced")
     ap.add_argument("source")
     ap.add_argument("-o", "--output", required=True)
     a = ap.parse_args()
@@ -163,7 +163,7 @@ def main():
         sys.exit(f"error: {e}")
     with open(a.output, "wb") as f:
         f.write(img)
-    print(f"{a.output}: {len(img)} bytes (el original ocupa {size})")
+    print(f"{a.output}: {len(img)} bytes (the original takes {size})")
 
 
 if __name__ == "__main__":

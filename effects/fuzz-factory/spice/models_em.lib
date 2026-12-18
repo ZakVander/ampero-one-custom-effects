@@ -1,0 +1,8 @@
+* Simplified version of models.lib: ONLY the parameters used by the
+* Python model (tools/fuzz_factory_model.py): IS, BF, BR, ISE, NE, ISC,
+* NC and the junction capacitances as LINEAR capacitors (MJC = MJE = 0).
+* Used to validate the model implementation (level A); a test
+* checks that the values match models.lib.
+.model 2N3904 NPN(IS=6.734f BF=416.4 BR=.7371 ISE=6.734f NE=1.259 ISC=0
++ NC=2 CJC=3.638p MJC=0 CJE=4.493p MJE=0)
+.model AC128 PNP(IS=17u BF=90 BR=2 ISE=190n CJC=100p MJC=0)

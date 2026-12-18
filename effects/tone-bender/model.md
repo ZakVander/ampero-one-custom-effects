@@ -55,7 +55,7 @@ Trapezoidal rule at 8x. Structure designed for real time:
 ## Real time (`tools/tb_sharc_model.py`)
 
 - **Oversampling:** 8x (352.8 kHz) with the Bazz Fuss's first three
-  half-band filters (29, 6 and 4 pairs). `tb_rt_study.py semibanda`
+  half-band filters (29, 6 and 4 pairs). `tb_rt_study.py halfband`
   measures the inharmonic energy of each output (it does not depend on the
   filters' delay): it ends up like Kaiser at 8x, notes within ±0.5 dB;
   low-level 2.5 kHz sines, 2-3 dB worse. Going to 16x or 32x is not worth
@@ -94,7 +94,7 @@ reference, counted in the disassembled stock code: Bend Fuzz ~110 cycles
 per sample, Face Fuzz ~120 (filters + CLIP at 2x), Screamood ~600-650
 (filters + saturation at 4x).
 
-`TB_OS=4 tb_compare.py` (against ngspice) and `tb_rt_study.py semibanda4`:
+`TB_OS=4 tb_compare.py` (against ngspice) and `tb_rt_study.py halfband4`:
 
 | Configuration | Worst level against ngspice | Estimated cost |
 |---|---|---|

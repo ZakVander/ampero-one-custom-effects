@@ -4,15 +4,15 @@ import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;
 import java.io.*; import java.math.BigInteger; import java.nio.file.*;
 
-// Args: vectores, salida, parche (líneas "dir hex"), etapas (2 o 4).
-// Escribe el parche (solo en memoria: usar con -readOnly), desensambla
-// cada tramo ("# dir instrucción"; el estado de 0x4B10 aparece como datos)
-// y emula para cada línea "x acc1 .. accN retenido" de los vectores:
-// r12 = x, r3 = acc1, r2 = acc2, acc3 y acc4 en 0x4B10/0x4B14,
-// r10 = 0x20004C7C con el retenido en [r10,#2] y r0 = 1 (índice del
-// canal), desde 0x45AA hasta 0x4616. Comprueba que r0 siga en 1 y escribe
-// "r1 r3 r2 [acc3 acc4]" (con signo). Verificación de
-// arm_pedal.set_lowpass contra pedal_lpf_model.step.
+// Args: vectors, output, patch ("addr hex" lines), stages (2 or 4).
+// Writes the patch (in memory only: use with -readOnly), disassembles
+// each piece ("# addr instruction"; the state at 0x4B10 shows up as data)
+// and emulates, for each "x acc1 .. accN held" line of the vectors:
+// r12 = x, r3 = acc1, r2 = acc2, acc3 and acc4 at 0x4B10/0x4B14,
+// r10 = 0x20004C7C with the held value at [r10,#2] and r0 = 1 (channel
+// index), from 0x45AA to 0x4616. Checks that r0 is still 1 and writes
+// "r1 r3 r2 [acc3 acc4]" (signed). Verification of
+// arm_pedal.set_lowpass against pedal_lpf_model.step.
 public class EmuPedal extends GhidraScript {
   static final long START = 0x45AAL, EXIT = 0x4616L, OUTS = 0x20004C7CL,
                     STATE = 0x4B10L;
@@ -61,12 +61,12 @@ public class EmuPedal extends GhidraScript {
       e.writeRegister(e.getPCRegister(), START);
       int k = 0;
       while (e.getExecutionAddress().getOffset() != EXIT) {
-        if (++k > 80) throw new Exception("no llega a 0x4616: " + l);
+        if (++k > 80) throw new Exception("does not reach 0x4616: " + l);
         Address pc = e.getExecutionAddress();
         if (!e.step(monitor)) throw new Exception("error en " + pc + ": " + e.getLastError());
       }
       if (e.readRegister("r0").longValue() != 1)
-        throw new Exception("r0 no vuelve en 1: " + l);
+        throw new Exception("r0 does not return 1: " + l);
       String s = (int) e.readRegister("r1").longValue() + " "
                  + (int) e.readRegister("r3").longValue() + " "
                  + (int) e.readRegister("r2").longValue();

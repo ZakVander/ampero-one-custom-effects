@@ -1,6 +1,6 @@
-"""Pruebas del ensamblador de archivos fuente (capa 2, sharc_asm).
+"""Tests of the source-file assembler (layer 2, sharc_asm).
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -16,7 +16,7 @@ import sharc_disasm as sd  # noqa: E402
 import sharc_encode as enc  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 
 
 def blocks(text):
@@ -28,11 +28,11 @@ class Labels(unittest.TestCase):
         prog = asm.assemble("""
             .code 0x100
         top:
-            JUMP fin            ; hacia adelante
+            JUMP done            ; forward
             NOP
-        fin: JUMP top           // hacia atrás, en la misma línea
+        done: JUMP top           // backward, on the same line
         """)
-        self.assertEqual(prog.symbols, {"TOP": 0x100, "FIN": 0x102})
+        self.assertEqual(prog.symbols, {"TOP": 0x100, "DONE": 0x102})
         code = prog.blocks[0].words
         self.assertEqual(code[0], enc.encode("JUMP 0x102", 0x100))
         self.assertEqual(code[2], enc.encode("JUMP 0x100", 0x102))
@@ -40,10 +40,10 @@ class Labels(unittest.TestCase):
     def test_do_loop_and_relative_jump_use_their_own_pc(self):
         prog = asm.assemble("""
             .code 0x200
-            LCNTR = 4, DO fin UNTIL LCE
+            LCNTR = 4, DO done UNTIL LCE
             F1 = F1 + F2
-        fin: F1 = F1 * F3
-            IF EQ JUMP fin, F1 = F1 + F2
+        done: F1 = F1 * F3
+            IF EQ JUMP done, F1 = F1 + F2
         """)
         w = prog.blocks[0].words
         self.assertEqual(sd.decode(w[0], 0x200),
@@ -52,7 +52,7 @@ class Labels(unittest.TestCase):
                          "IF EQ JUMP 0x202, F1 = F1 + F2")
 
     def test_symbols_are_case_insensitive(self):
-        prog = asm.assemble(".code 0x10\nBucle: JUMP BUCLE\n")
+        prog = asm.assemble(".code 0x10\nAgain: JUMP AGAIN\n")
         self.assertEqual(prog.blocks[0].words[0], enc.encode("JUMP 0x10"))
 
 
@@ -60,10 +60,10 @@ class Data(unittest.TestCase):
     def test_word_float_zero_blocks(self):
         got = blocks("""
             .data 0xC0000
-        tabla: .word 1, -1, tabla+2
+        table: .word 1, -1, table+2
                .float 0.5, -2.0
-        estado: .zero 3
-               .word estado
+        state: .zero 3
+               .word state
         """)
         self.assertEqual(got, [
             ("data", 0xC0000, [1, 0xFFFFFFFF, 0xC0002,
@@ -117,18 +117,18 @@ class Expressions(unittest.TestCase):
 
 class Errors(unittest.TestCase):
     CASES = [
-        (".code 0\nJUMP nada\n", 2, "símbolo no definido"),
-        (".code 0\na: NOP\na: NOP\n", 3, "símbolo duplicado"),
-        ("NOP\n", 1, "falta .code"),
-        (".data 0\nNOP\n", 2, "no permitido en .data"),
-        (".code 0\n.word 1\n", 2, "no permitido en .code"),
-        (".code 0\n.foo 1\n", 2, "directiva desconocida"),
-        (".code 0\nR16 = PASS R1\n", 2, "registro"),
-        (".code 0\nR2: NOP\n", 2, "nombre reservado"),
-        (".code 0\nLCE: NOP\n", 2, "nombre reservado"),
-        (".data 0\n.zero 0\n", 2, "positiva"),
-        (".data 0\n.float uno\n", 2, "float inválido"),
-        ("x:\n.code 0\n", 1, "etiqueta antes"),
+        (".code 0\nJUMP nothing\n", 2, "undefined symbol"),
+        (".code 0\na: NOP\na: NOP\n", 3, "duplicate symbol"),
+        ("NOP\n", 1, "missing .code"),
+        (".data 0\nNOP\n", 2, "not allowed in .data"),
+        (".code 0\n.word 1\n", 2, "not allowed in .code"),
+        (".code 0\n.foo 1\n", 2, "unknown directive"),
+        (".code 0\nR16 = PASS R1\n", 2, "register"),
+        (".code 0\nR2: NOP\n", 2, "reserved name"),
+        (".code 0\nLCE: NOP\n", 2, "reserved name"),
+        (".data 0\n.zero 0\n", 2, "positive"),
+        (".data 0\n.float one\n", 2, "invalid float"),
+        ("x:\n.code 0\n", 1, "label before"),
     ]
 
     def test_messages_have_line_numbers(self):
@@ -140,19 +140,19 @@ class Errors(unittest.TestCase):
                 self.assertIn(msg, str(cm.exception))
 
     def test_overlapping_blocks(self):
-        with self.assertRaisesRegex(enc.AsmError, "solapados"):
+        with self.assertRaisesRegex(enc.AsmError, "overlapping"):
             asm.assemble(".code 0x10\nNOP\nNOP\n.code 0x11\nNOP\n")
-        with self.assertRaisesRegex(enc.AsmError, "solapados"):
+        with self.assertRaisesRegex(enc.AsmError, "overlapping"):
             asm.assemble(".data 0x10\n.zero 4\n.data 0x12\n.word 1\n")
 
     def test_code_and_data_spaces_do_not_collide(self):
         asm.assemble(".code 0x10\nNOP\n.data 0x10\n.word 1\n")
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class ModuleSource(unittest.TestCase):
-    """Desensambla el código de 48 bits de un módulo real (Screamood, FX1 33)
-    como fuente, lo vuelve a ensamblar y compara palabra por palabra."""
+    """Disassembles the 48-bit code of a real module (Screamood, FX1 33)
+    as source, assembles it again and compares word by word."""
 
     def test_reassemble_module_33(self):
         with open(FW, "rb") as f:
@@ -195,22 +195,22 @@ class Include(unittest.TestCase):
             return asm.assemble(f.read(), path)
 
     def test_include_shares_symbols_and_section(self):
-        self._write("sub/tabla.inc", "tabla:  .word 1, 2\n"
-                    "        .include \"mas.inc\"\n")
-        self._write("sub/mas.inc", "        .float 0.5\n")
+        self._write("sub/table.inc", "table:  .word 1, 2\n"
+                    "        .include \"more.inc\"\n")
+        self._write("sub/more.inc", "        .float 0.5\n")
         main = self._write("main.asm", "        .data 0x10\n"
-                           "        .include \"sub/tabla.inc\"\n"
-                           "        .word tabla + 1\n")
+                           "        .include \"sub/table.inc\"\n"
+                           "        .word table + 1\n")
         prog = self._assemble(main)
-        self.assertEqual(prog.symbols["TABLA"], 0x10)
+        self.assertEqual(prog.symbols["TABLE"], 0x10)
         self.assertEqual(prog.blocks[0].words,
                          [1, 2, 0x3F000000, 0x11])
 
     def test_errors_name_the_included_file(self):
-        self._write("malo.inc", "        .word 1\n        .word nada\n")
+        self._write("bad.inc", "        .word 1\n        .word nothing\n")
         main = self._write("main.asm", "        .data 0x10\n"
-                           "        .include \"malo.inc\"\n")
-        with self.assertRaisesRegex(enc.AsmError, r"malo\.inc:2: .*nada"):
+                           "        .include \"bad.inc\"\n")
+        with self.assertRaisesRegex(enc.AsmError, r"bad\.inc:2: .*nothing"):
             self._assemble(main)
 
     def test_circular_and_missing(self):
@@ -220,10 +220,10 @@ class Include(unittest.TestCase):
                            "        .include \"a.inc\"\n")
         with self.assertRaisesRegex(enc.AsmError, "circular"):
             self._assemble(main)
-        with self.assertRaisesRegex(enc.AsmError, "no se puede leer"):
-            asm.assemble("        .include \"no-existe.inc\"\n",
+        with self.assertRaisesRegex(enc.AsmError, "cannot read"):
+            asm.assemble("        .include \"missing.inc\"\n",
                          os.path.join(self.tmp.name, "x.asm"))
-        with self.assertRaisesRegex(enc.AsmError, "comillas"):
+        with self.assertRaisesRegex(enc.AsmError, "quotes"):
             asm.assemble("        .include a.inc\n", "x.asm")
 
 

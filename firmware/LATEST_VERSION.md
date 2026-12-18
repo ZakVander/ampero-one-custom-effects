@@ -11,7 +11,7 @@ tests fail.
 | Modification | Detail | Documentation |
 |---|---|---|
 | Pedal (whammy) | Internal expression pedal: threshold from 16 to 4 counts and confirmation counter from 256 to 64 interrupts | `docs/arm-analysis.md`, `docs/pedal-confirm-counter.md` |
-| Asym Gate | Asymmetric gate instead of Custom Gate (FX1 11, FX2 33); Octave up and Aggressive as switches (Off/On) | `effects/gate-asimetrico/description.md` |
+| Asym Gate | Asymmetric gate instead of Custom Gate (FX1 11, FX2 33); Octave up and Aggressive as switches (Off/On) | `effects/asym-gate/description.md` |
 | Wave Shaper | Degree-4 polynomial distortion (5 taps, Gain and Pre-LP) instead of Behemoth M (FX1 and FX2 82) | `effects/wave-shaper/description.md` |
 | Bazz Fuss | Single-transistor fuzz (Gain, Volume, R1 and Transistor switches) instead of Smart Gate (FX1 9, FX2 31) | `effects/bazz-fuss/model.md` |
 | Fuzz Factory | 5-knob germanium fuzz instead of Basshammer 1 (FX1 and FX2 83) | `effects/fuzz-factory/description.md` |

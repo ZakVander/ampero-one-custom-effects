@@ -1,5 +1,5 @@
-* DC: Vce de Q2 y Q3 segun Gate y Stab
-.include modelos.lib
+* DC: Vce of Q2 and Q3 depending on Gate and Stab
+.include models.lib
 .include fuzz_factory.cir
 VG gtr 0 DC 0
 .control

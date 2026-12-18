@@ -4,7 +4,7 @@
 
 Adapts the Ampero Editor XML files to the Asym Gate and the Wave Shaper
 (names, knobs, help text and image), and, with options, to the Fuzz Factory,
-the Bazz Fuss and the Tone Bender; see `effects/gate-asimetrico/description.md`,
+the Bazz Fuss and the Tone Bender; see `effects/asym-gate/description.md`,
 "Ampero Editor", and `effects/wave-shaper/description.md`.
 
 ## `build_firmware.py`
@@ -90,5 +90,5 @@ Queries (add `-process -noanalysis -readOnly -scriptPath tools/ghidra`):
 | `Refs.java` | `<addr>...` | References and literal occurrences of each address |
 | `Dis2.java` | `<start> <end>` | Disassembles a range |
 | `EmuNames.java` | `<output> <patch|->` | Emulates `GetParaName`, the default value (`FUN_00016790`) and the maximum (`GetParaMaxVal`) for every type, algorithm and parameter, optionally with a patch applied in memory (verification of `arm_names.py` and `arm_params.py`) |
-| `EmuPedal.java` | `<vectors> <output> <patch> <stages>` | Writes the pedal low-pass filter and dead zone (`0x45AA`, `0x4AD4`; "addr hex" lines, in memory), disassembles them and emulates them with the vectors from `pedal_lpf_model.py --vectores` (compare with `--comparar`); stages: 2 or 4 |
+| `EmuPedal.java` | `<vectors> <output> <patch> <stages>` | Writes the pedal low-pass filter and dead zone (`0x45AA`, `0x4AD4`; "addr hex" lines, in memory), disassembles them and emulates them with the vectors from `pedal_lpf_model.py --vectors` (compare with `--compare`); stages: 2 or 4 |
 | `DumpTree.java`, `DumpAt.java`, `Disasm.java` | — | Used with the Windows editor (`work/editor-ghidra`) |

@@ -19,7 +19,7 @@ the Fuzz Factory circuit simulation fits (see
 Building the firmware (the usual one plus the module):
 
 ```
-python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" --carga \
+python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" --load \
     -o work/patched/ampero_cfw_carga.bin
 ```
 

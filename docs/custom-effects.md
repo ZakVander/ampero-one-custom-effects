@@ -1,7 +1,7 @@
 # Research: custom effects on the Ampero One
 
 Goal: find out how to load a custom algorithm (for example the asymmetric
-gate in `effects/gate-asimetrico/`) on the pedal. This document records the
+gate in `effects/asym-gate/`) on the pedal. This document records the
 research in the order it was done; it started as a static analysis of
 firmware V3.1, and the later sections describe the tests on the device.
 

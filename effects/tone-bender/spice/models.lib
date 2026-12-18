@@ -1,0 +1,30 @@
+* Models for the Tone Bender MK III simulation.
+*
+* OC44 (germanium PNP): Gummel-Poon parameters extracted from a vintage
+* OC44 by B. Holmes, M. Holters and M. van Walstijn, "Comparison of
+* Germanium Bipolar Junction Transistor Models for Real-Time Circuit
+* Simulation", DAFx-17 (table 1), following G. Whitehead's card
+* (https://grwhitehead.github.io/germaniumbjts, (c) 2020 Greg Whitehead,
+* MIT license). Formal changes for ngspice: CEB -> CJE, CCB -> CJC, and
+* VT = 25.5 mV is obtained through the temperature (.options temp=tnom=22.8).
+* The MK III used unmarked germanium parts (OC75 and similar); the OC44 is
+* the best documented low-signal germanium PNP.
+.model OC44 PNP(IS=1.423u BF=307.0 BR=20.27 NF=1.022 NR=1.025
++ VAF=8.167 VAR=14.84 IKF=43.82m IKR=611.7m ISE=30.54n ISC=213.5n
++ NE=1.316 NC=1.258 RB=32.83 RE=968.7m RC=989.9u CJE=410p CJC=10p)
+*
+* 1N270 (germanium, point contact): there is no published card. Typical
+* values for a germanium signal diode: IS and N for ~0.25 V at 0.1 mA and
+* ~0.45 V at 10 mA; BV = 100 V (datasheet); germanium EG.
+.model D1N270 D(IS=200n N=1.3 RS=5 BV=100 IBV=100u EG=0.67 CJO=1p)
+*
+* OC44L: the same OC44 with more collector-base leakage (ISC = 1.12u
+* instead of 213.5n), for Q3. The MK III biases Q3 with leakage only (it
+* has no base resistor) and asks for a leaky germanium; with the stock OC44
+* Q3 stays almost cut off (collector at -4.17 V). ISC was fitted for the Q3
+* collector at -2.0 V (MK III build notes: ~-2 V, base close to ground;
+* Q1/Q2 ~-3.5 V, here -3.67 V). The bias is very sensitive: ISC = 1.0u
+* gives -2.29 V and 2u already saturates Q3 (-0.29 V).
+.model OC44L PNP(IS=1.423u BF=307.0 BR=20.27 NF=1.022 NR=1.025
++ VAF=8.167 VAR=14.84 IKF=43.82m IKR=611.7m ISE=30.54n ISC=1.12u
++ NE=1.316 NC=1.258 RB=32.83 RE=968.7m RC=989.9u CJE=410p CJC=10p)

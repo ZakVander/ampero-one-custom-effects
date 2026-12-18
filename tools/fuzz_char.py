@@ -1,47 +1,48 @@
 #!/usr/bin/env python3
-"""Caracterización del Fuzz Factory con ngspice (fase B0 del plan B).
+"""Characterization of the Fuzz Factory with ngspice (phase B0 of plan B).
 
-Corre el circuito con la tarjeta COMPLETA (modelos.lib) y guarda las
-métricas que usan el diseño y las pruebas del modelo híbrido en
-effects/fuzz-factory/spice/ref/caracterizacion.json:
+Runs the circuit with the FULL card (models.lib) and saves the metrics used
+by the design and the tests of the hybrid model in
+effects/fuzz-factory/spice/ref/characterization.json:
 
-  ac    : respuesta de pequeña señal (dB) de la guitarra a v(out), por
+  ac    : small-signal response (dB) from the guitar to v(out), per
           Gate × Comp × Drive (Stab 0, Volume 1)
-  notes : nota de 200 Hz en NOTE_AMPS (10 a 500 mV), por Gate × Comp × Drive:
-          RMS, armónicos 1-8 (dB re 1 V) y asimetría (pares/impares)
-  gate  : nota de 0.5 V que decae (τ = 0.2 s), por Gate × Comp: envolvente
-          en bloques de 10 ms y momento de corte
-  osc   : sin señal (pulso de 1 mV), por Stab × Gate × Comp × Drive
+  notes : 200 Hz note at NOTE_AMPS (10 to 500 mV), per Gate × Comp × Drive:
+          RMS, harmonics 1-8 (dB re 1 V) and asymmetry (even/odd)
+  gate  : decaying 0.5 V note (τ = 0.2 s), per Gate × Comp: envelope in
+          10 ms blocks and cutoff time
+  osc   : no signal (1 mV pulse), per Stab × Gate × Comp × Drive
           (OSC_GRIDS):
-          vpp, frecuencia, ciclo de trabajo y RMS
-  volume: nota de 100 mV con las perillas a la mitad, por Volume
-  osc_note: nota sostenida (OSC_NOTE_AMPS) con OSC_NOTE_N perillas que
-          oscilan: energía no armónica, Vpp y frecuencia del residuo
-  osc_decay: la nota de gate con esas perillas, con y sin Stab: energía
-          no armónica por bloque (cuándo vuelve la oscilación)
-  stab_notes: como notes, con Stab en STAB_NOTE_STABS, en STAB_NOTE_N
-          combinaciones de la grilla
-  osc_lock: enganche de la oscilación a la nota (el "sustain" del pedal):
-          notas que decaen (LOCK_DECAYS) con LOCK_N perillas que oscilan,
-          con y sin Stab; envolvente cada 10 ms y, cada 50 ms, energía no
-          armónica, fundamental y frecuencia del residuo. Guarda las ondas
-          a 44.1 kHz en LOCK_WAVES (no se versiona) para escucharlas
-  lock_grid: como osc_lock, en la grilla LOCK_GRIDS (las que oscilan),
-          solo con Stab y con el decaimiento lento, sin guardar ondas: de
-          ahí sale la tabla del enganche
-  osc_offgrid: como osc, en OSC_OFFGRID_N combinaciones aleatorias de las
-          cuatro perillas (prueba la interpolación de las tablas)
-  offgrid: como notes, en OFFGRID_N combinaciones aleatorias de Gate, Comp
-          y Drive fuera de la grilla (semilla fija): prueba la
-          interpolación del modelo híbrido entre puntos
+          vpp, frequency, duty cycle and RMS
+  volume: 100 mV note with the knobs at noon, per Volume
+  osc_note: sustained note (OSC_NOTE_AMPS) with OSC_NOTE_N oscillating
+          knob sets: non-harmonic energy, Vpp and frequency of the residual
+  osc_decay: the gate note with those knobs, with and without Stab:
+          non-harmonic energy per block (when the oscillation comes back)
+  stab_notes: like notes, with Stab at STAB_NOTE_STABS, in STAB_NOTE_N
+          combinations of the grid
+  osc_lock: locking of the oscillation to the note (the pedal's
+          "sustain"): decaying notes (LOCK_DECAYS) with LOCK_N oscillating
+          knob sets, with and without Stab; envelope every 10 ms and, every
+          50 ms, non-harmonic energy, fundamental and frequency of the
+          residual. Saves the waves at 44.1 kHz in LOCK_WAVES (not
+          versioned) to listen to them
+  lock_grid: like osc_lock, on the LOCK_GRIDS grid (the oscillating
+          ones), only with Stab and the slow decay, without saving waves:
+          the lock table comes from it
+  osc_offgrid: like osc, in OSC_OFFGRID_N random combinations of the four
+          knobs (tests the interpolation of the tables)
+  offgrid: like notes, in OFFGRID_N random combinations of Gate, Comp and
+          Drive off the grid (fixed seed): tests the interpolation of the
+          hybrid model between points
 
-Grillas: ac, notes y gate usan KNOB_GRIDS (Gate y Comp densas cerca de 0,
-donde el circuito cambia bruscamente porque las resistencias son chicas;
-Drive con GRID; Stab con STAB_GRID: cambia mucho la nota); osc usa OSC_GRIDS y volume, GRID. Tarda ~2 horas
-(necesita ngspice).
-Uso:
-  fuzz_char.py                 todas las etapas
-  fuzz_char.py gate notes      solo esas (actualiza el JSON existente)
+Grids: ac, notes and gate use KNOB_GRIDS (Gate and Comp dense near 0,
+where the circuit changes abruptly because the resistances are small;
+Drive with GRID; Stab with STAB_GRID: it changes the note a lot); osc uses
+OSC_GRIDS and volume, GRID. Takes ~2 hours (needs ngspice).
+Usage:
+  fuzz_char.py                 all stages
+  fuzz_char.py gate notes      only those (updates the existing JSON)
 """
 
 import cmath
@@ -56,43 +57,43 @@ import tempfile
 import fuzz_factory_model as ffm
 import fuzz_ref as fr
 
-LIB = "modelos.lib"
+LIB = "models.lib"
 FS = fr.FS
 OS = 8
 GRID = (0.0, 0.25, 0.5, 0.75, 1.0)
 DENSE = (0.0, 0.02, 0.05, 0.1, 0.18, 0.3, 0.5, 0.75, 1.0)
-STAB_GRID = (0.0, 1.0)   # Stab: nivel casi lineal (stab_notes)
+STAB_GRID = (0.0, 1.0)   # Stab: almost linear level (stab_notes)
 KNOB_GRIDS = (DENSE, DENSE, GRID, STAB_GRID)   # Gate, Comp, Drive, Stab
-# osc: Stab, Gate, Comp, Drive. La frecuencia cambia rápido con Stab y Comp
-# cerca de 0 (en 0 no oscila) y con Drive cerca de 1.
+# osc: Stab, Gate, Comp, Drive. The frequency changes fast with Stab and
+# Comp near 0 (at 0 it does not oscillate) and with Drive near 1.
 OSC_GRIDS = ((0.02, 0.05, 0.1, 0.18, 0.3, 0.5, 0.75, 1.0), DENSE, DENSE,
              (0.0, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0))
-NOTE_F = 200.0                       # 100 ms = 20 periodos exactos
+NOTE_F = 200.0                       # 100 ms = exactly 20 periods
 NOTE_AMPS = (0.01, 0.02, 0.04, 0.1, 0.2, 0.5)
 NOTE_DUR, NOTE_FROM = 0.2, 0.1
 GATE_DUR, GATE_BLOCK = 1.5, 0.01
-GATE_THETA = 5.0                     # 1/τ de la nota que decae
+GATE_THETA = 5.0                     # 1/τ of the decaying note
 OSC_DUR, OSC_FROM = 0.3, 0.1
 OFFGRID_N = 20
 OSC_OFFGRID_N = 40
-OSC_NOTE_N = 40                      # combinaciones que oscilan (de "osc")
+OSC_NOTE_N = 40                      # oscillating combinations (from "osc")
 OSC_NOTE_AMPS = (0.0003, 0.001, 0.002, 0.003, 0.01, 0.03, 0.1, 0.3)
-STAB_NOTE_N = 60                     # combinaciones de la grilla de notas
+STAB_NOTE_N = 60                     # combinations of the note grid
 STAB_NOTE_STABS = (0.25, 0.5, 1.0)
 OSC_NOTE_DUR, OSC_NOTE_FROM = 0.4, 0.2
-OSC_NOTE_BLOCK = 0.05                # s, bloques de la nota que decae
-OSC_NOTE_FS = FS * 8                 # osc_note y osc_decay: salida a 8x
-LOCK_N = 96                          # combinaciones que oscilan (de "osc")
-LOCK_DECAYS = ((5.0, 1.8), (1.5, 4.5))   # (1/τ, duración en s); 0.5 V
+OSC_NOTE_BLOCK = 0.05                # s, blocks of the decaying note
+OSC_NOTE_FS = FS * 8                 # osc_note and osc_decay: output at 8x
+LOCK_N = 96                          # oscillating combinations (from "osc")
+LOCK_DECAYS = ((5.0, 1.8), (1.5, 4.5))   # (1/τ, duration in s); 0.5 V
 LOCK_AMP = 0.5
-# lock_grid: Stab, Gate, Comp, Drive (subconjunto de OSC_GRIDS); solo con
-# Stab y con el decaimiento lento; se saltean las que no oscilan
+# lock_grid: Stab, Gate, Comp, Drive (subset of OSC_GRIDS); only with Stab
+# and the slow decay; the ones that do not oscillate are skipped
 LOCK_GRIDS = ((0.02, 0.05, 0.1, 0.18, 0.3, 0.5, 0.75, 1.0),
               (0.1, 0.18, 0.3, 0.5, 0.75, 1.0), (0.05, 0.3, 1.0),
               (0.0, 0.25, 0.5, 0.7, 0.8, 0.9, 1.0))
 LOCK_WAVES = os.path.join(os.path.dirname(__file__), "..", "work",
-                          "fuzz-enganche", "ondas.npz")
-OUT_PATH = os.path.join(ffm.SPICE_DIR, "ref", "caracterizacion.json")
+                          "fuzz-lock", "waves.npz")
+OUT_PATH = os.path.join(ffm.SPICE_DIR, "ref", "characterization.json")
 
 
 def _k(stab=0.0, comp=0.5, gate=0.5, drive=0.5, vol=1.0):
@@ -101,19 +102,19 @@ def _k(stab=0.0, comp=0.5, gate=0.5, drive=0.5, vol=1.0):
 
 
 def _grid_knobs(stabs=None):
-    """Gate × Comp × Drive de KNOB_GRIDS, para cada Stab de stabs (por
-    defecto, todos los de la grilla)."""
+    """Gate × Comp × Drive of KNOB_GRIDS, for each Stab in stabs (by
+    default, all those of the grid)."""
     gates, comps, drives, all_stabs = KNOB_GRIDS
     return [_k(gate=g, comp=c, drive=d, stab=st)
             for st in (stabs or all_stabs) for g in gates for c in comps
             for d in drives]
 
 
-# --- Métricas -------------------------------------------------------------
+# --- Metrics --------------------------------------------------------------
 
 def harmonic_coefs(y, f0, fs, count=8):
-    """Coeficientes complejos (amplitud y fase) de los armónicos 1..count,
-    2/n·Σ y[k]·e^(−jωhk) (y con periodos enteros)."""
+    """Complex coefficients (amplitude and phase) of harmonics 1..count,
+    2/n·Σ y[k]·e^(−jωhk) (y with whole periods)."""
     n = len(y)
     res = []
     for h in range(1, count + 1):
@@ -132,10 +133,10 @@ def rms(y):
 
 
 def coef_metrics(coefs, rms_value):
-    """Métricas de una nota a partir de sus armónicos complejos: RMS,
-    armónicos en dB, pares/impares y fase de cada armónico relativa a la
-    fundamental, φh − h·φ1 (no depende del desfase de la entrada; en los
-    pares cambia en π si la salida se invierte: da la polaridad)."""
+    """Metrics of a note from its complex harmonics: RMS, harmonics in dB,
+    even/odd and phase of each harmonic relative to the fundamental,
+    φh − h·φ1 (it does not depend on the input phase; for the even ones it
+    changes by π if the output is inverted: it gives the polarity)."""
     h = [abs(c) for c in coefs]
     even = math.sqrt(sum(a * a for a in h[1::2]))
     odd = math.sqrt(sum(a * a for a in h[0::2]))
@@ -151,11 +152,10 @@ def note_metrics(y):
 
 
 def nonharmonic_db(y, f0, fs, guard=60.0, step=10.0):
-    """Mayor componente no armónica (aliasing) en dB re la fundamental:
-    espectro con ventana de Blackman-Harris de 4 términos (lóbulos
-    laterales a −92 dB; con Blackman, a −58 dB, el piso sería el de la
-    ventana), fuera de ±guard Hz de cada armónico, de 20 Hz a 20 kHz cada
-    `step` Hz."""
+    """Largest non-harmonic component (aliasing) in dB re the fundamental:
+    spectrum with a 4-term Blackman-Harris window (side lobes at −92 dB;
+    with Blackman, at −58 dB, the floor would be the window's), outside
+    ±guard Hz of each harmonic, from 20 Hz to 20 kHz every `step` Hz."""
     n = len(y)
     a = (0.35875, 0.48829, 0.14128, 0.01168)
     yw = [v * (a[0] - a[1] * math.cos(2 * math.pi * k / (n - 1)) +
@@ -182,7 +182,7 @@ def envelope(y, block):
 
 
 def cut_time(env_db, drop_db=20.0):
-    """Último bloque (s) con la envolvente a menos de drop_db del máximo."""
+    """Last block (s) with the envelope within drop_db of the maximum."""
     top = max(env_db)
     last = max(k for k, v in enumerate(env_db) if v > top - drop_db)
     return (last + 1) * GATE_BLOCK
@@ -193,7 +193,7 @@ def duty(y):
     return sum(v > mean for v in y) / len(y)
 
 
-# --- Corridas ---------------------------------------------------------------
+# --- Runs -------------------------------------------------------------------
 
 def _ac_chunk(cases):
     with tempfile.TemporaryDirectory() as workdir:
@@ -201,7 +201,7 @@ def _ac_chunk(cases):
 
 
 def run_ac(workdir, stabs=None):
-    """Respuesta de pequeña señal, un ngspice por núcleo (intercalado)."""
+    """Small-signal response, one ngspice per core (interleaved)."""
     cases = _grid_knobs(stabs)
     jobs = min(os.cpu_count() or 1, len(cases))
     with multiprocessing.Pool(jobs) as pool:
@@ -248,10 +248,10 @@ def _tran_chunk(job):
 
 
 def _tran(source, cases, dur, out_fs=FS):
-    """fuzz_ref.tran repartido en un ngspice por núcleo. Los casos se
-    reparten intercalados (k, k + jobs, ...): los costosos (oscilación
-    rápida) suelen ser vecinos y, en bloques seguidos, un proceso quedaría
-    con casi todos."""
+    """fuzz_ref.tran spread over one ngspice per core. The cases are
+    distributed interleaved (k, k + jobs, ...): the expensive ones (fast
+    oscillation) tend to be neighbors and, in consecutive blocks, one
+    process would get almost all of them."""
     jobs = min(os.cpu_count() or 1, len(cases))
     parts = [cases[k::jobs] for k in range(jobs)]
     with multiprocessing.Pool(jobs) as pool:
@@ -310,7 +310,7 @@ def run_osc(workdir):
 
 
 def run_osc_offgrid(workdir):
-    """Stab, Gate, Comp y Drive al azar (semilla fija), Stab > 0."""
+    """Random Stab, Gate, Comp and Drive (fixed seed), Stab > 0."""
     rng = random.Random(11)
     knobs = []
     for _ in range(OSC_OFFGRID_N):
@@ -321,11 +321,11 @@ def run_osc_offgrid(workdir):
 
 
 def residual_metrics(y, f0, fs):
-    """Separa una nota (periodos enteros de f0) de lo que no es armónico,
-    con FFT (los armónicos caen en bins exactos), hasta 20 kHz: (energía
-    no armónica re total en dB, Vpp y frecuencia del residuo). y a fs alta
-    (OSC_NOTE_FS): a 44.1 kHz el aliasing de ngspice parecería residuo.
-    Necesita numpy (contenedor)."""
+    """Separates a note (whole periods of f0) from what is not harmonic,
+    with an FFT (the harmonics fall on exact bins), up to 20 kHz:
+    (non-harmonic energy re total in dB, Vpp and frequency of the
+    residual). y at a high fs (OSC_NOTE_FS): at 44.1 kHz the ngspice
+    aliasing would look like residual. Needs numpy (container)."""
     import numpy as np
     period = fs / f0
     y = np.asarray(y[:round(int(len(y) / period + 1e-9) * period)],
@@ -333,7 +333,7 @@ def residual_metrics(y, f0, fs):
     n = len(y)
     spec = np.fft.rfft(y - y.mean())
     k = np.arange(len(spec))
-    step = n * f0 / fs                       # bins por armónico
+    step = n * f0 / fs                       # bins per harmonic
     band = (k > 0) & (k * fs / n <= 20000.0)
     harm = np.abs(k / step - np.round(k / step)) < 1e-6
     total = np.sum(np.abs(spec[band]) ** 2)
@@ -361,8 +361,8 @@ def _decay_metrics(job):
 
 
 def osc_note_knobs():
-    """OSC_NOTE_N combinaciones de la grilla de osc que oscilan (semilla
-    fija); necesita la etapa osc ya guardada."""
+    """OSC_NOTE_N oscillating combinations of the osc grid (fixed seed);
+    needs the osc stage already saved."""
     with open(OUT_PATH, encoding="ascii") as f:
         osc = json.load(f)["osc"]
     on = [e["knobs"] for e in osc if e["freq"] and e["vpp"] >= 0.05]
@@ -370,8 +370,8 @@ def osc_note_knobs():
 
 
 def run_osc_note(workdir):
-    """Nota sostenida de 200 Hz (OSC_NOTE_AMPS) con perillas que oscilan:
-    ¿sobrevive la oscilación, cambia de frecuencia, se engancha?"""
+    """Sustained 200 Hz note (OSC_NOTE_AMPS) with oscillating knobs: does
+    the oscillation survive, change frequency, lock?"""
     cases = [(k, {"amp": a}) for k in osc_note_knobs() for a in OSC_NOTE_AMPS]
     source = f".param amp=0.1\nVG gtr 0 SIN(0 {{amp}} {NOTE_F!r})"
     waves = _tran(source, cases, OSC_NOTE_DUR, OSC_NOTE_FS)
@@ -381,9 +381,9 @@ def run_osc_note(workdir):
 
 
 def run_osc_decay(workdir):
-    """La nota que decae de la prueba de gating, con perillas que oscilan y
-    con las mismas perillas y Stab en 0 (referencia sin oscilación): cuándo
-    reaparece la oscilación al apagarse la nota."""
+    """The decaying note of the gating test, with oscillating knobs and
+    with the same knobs and Stab at 0 (reference without oscillation): when
+    the oscillation reappears as the note fades."""
     knobs = osc_note_knobs()
     cases = [(k, {}) for k in knobs] + [(dict(k, stab_r=0.0), {})
                                         for k in knobs]
@@ -395,8 +395,8 @@ def run_osc_decay(workdir):
 
 
 def lock_knobs():
-    """LOCK_N combinaciones de la grilla de osc que oscilan (semilla fija,
-    otra que la de osc_note)."""
+    """LOCK_N oscillating combinations of the osc grid (fixed seed,
+    different from osc_note's)."""
     with open(OUT_PATH, encoding="ascii") as f:
         osc = json.load(f)["osc"]
     on = [e["knobs"] for e in osc if e["freq"] and e["vpp"] >= 0.05]
@@ -404,8 +404,8 @@ def lock_knobs():
 
 
 def _lock_metrics(job):
-    """Envolvente (10 ms) y, por bloque de OSC_NOTE_BLOCK, energía no
-    armónica re total, fundamental (dB) y frecuencia del residuo."""
+    """Envelope (10 ms) and, per OSC_NOTE_BLOCK block, non-harmonic energy
+    re total, fundamental (dB) and frequency of the residual."""
     knobs, theta, w = job
     n = round(OSC_NOTE_BLOCK * OSC_NOTE_FS)
     blocks = [w[k:k + n] for k in range(0, len(w) - n + 1, n)]
@@ -418,9 +418,9 @@ def _lock_metrics(job):
 
 
 def _lock_one(job):
-    """Un caso de la nota que decae, en su propio ngspice: métricas de
-    _lock_metrics y, si se pide, la onda a 44.1 kHz (float32). Las ondas a
-    8x no vuelven al proceso principal: no se acumulan en memoria."""
+    """One case of the decaying note, in its own ngspice: _lock_metrics
+    metrics and, if requested, the wave at 44.1 kHz (float32). The 8x waves
+    do not go back to the main process: they do not pile up in memory."""
     knobs, theta, dur, keep = job
     src = f"VG gtr 0 SIN(0 {LOCK_AMP!r} {NOTE_F!r} 0 {theta!r})"
     with tempfile.TemporaryDirectory() as workdir:
@@ -434,10 +434,10 @@ def _lock_one(job):
 
 
 def _lock_cases(knobs, theta, dur, waves_44k=None, offset=0):
-    """Métricas de _lock_metrics de la nota que decae con cada perilla:
-    un caso por tarea, en una cola común para todos los núcleos (no hay
-    tandas que esperen al caso más lento); si waves_44k es un dict, guarda
-    ahí las ondas a 44.1 kHz."""
+    """_lock_metrics metrics of the decaying note with each knob set: one
+    case per task, in a queue shared by all the cores (no batches waiting
+    for the slowest case); if waves_44k is a dict, it stores the 44.1 kHz
+    waves there."""
     keep = waves_44k is not None
     jobs = [(k, theta, dur, keep) for k in knobs]
     out = []
@@ -451,10 +451,10 @@ def _lock_cases(knobs, theta, dur, waves_44k=None, offset=0):
     return out
 
 def run_osc_lock(workdir):
-    """Para cada decaimiento de LOCK_DECAYS, cada perilla de lock_knobs con
-    su Stab y con Stab en 0 (la nota sola): ¿la salida se sostiene por
-    encima de la nota sola con energía armónica (enganche) y cuándo se
-    suelta?"""
+    """For each decay in LOCK_DECAYS, each knob set of lock_knobs with its
+    Stab and with Stab at 0 (the note alone): does the output sustain
+    above the note alone with harmonic energy (lock) and when does it let
+    go?"""
     import numpy as np
     knobs = lock_knobs()
     out, waves_44k = [], {}
@@ -468,7 +468,7 @@ def run_osc_lock(workdir):
 
 
 def lock_grid_knobs():
-    """Las perillas de LOCK_GRIDS que oscilan según la etapa osc."""
+    """The LOCK_GRIDS knob sets that oscillate according to the osc stage."""
     with open(OUT_PATH, encoding="ascii") as f:
         osc = json.load(f)["osc"]
     names = ("stab_r", "gate_r", "comp_r", "drive_x")
@@ -485,9 +485,9 @@ def run_lock_grid(workdir):
     return _lock_cases(lock_grid_knobs(), theta, dur)
 
 def run_stab_notes(workdir):
-    """Las notas de "notes" con Stab > 0, en STAB_NOTE_N combinaciones de
-    la grilla (semilla fija): cuánto cambia la nota con Stab (las tablas
-    del núcleo se midieron con Stab en 0)."""
+    """The "notes" notes with Stab > 0, in STAB_NOTE_N combinations of the
+    grid (fixed seed): how much the note changes with Stab (the core
+    tables were measured with Stab at 0)."""
     keys = random.Random(17).sample(_grid_knobs((0.0,)), STAB_NOTE_N)
     knobs = [dict(k, stab_r=s) for k in keys for s in STAB_NOTE_STABS]
     return _note_cases(workdir, knobs)
@@ -524,10 +524,10 @@ def main():
     with tempfile.TemporaryDirectory() as workdir:
         for name in names:
             out[name] = STAGES[name](workdir)
-            print(f"{name}: {len(out[name])} casos", flush=True)
+            print(f"{name}: {len(out[name])} cases", flush=True)
     with open(OUT_PATH, "w", encoding="ascii") as f:
         json.dump(out, f, indent=1)
-    print("escrito", os.path.relpath(OUT_PATH))
+    print("wrote", os.path.relpath(OUT_PATH))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
-"""Pruebas de los módulos de effects/. Las que generan el firmware necesitan
-el firmware (AMPERO_FW); las del gate contra el modelo, no.
+"""Tests of the effects/ modules. The ones that build the firmware need the
+firmware (AMPERO_FW); the gate-vs-model ones do not.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -22,21 +22,21 @@ import sharc_patch as patch  # noqa: E402
 import sharc_sim as sim  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 PASSTHROUGH = os.path.join(ROOT, "effects", "passthrough", "passthrough.asm")
 GAIN = os.path.join(ROOT, "effects", "gain", "gain.asm")
 PAIR_PROBE = os.path.join(ROOT, "effects", "pair-probe", "pair_probe.asm")
-GATE_DIR = os.path.join(ROOT, "effects", "gate-asimetrico")
+GATE_DIR = os.path.join(ROOT, "effects", "asym-gate")
 GATE_FX1 = os.path.join(GATE_DIR, "gate_fx1.asm")
 GATE_FX2 = os.path.join(GATE_DIR, "gate_fx2.asm")
 WS_DIR = os.path.join(ROOT, "effects", "wave-shaper")
 WS_FX1 = os.path.join(WS_DIR, "ws_fx1.asm")
 WS_FX2 = os.path.join(WS_DIR, "ws_fx2.asm")
-CPU_LOAD = os.path.join(ROOT, "effects", "cpu-load", "carga.asm")
+CPU_LOAD = os.path.join(ROOT, "effects", "cpu-load", "load.asm")
 BUF, PARAMS, FLAG = 0xD0000, 0xD1000, 0xD2000
-CORE_RETURN = 0x8E454  # salida de una función de 48 bits del programa base
-# Registros que una función puede pisar sin guardarlos (ABI de C del SHARC);
-# I6 e I7 solo cambian en la salida, que se compara con la del programa base.
+CORE_RETURN = 0x8E454  # exit of a 48-bit function of the base program
+# Registers a function may clobber without saving them (SHARC C ABI);
+# I6 and I7 only change at the exit, which is compared with the base program's.
 SCRATCH = {"R0", "R1", "R2", "R4", "R8", "R12", "I4", "I12", "I6", "I7"}
 
 
@@ -56,7 +56,7 @@ def _core_return(fw):
 
 
 def _written_registers(text):
-    """Registros que escribe una instrucción desensamblada."""
+    """Registers written by a disassembled instruction."""
     regs = set()
     for part in text.replace("IF ", ",").split(","):
         lhs = part.split("=")[0].strip() if "=" in part else ""
@@ -69,10 +69,10 @@ def _written_registers(text):
 
 
 class ModuleChecks:
-    """Pruebas comunes a todos los módulos (se mezcla con TestCase)."""
+    """Tests common to every module (mixed into TestCase)."""
 
     PATH, EXITS = None, ()
-    SLOT, ALG, PTRS = "FX1", 33, 0xB2000     # casilla, algoritmo, punteros
+    SLOT, ALG, PTRS = "FX1", 33, 0xB2000     # slot, algorithm, pointers
 
     @classmethod
     def setUpClass(cls):
@@ -110,12 +110,12 @@ class ModuleChecks:
         self.assertLess(used, size)
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class Passthrough(ModuleChecks, unittest.TestCase):
     PATH, EXITS = PASSTHROUGH, ("INIT", "PROCESS")
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class Gain(ModuleChecks, unittest.TestCase):
     PATH, EXITS = GAIN, ("INIT", "DONE")
 
@@ -128,7 +128,7 @@ class Gain(ModuleChecks, unittest.TestCase):
 
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class PairProbe(ModuleChecks, unittest.TestCase):
     PATH, EXITS = PAIR_PROBE, ("INIT", "DONE")
 
@@ -138,12 +138,12 @@ class PairProbe(ModuleChecks, unittest.TestCase):
 
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class GateFx1(ModuleChecks, unittest.TestCase):
     PATH, EXITS = GATE_FX1, ("INIT_DONE", "DONE")
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class GateFx2(ModuleChecks, unittest.TestCase):
     PATH, EXITS = GATE_FX2, ("INIT_DONE", "DONE")
     SLOT, ALG, PTRS = "FX2", 4, 0xB4000
@@ -162,7 +162,7 @@ class GateFx2(ModuleChecks, unittest.TestCase):
 
 
 class GateRunner:
-    """El módulo del gate en el simulador, llamado como el programa base."""
+    """The gate module in the simulator, called like the base program does."""
 
     def __init__(self, path):
         self.prog = asm.assemble(_read(path), path)
@@ -180,7 +180,7 @@ class GateRunner:
 
 
 def _signal(n, seed):
-    """Nota de guitarra sintética: armónicos con ataque y ruido."""
+    """Synthetic guitar note: harmonics with an attack and noise."""
     rnd = random.Random(seed)
     f = rnd.choice((82.4, 110.0, 196.0, 440.0))
     return [gm.f32(0.6 * math.exp(-k / 3000) * (
@@ -190,22 +190,22 @@ def _signal(n, seed):
 
 
 def _pairs(x0):
-    return [v for x in x0 for v in (x, gm.f32(-x))]   # x1 distinto de x0
+    return [v for x in x0 for v in (x, gm.f32(-x))]   # x1 different from x0
 
 
 class GateVsModel(unittest.TestCase):
-    """El módulo ensamblado tiene que dar exactamente lo mismo que el
-    modelo de referencia (mismo orden de operaciones en float32)."""
+    """The assembled module has to give exactly the same as the reference
+    model (same order of operations in float32)."""
 
     PATH = GATE_FX1
 
     def _compare(self, blocks):
-        """blocks: lista de (x0, params, encendido); el estado persiste."""
+        """blocks: list of (x0, params, on); the state persists."""
         dsp, model = GateRunner(self.PATH), gm.Gate()
         for k, (x0, params, on) in enumerate(blocks):
             buf = _pairs(x0)
             self.assertEqual(dsp.process(buf, params, on),
-                             model.process(buf, params, on), f"bloque {k}")
+                             model.process(buf, params, on), f"block {k}")
 
     def test_all_switch_combinations(self):
         x = _signal(256, 1)
@@ -241,8 +241,8 @@ class GateVsModel(unittest.TestCase):
                 self._compare([(x, p, True)])
 
     def test_split_edges(self):
-        # Por la cadena completa lp nunca vale justo el umbral: se ejecuta
-        # solo el tramo de separación, con lp y las constantes a mano.
+        # Through the full chain lp is never exactly the threshold: only
+        # the split part runs, with lp and the constants set by hand.
         dsp = GateRunner(self.PATH)
         s = dsp.prog.symbols
         th1, th2 = gm.f32(0.5), gm.f32(0.25)
@@ -274,20 +274,20 @@ class GateVsModelFx2(GateVsModel):
     PATH = GATE_FX2
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class WaveShaperFx1(ModuleChecks, unittest.TestCase):
     PATH, EXITS = WS_FX1, ("INIT_DONE", "DONE")
     SLOT, ALG = "FX1", 90
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class WaveShaperFx2(ModuleChecks, unittest.TestCase):
     PATH, EXITS = WS_FX2, ("INIT_DONE", "DONE")
     SLOT, ALG, PTRS = "FX2", 90, 0xB4000
 
 
 class WaveShaperVsModel(unittest.TestCase):
-    """El módulo del wave shaper contra su modelo, bit a bit."""
+    """The Wave Shaper module against its model, bit for bit."""
 
     PATH = WS_FX1
 
@@ -296,11 +296,11 @@ class WaveShaperVsModel(unittest.TestCase):
         for k, (x0, params, on) in enumerate(blocks):
             buf = _pairs(x0)
             self.assertEqual(dsp.process(buf, params, on),
-                             model.process(buf, params, on), f"bloque {k}")
+                             model.process(buf, params, on), f"block {k}")
 
     def test_block_constants(self):
-        # Taps, coeficientes y ganancia que calcula el módulo, para valores
-        # extremos y al azar.
+        # Taps, coefficients and gain computed by the module, for extreme
+        # and random values.
         dsp = GateRunner(self.PATH)
         s = dsp.prog.symbols
         rnd = random.Random(5)
@@ -347,8 +347,8 @@ class WaveShaperVsModel(unittest.TestCase):
                        (x[250:], p, True)])
 
     def test_clipping_edges(self):
-        # Entradas grandes con la ganancia al máximo: el polinomio sale de
-        # [-1, 1] y se recorta; también valores justo en ±1.
+        # Large inputs with the gain at maximum: the polynomial leaves
+        # [-1, 1] and is clipped; also values exactly at ±1.
         x = [gm.f32(v) for v in (1.0, -1.0, 0.9, -0.9, 0.5, -0.5, 0.0,
                                   0.25, -0.25, 1.0)] * 6
         for p in ([255, 0, 255, 0, 255, 255, 255],
@@ -367,15 +367,15 @@ class WaveShaperVsModelFx2(WaveShaperVsModel):
     PATH = WS_FX2
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class CpuLoadModule(ModuleChecks, unittest.TestCase):
     PATH, EXITS = CPU_LOAD, ("INIT", "DONE")
     SLOT, ALG = "FX1", 89                     # Sound Clone 4
 
 
 class CpuLoadCycles(unittest.TestCase):
-    """El módulo de carga gasta exactamente 4·K instrucciones por muestra
-    (más 3 del lazo de muestras y 26 fijas) y no toca el audio."""
+    """The load module spends exactly 4·K instructions per sample (plus 3
+    for the sample loop and 26 fixed) and does not touch the audio."""
 
     ARMED = 255                                # Treble en 100
 
@@ -405,8 +405,8 @@ class CpuLoadCycles(unittest.TestCase):
                                  26 + pairs * (4 * k + 3), (gain, vol, n))
 
     def test_idle_cases(self):
-        """K = 0, Treble distinto de 100, apagado o bloque vacío: no
-        quema ciclos (y K = 0 no llega a un LCNTR = 0)."""
+        """K = 0, Treble other than 100, off or empty block: it does not
+        burn cycles (and K = 0 never reaches LCNTR = 0)."""
         self.assertEqual(self._run([0, 0, 0, 0, self.ARMED], 64), 24)
         self.assertEqual(self._run([255, 255, 0, 0, 254], 64), 17)
         self.assertEqual(self._run([255, 255, 0, 0, self.ARMED], 64, 0), 13)

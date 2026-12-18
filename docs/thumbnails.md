@@ -1,6 +1,6 @@
 # Effect thumbnails for the Ampero Editor (Hotone Ampero One custom firmware)
 
-Design brief used to produce the thumbnails in `effects/miniaturas/`.
+Design brief used to produce the thumbnails in `effects/thumbnails/`.
 
 ## What has to be done
 

@@ -9,7 +9,7 @@ separates the part of the input above the upper threshold (`th_1`,
 positive) and the part below the lower threshold (`th_2`, negative).
 Whatever lies between the two thresholds is discarded.
 
-Octave prototype: `gate_asimetrico.m` (it does not yet include the
+Octave prototype: `asym_gate.m` (it does not yet include the
 Pre-Lowpass and uses 48 kHz). Implementation on the pedal: a SHARC module
 that originally replaced Screamood in FX1 (alg. 33) and FX2 (alg. 4), with
 the name **Asym Gate**; see "Implementation on the Ampero One".
@@ -141,7 +141,7 @@ Early complete firmware (both blocks and the names on the display, Screamood
 version; today `build_firmware.py` does all of this):
 
 ```
-G=effects/gate-asimetrico
+G=effects/asym-gate
 python3 -B tools/sharc_patch.py firmware.bin FX1 33 $G/gate_fx1.asm \
     -o work/patched/gate_fx1.bin
 python3 -B tools/sharc_patch.py work/patched/gate_fx1.bin FX2 4 \

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Modelo de referencia del Bazz Fuss en float64 (fase 2).
 
-Resuelve las ecuaciones de effects/bazz-fuss/modelo.md: Darlington como un
+Resuelve las ecuaciones de effects/bazz-fuss/model.md: Darlington como un
 solo transistor equivalente (Ebers-Moll), diodo de realimentación de
 colector a base, C1 y C2 discretizados con la regla trapezoidal y Newton de
 2×2 en (V_B, V_C) por muestra.

@@ -1,72 +1,72 @@
-# Herramientas
+# Tools
 
 ## `editor_xml.py`
 
-Adapta los XML del Ampero Editor al Asym Gate y al wave shaper (nombres,
-perillas, ayuda e imagen), y con opciones al Fuzz Factory, al Bazz Fuss y
-al Tone Bender; ver `effects/gate-asimetrico/descripcion.md`,
-"Ampero Editor", y `effects/wave-shaper/descripcion.md`.
+Adapts the Ampero Editor XML files to the Asym Gate and the Wave Shaper
+(names, knobs, help text and image), and, with options, to the Fuzz Factory,
+the Bazz Fuss and the Tone Bender; see `effects/gate-asimetrico/description.md`,
+"Ampero Editor", and `effects/wave-shaper/description.md`.
 
 ## `build_firmware.py`
 
-Genera el firmware completo del proyecto (pedal + Asym Gate + wave shaper,
-y con opciones el Bazz Fuss, el Fuzz Factory y el Tone Bender) a partir
-del oficial; ver el README principal y `docs/ranuras.md`. Usa
-`arm_pedal.py` (umbral del pedal), `sharc_patch.relocate` (módulos del DSP
-en el lugar que liberan los Sound Clone) y `arm_slots.py` (cantidad,
-nombres, valores por defecto, interruptores y nombre del efecto de cada
-ranura). Cada paso comprueba que los bytes que cambia sean los del V3.1.
-`arm_names.py` y `arm_params.py` (las versiones en Screamood y en Sound
-Clone) quedan como biblioteca: `arm_slots.py` usa sus funciones de bajo
-nivel.
+Builds the project's complete firmware (pedal + Asym Gate + Wave Shaper,
+and, with options, the Bazz Fuss, the Fuzz Factory and the Tone Bender)
+from the official one; see the main README and `docs/slots.md`. It uses
+`arm_pedal.py` (pedal threshold), `sharc_patch.relocate` (DSP modules in the
+space freed by the Sound Clones) and `arm_slots.py` (parameter count, names,
+default values, switches and effect name of each slot). Every step checks
+that the bytes it changes are the V3.1 ones. `arm_names.py` and
+`arm_params.py` (the versions that used Screamood and Sound Clone) remain as
+a library: `arm_slots.py` uses their low-level functions.
 
-## Modelos de referencia
+## Reference models
 
-`gate_model.py` y `wave_shaper_model.py`: los efectos en Python, en float32
-y con el mismo orden de operaciones que los módulos del SHARC, que tienen
-que coincidir bit a bit en el simulador (`sharc_sim.py`).
+`gate_model.py` and `wave_shaper_model.py`: the effects in Python, in
+float32 and with the same order of operations as the SHARC modules, which
+must match bit for bit in the simulator (`sharc_sim.py`).
 
-`fuzz_factory_model.py`: simulación del circuito del Fuzz Factory por el
-método DK (float64), validada contra ngspice; `fuzz_ref.py` genera las
-referencias. `fuzz_rt_model.py`: variante en float32 con tope de
-iteraciones (Fase 1, exploratoria; descartada por costo y convergencia).
-`fuzz_char.py` caracteriza el circuito con ngspice para el plan B;
-`fuzz_hybrid_model.py` es el modelo híbrido (filtros + recorte asimétrico
-con sujeción RC y parámetros por perilla y por nivel) y `fuzz_hybrid_fit.py`
-lo ajusta (`nelder_mead.py` para la respuesta AC y `fuzz_hybrid_batch.py`,
-con numpy, para el núcleo). Ver `effects/fuzz-factory/spice/README.md`.
-`fuzz_sharc_model.py` es el modelo híbrido en float32 con el mismo orden de
-operaciones que el módulo `effects/fuzz-factory/` (tablas compactas de 8
-bits, aproximaciones de log2/exp2/1/x/tanh); con `--data` genera
-`ff_data.inc`. Ver `effects/fuzz-factory/descripcion.md`.
+`fuzz_factory_model.py`: simulation of the Fuzz Factory circuit with the DK
+method (float64), validated against ngspice; `fuzz_ref.py` generates the
+references. `fuzz_rt_model.py`: float32 variant with an iteration cap
+(Phase 1, exploratory; discarded because of cost and convergence).
+`fuzz_char.py` characterizes the circuit with ngspice for plan B;
+`fuzz_hybrid_model.py` is the hybrid model (filters + asymmetric clipping
+with RC clamping and per-knob, per-level parameters) and
+`fuzz_hybrid_fit.py` fits it (`nelder_mead.py` for the AC response and
+`fuzz_hybrid_batch.py`, with numpy, for the core). See
+`effects/fuzz-factory/spice/README.md`. `fuzz_sharc_model.py` is the hybrid
+model in float32 with the same order of operations as the
+`effects/fuzz-factory/` module (compact 8-bit tables, approximations of
+log2/exp2/1/x/tanh); with `--data` it generates `ff_data.inc`. See
+`effects/fuzz-factory/description.md`.
 
-`tb_model.py`: el Tone Bender MK III (float64, trapecio a 8x), validado
-contra ngspice con `tb_compare.py` (`TB_ITERS`/`TB_ITERS1` para iteraciones
-fijas); `tb_rt_study.py` estudia el sobremuestreo y las iteraciones.
-`tb_sharc_model.py` es la versión float32 con el mismo orden de operaciones
-que el módulo `effects/tone-bender/`; con `--data` genera `tb_data.inc`.
-Ver `effects/tone-bender/modelo.md`.
+`tb_model.py`: the Tone Bender MK III (float64, trapezoidal rule at 8x),
+validated against ngspice with `tb_compare.py` (`TB_ITERS`/`TB_ITERS1` for
+fixed iteration counts); `tb_rt_study.py` studies oversampling and
+iterations. `tb_sharc_model.py` is the float32 version with the same order
+of operations as the `effects/tone-bender/` module; with `--data` it
+generates `tb_data.inc`. See `effects/tone-bender/model.md`.
 
 ## `fwtool.py`
 
 ```bash
-python3 tools/fwtool.py info     <firmware.bin>          # cabecera y secciones
-python3 tools/fwtool.py checksum <firmware.bin> [--fix]  # verifica/corrige 0x0E
-python3 tools/fwtool.py extract  <firmware.bin> <dir>    # sección ARM + RAM inicial
+python3 tools/fwtool.py info     <firmware.bin>          # header and sections
+python3 tools/fwtool.py checksum <firmware.bin> [--fix]  # verify/fix byte 0x0E
+python3 tools/fwtool.py extract  <firmware.bin> <dir>    # ARM section + initial RAM
 ```
 
-`extract` separa los dos bloques de la sección ARM (`blob1_0x0.bin`,
-`blob2_0x80000000.bin`) y reproduce el `__scatterload` del arranque: copia y
-descomprime (LZ de `armlink`) las regiones de datos inicializados
-(`ram_0x<destino>.bin`). Las direcciones de las rutinas de copia y
-descompresión son las de la V3.1; en otra versión hay que comprobarlas.
+`extract` splits the two blocks of the ARM section (`blob1_0x0.bin`,
+`blob2_0x80000000.bin`) and reproduces the boot-time `__scatterload`: it
+copies and decompresses (`armlink` LZ) the initialized data regions
+(`ram_0x<destination>.bin`). The addresses of the copy and decompression
+routines are those of V3.1; for another version they must be checked.
 
-## Scripts de Ghidra (`ghidra/`)
+## Ghidra scripts (`ghidra/`)
 
-Escritos en Java (no hay PyGhidra). Se ejecutan con
-`/opt/ghidra/support/analyzeHeadless` y `-scriptPath tools/ghidra`.
+Written in Java (PyGhidra is not available). Run them with
+`/opt/ghidra/support/analyzeHeadless` and `-scriptPath tools/ghidra`.
 
-Crear el proyecto ARM desde cero:
+Creating the ARM project from scratch:
 
 ```bash
 python3 tools/fwtool.py extract "<V3.1.bin>" work/arm-v3.1
@@ -79,16 +79,16 @@ $G work/arm-ghidra ampero_arm -process -scriptPath tools/ghidra \
    -preScript AddRam.java "$PWD/work/arm-v3.1"
 ```
 
-Consultas (añadir `-process -noanalysis -readOnly -scriptPath tools/ghidra`):
+Queries (add `-process -noanalysis -readOnly -scriptPath tools/ghidra`):
 
-| Script | Argumentos | Qué hace |
+| Script | Arguments | What it does |
 |---|---|---|
-| `AddBlob1.java` | `<blob1.bin>` | Añade el bloque 1 en `0x0` y crea `Reset_Handler` |
-| `AddRam.java` | `<dir>` | Añade las regiones de RAM inicializadas y las BSS |
-| `Multi.java` | `<salida.c> <dir>...` | Descompila varias funciones (con sus llamadores) |
-| `Tree2.java` | `<dir> <prof> <salida.c>` | Descompila una función y sus llamadas hasta `prof` niveles (la crea si no existe) |
-| `Refs.java` | `<dir>...` | Referencias y apariciones literales de cada dirección |
-| `Dis2.java` | `<inicio> <fin>` | Desensambla un rango |
-| `EmuNames.java` | `<salida> <parche|->` | Emula `GetParaName`, el valor por defecto (`FUN_00016790`) y el máximo (`GetParaMaxVal`) para todos los tipos, algoritmos y parámetros, opcionalmente con un parche aplicado en memoria (verificación de `arm_names.py` y `arm_params.py`) |
-| `EmuPedal.java` | `<vectores> <salida> <parche> <etapas>` | Escribe el pasa-bajos y la zona muerta del pedal (`0x45AA`, `0x4AD4`; líneas "dir hex", en memoria), los desensambla y los emula con los vectores de `pedal_lpf_model.py --vectores` (comparar con `--comparar`); etapas: 2 o 4 |
-| `DumpTree.java`, `DumpAt.java`, `Disasm.java` | — | Usados con el editor de Windows (`work/editor-ghidra`) |
+| `AddBlob1.java` | `<blob1.bin>` | Adds block 1 at `0x0` and creates `Reset_Handler` |
+| `AddRam.java` | `<dir>` | Adds the initialized RAM regions and the BSS |
+| `Multi.java` | `<output.c> <addr>...` | Decompiles several functions (with their callers) |
+| `Tree2.java` | `<addr> <depth> <output.c>` | Decompiles a function and its callees down to `depth` levels (creates it if it does not exist) |
+| `Refs.java` | `<addr>...` | References and literal occurrences of each address |
+| `Dis2.java` | `<start> <end>` | Disassembles a range |
+| `EmuNames.java` | `<output> <patch|->` | Emulates `GetParaName`, the default value (`FUN_00016790`) and the maximum (`GetParaMaxVal`) for every type, algorithm and parameter, optionally with a patch applied in memory (verification of `arm_names.py` and `arm_params.py`) |
+| `EmuPedal.java` | `<vectors> <output> <patch> <stages>` | Writes the pedal low-pass filter and dead zone (`0x45AA`, `0x4AD4`; "addr hex" lines, in memory), disassembles them and emulates them with the vectors from `pedal_lpf_model.py --vectores` (compare with `--comparar`); stages: 2 or 4 |
+| `DumpTree.java`, `DumpAt.java`, `Disasm.java` | — | Used with the Windows editor (`work/editor-ghidra`) |

@@ -1,80 +1,79 @@
-# Recuperación de la Ampero One (red de seguridad)
+# Ampero One recovery (safety net)
 
-Antes de instalar cualquier firmware modificado hay que tener clara la ruta de
-recuperación. Esto es lo confirmado hasta ahora (03/12/2026). Varias piezas
-vienen de otros modelos o de fuentes no oficiales y están marcadas como tales.
+Before installing any modified firmware, the recovery path must be clear.
+This is what has been confirmed so far (2026-12-03). Several pieces come
+from other models or from unofficial sources and are marked as such.
 
-## Conclusión práctica
+## Practical conclusion
 
-**Existe un bootloader independiente.** Cuando la pedalera entra en modo de
-actualización muestra una pantalla **"Firmware Update / Restore"** y se
-presenta ante el PC como **otro dispositivo USB distinto** del modo normal
-(llamado "bootloader device" / "update-mode device"). Ese modo **sobrevive a
-un flasheo fallido de la aplicación**: si una actualización falla, se vuelve a
-lanzar desde el editor hasta que la pedalera muestre la pantalla de
-actualización.
+**There is an independent bootloader.** When the pedal enters update mode it
+shows a **"Firmware Update / Restore"** screen and presents itself to the PC
+as **a different USB device** from normal mode (the "bootloader device" /
+"update-mode device"). That mode **survives a failed application flash**: if
+an update fails, start it again from the editor until the pedal shows the
+update screen.
 
-Implicación para el proyecto: el archivo `.bin` oficial contiene la
-**aplicación ARM + DSP + modelos + presets**, pero **no el bootloader**. Si
-solo modificamos esas secciones y no tocamos el bootloader, siempre debería
-quedar la vía de recuperación: volver a entrar en modo actualización y
-reflashear el firmware oficial. Esto reduce (no elimina) el riesgo de dejar la
-pedalera inservible.
+Implication for the project: the official `.bin` file contains the
+**ARM application + DSP + models + presets**, but **not the bootloader**. As
+long as only those sections are modified and the bootloader is left alone,
+the recovery path should always remain: enter update mode again and reflash
+the official firmware. This reduces (it does not eliminate) the risk of
+bricking the pedal.
 
-## Cómo entrar al modo de actualización forzada
+## Entering forced update mode
 
-**Ampero One (confirmado, 04/12/2026):** instrucción oficial del propio editor
-(`Resource/Ampero/Background/update_firmware_mp80_en.png`, en el instalador
-V1.6.0):
+**Ampero One (confirmed, 2026-12-04):** official instruction from the editor
+itself (`Resource/Ampero/Background/update_firmware_mp80_en.png`, in the
+V1.6.0 installer):
 
-1. Mantener pulsados el footswitch **"2"** (▶), el footswitch **"CTRL"** y
-   la perilla **MENU/VALUE** (Main Knob).
-2. Sin soltarlos, conectar la **alimentación** y después el **USB**.
-3. Abrir Ampero Editor, pulsar **Update**, elegir el archivo y esperar.
+1. Hold down footswitch **"2"** (▶), footswitch **"CTRL"** and the
+   **MENU/VALUE** knob (Main Knob).
+2. Without releasing them, connect **power** and then **USB**.
+3. Open Ampero Editor, press **Update**, choose the file and wait.
 
-Es el procedimiento normal de actualización de la One, no uno de emergencia:
-el modo se decide al encender, antes de que corra la aplicación, así que no
-depende del firmware de aplicación que esté instalado.
+This is the One's normal update procedure, not an emergency one: the mode is
+decided at power-up, before the application runs, so it does not depend on
+the application firmware that is installed.
 
-- Referencia de otros modelos: Ampero MP-100 usa "3" + "CTRL" + Main Knob;
-  Ampero II Stomp (foro) usa 2.º + 3.er footswitch + Menu.
+- Reference from other models: Ampero MP-100 uses "3" + "CTRL" + Main Knob;
+  Ampero II Stomp (forum) uses 2nd + 3rd footswitch + Menu.
 
-## Identificadores USB
+## USB identifiers
 
-- Código de fabricante USB observado: **`VID_84EF`** (compartido por
-  Valeton/Hotone/Sonicake). PID no documentado para la One.
-- Clase: dispositivo **USB-MIDI** (el editor habla por SysEx sobre USB-MIDI;
-  ver `firmware-format.md`). En Windows 11 reciente se le asocia un driver
-  MIDI nuevo en vez del genérico "USB Audio Device", lo que puede hacer que la
-  actualización se quede en 0 %.
+- Observed USB vendor ID: **`VID_84EF`** (shared by Valeton/Hotone/Sonicake).
+  PID not documented for the One.
+- Class: **USB-MIDI** device (the editor talks SysEx over USB-MIDI; see
+  `firmware-format.md`). Recent Windows 11 builds bind a new MIDI driver
+  instead of the generic "USB Audio Device", which can make the update hang
+  at 0 %.
 
-## Antes de cualquier prueba de flasheo
+## Before any flashing test
 
-1. ~~Confirmar la combinación de botones~~ (hecho: 2 + CTRL + MENU/VALUE).
-2. Tener a mano el firmware oficial V3.1 para reflashear.
-3. Recordar que **actualizar borra los presets de usuario**: respaldar antes.
-4. Flashear desde una **PC con Windows real** (ver abajo).
+1. ~~Confirm the button combination~~ (done: 2 + CTRL + MENU/VALUE).
+2. Keep the official V3.1 firmware at hand to reflash.
+3. Remember that **updating erases user presets**: back them up first.
+4. Flash from a **real Windows PC** (see below).
 
-## Desde dónde se puede flashear (probado el 04/12/2026)
+## Where flashing works (tested 2026-12-04)
 
-| Entorno | Resultado |
+| Environment | Result |
 |---|---|
-| Editor en Wine (Linux) | Se congela (23 %, 47 %). |
-| VM Windows 11 (libvirt) con redirección USB de SPICE | No funciona: el host reinicia el dispositivo. |
-| PC con Windows real | **Funciona** (cargó el parche `exp4`). |
+| Editor under Wine (Linux) | Freezes (23 %, 47 %). |
+| Windows 11 VM (libvirt) with SPICE USB redirection | Does not work: the host resets the device. |
+| Real Windows PC | **Works** (loaded the `exp4` patch). |
 
-En Wine, `dmesg` muestra `seq_midi: MIDI output buffer overrun` (se mitiga con
-`/sys/module/snd_seq_midi/parameters/output_buffer_size=1048576`, no persiste)
-y `usb 3-6: urb status -115`. En modo actualización (`84ef:0020`) los
-endpoints bulk anuncian `wMaxPacketSize` de 64 (IN) y 256 (OUT), inválidos en
-alta velocidad (deben ser 512). La redirección USB de una VM sigue pasando por
-el xHCI de Linux, así que hereda el problema. Hipótesis: el xHCI de Linux no
-tolera esos descriptores y el de Windows sí.
+Under Wine, `dmesg` shows `seq_midi: MIDI output buffer overrun` (mitigated
+with `/sys/module/snd_seq_midi/parameters/output_buffer_size=1048576`, not
+persistent) and `usb 3-6: urb status -115`. In update mode (`84ef:0020`) the
+bulk endpoints advertise a `wMaxPacketSize` of 64 (IN) and 256 (OUT), which
+is invalid at high speed (it must be 512). A VM's USB redirection still goes
+through the Linux xHCI, so it inherits the problem. Hypothesis: the Linux
+xHCI does not tolerate those descriptors and the Windows one does.
 
-## Fuentes
+## Sources
 
-- Proyecto de arreglo de drivers (no oficial, Windows 11):
+- Driver fix project (unofficial, Windows 11):
   github.com/cesardamien/hotone-family-firmware-fix
-- Hilo de foro Hotone (Ampero II Stomp, combinación de botones):
+- Hotone forum thread (Ampero II Stomp, button combination):
   community.hotoneaudio.com/forum/discussionDetail/?id=602
-- Guía Sweetwater (driver en Windows 11).
+- Sweetwater guide (Windows 11 driver).

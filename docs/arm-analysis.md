@@ -1,227 +1,227 @@
-# Análisis de la sección ARM (V3.1)
+# Analysis of the ARM section (V3.1)
 
-Análisis estático de la sección 1 del firmware V3.1 (`file[0x50:0x50+0x4EE040]`).
-Proyecto de Ghidra en `work/arm-ghidra/` (procesador `ARM:LE:32:Cortex`).
-Direcciones en hexadecimal; "sec1+X" es el offset dentro de la sección.
+Static analysis of section 1 of firmware V3.1 (`file[0x50:0x50+0x4EE040]`).
+Ghidra project in `work/arm-ghidra/` (processor `ARM:LE:32:Cortex`).
+Addresses are hexadecimal; "sec1+X" is the offset inside the section.
 
-## Mapa de memoria
+## Memory map
 
-La subcabecera de la sección (`sec1+0x00`, palabras `w1..w4`) describe dos
-bloques contiguos:
+The section sub-header (`sec1+0x00`, words `w1..w4`) describes two
+contiguous blocks:
 
-| Bloque | En la sección | Tamaño | Dirección de carga | Contenido |
+| Block | In the section | Size | Load address | Contents |
 |---|---|---|---|---|
-| 1 | `sec1+0x1C` | `w2 = 0x4B204` | `0x00000000` (ITCM) | Vectores, arranque y la mayor parte del código de control |
-| 2 | `sec1+0x1C+w2` | `w4 = 0x4A2E20` | `0x80000000` (SDRAM) | Código, constantes, cadenas y datos comprimidos |
+| 1 | `sec1+0x1C` | `w2 = 0x4B204` | `0x00000000` (ITCM) | Vectors, boot and most of the control code |
+| 2 | `sec1+0x1C+w2` | `w4 = 0x4A2E20` | `0x80000000` (SDRAM) | Code, constants, strings and compressed data |
 
-- La tabla de vectores está al inicio del bloque 1: SP `0x20004C00`, reset
+- The vector table is at the start of block 1: SP `0x20004C00`, reset
   `0x5A9`.
-- La base del bloque 2 se confirmó por punteros a cadenas (pico claro en
-  `0x80000000`) y luego por la tabla de regiones del arranque.
+- The base of block 2 was confirmed by string pointers (a clear peak at
+  `0x80000000`) and then by the boot region table.
 
-## Arranque y datos inicializados (`armlink`)
+## Boot and initialized data (`armlink`)
 
-`Reset_Handler` (`0x5A8`) salta a `__main` (`0x400`), que ejecuta
-`__scatterload` con la tabla de regiones en `0x4B174`–`0x4B204` (entradas de
-16 bytes: origen, destino, tamaño, rutina):
+`Reset_Handler` (`0x5A8`) jumps to `__main` (`0x400`), which runs
+`__scatterload` with the region table at `0x4B174`–`0x4B204` (16-byte
+entries: source, destination, size, routine):
 
-| Origen | Destino | Tamaño | Rutina | Acción |
+| Source | Destination | Size | Routine | Action |
 |---|---|---|---|---|
-| `0x80000000` | `0x80000000` | `0x49A210` | `0x416` | Nada (origen = destino) |
-| `0x8049A210` | `0x81C10000` | `0x65F4` | `0x498` | Copia |
-| `0x804A0804` | `0x20200000` (OCRAM) | `0x32F8` | `0x43C` | **Descompresión** |
-| `0x804A0A14` | `0x20004C00` (DTCM) | `0x4520` | `0x43C` | **Descompresión** |
-| varios | `0x8049A210`, `0x202032F8`, `0x81D00000`, `0x20009120` | — | `0x4B4` | Puesta a cero (BSS) |
+| `0x80000000` | `0x80000000` | `0x49A210` | `0x416` | Nothing (source = destination) |
+| `0x8049A210` | `0x81C10000` | `0x65F4` | `0x498` | Copy |
+| `0x804A0804` | `0x20200000` (OCRAM) | `0x32F8` | `0x43C` | **Decompression** |
+| `0x804A0A14` | `0x20004C00` (DTCM) | `0x4520` | `0x43C` | **Decompression** |
+| several | `0x8049A210`, `0x202032F8`, `0x81D00000`, `0x20009120` | — | `0x4B4` | Zero fill (BSS) |
 
-El descompresor (`0x43C`) es el LZ de `armlink`. Por cada token `b`:
+The decompressor (`0x43C`) is the `armlink` LZ. For every token `b`:
 
-- `lit = b & 7` (si es 0, se lee el siguiente byte); se copian `lit − 1`
-  literales.
-- `run = b >> 4` (si es 0, se lee el siguiente byte).
-- Si `b & 8`: se lee `off` y se copian `run + 2` bytes desde `salida − off`.
-  Si no: se escriben `run` ceros.
+- `lit = b & 7` (if 0, the next byte is read); `lit − 1` literals are
+  copied.
+- `run = b >> 4` (if 0, the next byte is read).
+- If `b & 8`: `off` is read and `run + 2` bytes are copied from
+  `output − off`. Otherwise: `run` zeros are written.
 
-Las dos regiones comprimidas terminan exactamente donde empieza la siguiente
-(`0x804A0A14` y `0x804A2E20`, final de la sección), lo que valida la
-descompresión. Por eso los nombres de efectos no tenían referencias en el
-archivo: los punteros solo existen en RAM, ya descomprimidos.
+Both compressed regions end exactly where the next one starts
+(`0x804A0A14` and `0x804A2E20`, the end of the section), which validates
+the decompression. That is why the effect names had no references in the
+file: the pointers only exist in RAM, once decompressed.
 
-## Efectos y parámetros
+## Effects and parameters
 
-- Archivos fuente según las aserciones: `Drivers\audio\audio.c`,
+- Source files according to the assertions: `Drivers\audio\audio.c`,
   `algorithmParaNameConstData.c`, `AlgorEncodeNumber.c`, `SyncTab.c`.
-- Hay 12 tipos de algoritmo (`MAX_ALGOR_NUM`). `AudioAlgorCun` (`0x803655C0`)
-  da el número de efectos por tipo:
+- There are 12 algorithm types (`MAX_ALGOR_NUM`). `AudioAlgorCun`
+  (`0x803655C0`) gives the number of effects per type:
   `[91, 91, 84, 3, 90, 7, 37, 22, 10, 1, 1, 1]`.
-- Listas de nombres por tipo en DTCM, usadas por `FUN_00015a68`
-  (nombre del efecto):
-  - `0x2000627C`: 91 entradas (86 usadas + 5 vacías). **Classic PS = 85.**
-  - `0x20006AF0`: 91 entradas. **Classic PS = 85.**
-  - `0x20007C10`: 37 entradas, empieza con chorus (¿modulación?).
+- Name lists per type in DTCM, used by `FUN_00015a68` (effect name):
+  - `0x2000627C`: 91 entries (86 used + 5 empty). **Classic PS = 85.**
+  - `0x20006AF0`: 91 entries. **Classic PS = 85.**
+  - `0x20007C10`: 37 entries, starts with chorus (modulation?).
     **Classic PS = 36.**
-- Tabla plana de nombres de parámetros en `sec1+0x3B0F00`. `Hi Pitch` y
-  `Low Pitch` parecen ser del efecto **Pitch Shift**.
+- Flat table of parameter names at `sec1+0x3B0F00`. `Hi Pitch` and
+  `Low Pitch` seem to belong to the **Pitch Shift** effect.
 
-Funciones identificadas:
+Identified functions:
 
-| Función | Papel probable |
+| Function | Probable role |
 |---|---|
-| `FUN_0000f774(type, effect, paraNum, value, preset)` | Asigna un parámetro, valida rangos y lo envía al DSP (`FUN_00026184`) |
-| `FUN_00018954(type, effect)` | `GetPareNum` (número de parámetros) |
+| `FUN_0000f774(type, effect, paraNum, value, preset)` | Sets a parameter, validates ranges and sends it to the DSP (`FUN_00026184`) |
+| `FUN_00018954(type, effect)` | `GetPareNum` (number of parameters) |
 | `FUN_000168cc(type, effect, para)` | `GetParaMaxVal` |
-| `FUN_00016120` / `FUN_0002a0e4` | Lee / escribe `Min`, `Max` y `Curve` del EXP (2 pedales, 2 modos de control, 4 asignaciones) |
-| `FUN_0002a274(exp, Paratype[4], Effect[4], ParaNum[4])` | Guarda las asignaciones del EXP y las **envía al DSP** |
+| `FUN_00016120` / `FUN_0002a0e4` | Reads / writes the EXP `Min`, `Max` and `Curve` (2 pedals, 2 control modes, 4 assignments) |
+| `FUN_0002a274(exp, Paratype[4], Effect[4], ParaNum[4])` | Stores the EXP assignments and **sends them to the DSP** |
 
-## Control del EXP
+## EXP control
 
-- `EXP_NUM = 2`. `EXPControlType`: 0 = ¿volumen?, 1 = parámetro de
-  algoritmo (`EXP_CONTROL_TYPE_ALGOR_PARA`), con 4 asignaciones.
-- `Min` y `Max` van de 0 a 100 (%). `Curve` va de 0 a 2 (la última es
-  `EXP_CURVE_LOG`).
-- `FUN_0002a274` envía cada asignación con `FUN_0002c0fc` a la dirección
-  `0x100 + exp·0x200 + i·3`, en 4 bytes: `type + 1`, parámetro codificado
-  (2 bytes, `FUN_00004a8c`) y curva.
+- `EXP_NUM = 2`. `EXPControlType`: 0 = volume?, 1 = algorithm parameter
+  (`EXP_CONTROL_TYPE_ALGOR_PARA`), with 4 assignments.
+- `Min` and `Max` range from 0 to 100 (%). `Curve` ranges from 0 to 2 (the
+  last one is `EXP_CURVE_LOG`).
+- `FUN_0002a274` sends each assignment with `FUN_0002c0fc` to address
+  `0x100 + exp·0x200 + i·3`, in 4 bytes: `type + 1`, encoded parameter
+  (2 bytes, `FUN_00004a8c`) and curve.
 
-(Esa configuración se envía al DSP, pero el cálculo en tiempo real lo hace el
-ARM; ver abajo.)
+(That configuration is sent to the DSP, but the real-time computation is
+done by the ARM; see below.)
 
-### Lectura del pedal
+### Reading the pedal
 
-- ADC: `ADC1 = 0x400C4000`, inicializado en `FUN_000026a0` (4 canales) y
+- ADC: `ADC1 = 0x400C4000`, initialized in `FUN_000026a0` (4 channels) and
   `FUN_0001acd8`.
-- `FUN_00002754` (interrupción del ADC): media móvil de 32 muestras por canal
-  e histéresis distinta por canal. Deja los valores en `0x20004C7C + 2·canal`.
-- `FUN_000159d0(canal)` devuelve el valor. **El canal 1 es el EXP 1** (es el
-  que usan las funciones del pedal).
+- `FUN_00002754` (ADC interrupt): 32-sample moving average per channel and a
+  different hysteresis per channel. It leaves the values at
+  `0x20004C7C + 2·channel`.
+- `FUN_000159d0(channel)` returns the value. **Channel 1 is EXP 1** (it is
+  the one the pedal functions use).
 
-### Del pedal al parámetro (lo hace el ARM)
+### From the pedal to the parameter (done by the ARM)
 
-`FUN_0000be14(adc, exp)` es el manejador en tiempo real (`FUN_0002386c` hace lo
-mismo al cargar un preset y aplica el valor con `FUN_0000f774`):
+`FUN_0000be14(adc, exp)` is the real-time handler (`FUN_0002386c` does the
+same when a preset is loaded and applies the value with `FUN_0000f774`):
 
-1. Recorta `adc` a la calibración (`FUN_00016244`) y lo convierte a una
-   posición `pos` de 0 a 255 (`FUN_00049c7c`, en coma flotante).
-2. Para cada una de las 4 asignaciones `(type, effect, para)` que coincidan con
-   el efecto cargado:
-   - `c = curva(pos)` (`FUN_0000a8f4`: lineal o tabla para Exp/Log, de 0 a 255);
+1. Clamps `adc` to the calibration (`FUN_00016244`) and converts it to a
+   position `pos` from 0 to 255 (`FUN_00049c7c`, in floating point).
+2. For each of the 4 assignments `(type, effect, para)` that match the
+   loaded effect:
+   - `c = curve(pos)` (`FUN_0000a8f4`: linear, or a table for Exp/Log, 0 to
+     255);
    - `max = GetParaMaxVal(type, effect, para)` (`FUN_000168cc`);
-   - `v = max·Min/100 + (max·Max/100 − max·Min/100)·c/255`, recortado a `max`;
-   - si `v` cambió, `FUN_0002aeec(type, effect, para, v)` lo guarda y lo envía
-     al DSP (`FUN_00026184` / `FUN_00003cb4`).
+   - `v = max·Min/100 + (max·Max/100 − max·Min/100)·c/255`, clamped to
+     `max`;
+   - if `v` changed, `FUN_0002aeec(type, effect, para, v)` stores it and
+     sends it to the DSP (`FUN_00026184` / `FUN_00003cb4`).
 
-`FUN_00049c7c` aplica además un limitador de velocidad: si la posición nueva
-se aleja más de 10 (de 255) de la actual, avanza solo 10 por llamada.
-Constantes en `0x49D10`–`0x49D24`: `pos = (f − 0.174)·255/1.176`, con límite
-±10.
+`FUN_00049c7c` also applies a rate limiter: if the new position is more
+than 10 (out of 255) away from the current one, it only moves 10 per call.
+Constants at `0x49D10`–`0x49D24`: `pos = (f − 0.174)·255/1.176`, with a
+limit of ±10.
 
-**Punto de intervención:** el cálculo de `v` en `FUN_0000be14` (y en
-`FUN_0002386c`) y el envío en `FUN_0002aeec`, cuando la asignación es Position
-de Classic PS.
+**Intervention point:** the computation of `v` in `FUN_0000be14` (and in
+`FUN_0002386c`) and the transmission in `FUN_0002aeec`, when the assignment
+is Classic PS Position.
 
 ## Classic PS
 
-Aparece como tipo 0 / efecto 85, tipo 1 / efecto 85 y tipo 6 / efecto 36
-(`0x24`). Datos del tipo 6:
+It appears as type 0 / effect 85, type 1 / effect 85 and type 6 / effect 36
+(`0x24`). Type 6 data:
 
-| Nº | Parámetro | Máximo | Notas |
+| No. | Parameter | Maximum | Notes |
 |---|---|---|---|
-| 0 | Range | 5 | `−2 Oct`, `−1 Oct`, `+1 Oct`, `+2 Oct`, `±1 Oct`, `±2 Oct` (lista de textos 0xF, `FUN_0004a12c`) |
-| 1 | **Position** | 100 | Barrido del pitch: el parámetro que mueve el pedal |
+| 0 | Range | 5 | `−2 Oct`, `−1 Oct`, `+1 Oct`, `+2 Oct`, `±1 Oct`, `±2 Oct` (text list 0xF, `FUN_0004a12c`) |
+| 1 | **Position** | 100 | Pitch sweep: the parameter moved by the pedal |
 | 2 | Mix | 100 | |
 | 3 | Level | 100 | |
 
-Funciones del tipo 6 (casos de las tablas de salto en `0x803657D8`):
-`GetParaName` = `FUN_0001758c` (tabla `0x20007B7C[effect][para]`),
-`GetPareNum` = tabla de bytes `0x803664E2`, `GetParaMaxVal` = `0x172B8`
-(`switch` sobre `effect << 8 | para`), texto del valor = `0x18410`.
+Type 6 functions (cases of the jump tables at `0x803657D8`):
+`GetParaName` = `FUN_0001758c` (table `0x20007B7C[effect][para]`),
+`GetPareNum` = byte table `0x803664E2`, `GetParaMaxVal` = `0x172B8`
+(`switch` on `effect << 8 | para`), value text = `0x18410`.
 
-## Objetivo y causas posibles de los saltos
+## Goal and possible causes of the jumps
 
-**Objetivo:** hoy, al mover el pedal, el pitch de Classic PS sube **a saltos
-grandes, casi de semitono**. Se quiere un barrido **continuo (glissando)**,
-como en un Whammy real.
+**Goal:** when moving the pedal, the Classic PS pitch rises **in large
+jumps, almost a semitone each**. The aim is a **continuous sweep
+(glissando)**, as on a real Whammy.
 
-Causas candidatas, todavía sin confirmar:
+Candidate causes, not yet confirmed:
 
-1. **Resolución de Position:** es un entero de 0 a 100. Con `±2 Oct`, cada
-   unidad puede valer cerca de medio semitono.
-2. **Frecuencia de actualización:** el envío (`FUN_0002aeec`) hace
-   reintentos con esperas de 5 ms (`FUN_0001ac50(5)`) y además reenvía los
-   parámetros vinculados. Si se envían pocas actualizaciones por segundo, el
-   pitch avanza a saltos.
-3. **El DSP no suaviza:** si aplica cada valor nuevo de golpe, sin
-   interpolar, cada cambio se oye como un salto.
-4. Histéresis o limitadores del ADC y de `FUN_00049c7c` (menos probable: son
-   pasos pequeños).
+1. **Position resolution:** it is an integer from 0 to 100. With `±2 Oct`,
+   each unit can be worth about half a semitone.
+2. **Update rate:** the transmission (`FUN_0002aeec`) retries with 5 ms
+   waits (`FUN_0001ac50(5)`) and also resends linked parameters. If few
+   updates are sent per second, the pitch moves in jumps.
+3. **The DSP does not smooth:** if it applies each new value at once,
+   without interpolating, every change is heard as a jump.
+4. Hysteresis or limiters in the ADC and in `FUN_00049c7c` (less likely:
+   they are small steps).
 
-**Medición propuesta (sin modificar nada):** grabar un barrido lento del pedal
-con Mix 100 y una nota sostenida, y analizar la altura en el tiempo. Si el
-tamaño de los saltos es constante, la causa es la resolución (1). Si los
-saltos son irregulares en el tiempo, la causa es la frecuencia de envío (2).
-Si cada salto es un escalón limpio, el DSP no interpola (3).
+**Proposed measurement (without modifying anything):** record a slow pedal
+sweep with Mix 100 and a sustained note, and analyze the pitch over time.
+If the jump size is constant, the cause is the resolution (1). If the jumps
+are irregular in time, the cause is the update rate (2). If each jump is a
+clean step, the DSP does not interpolate (3).
 
-## Causa de los saltos: histéresis del pedal interno (04/12/2026)
+## Cause of the jumps: internal pedal hysteresis (2026-12-04)
 
-Observación en el equipo (pedal interno, curva lineal, movimiento lento):
-Position avanza 10, 23, 36, 49, 67… (~13 por paso). El valor ya llega
-escalonado del ARM, así que la causa principal no es el DSP.
+Observation on the device (internal pedal, linear curve, slow movement):
+Position advances 10, 23, 36, 49, 67… (~13 per step). The value already
+arrives stepped from the ARM, so the main cause is not the DSP.
 
-En la interrupción del ADC (`FUN_00002754`), el **canal 1 (pedal interno)**
-usa el promedio de 32 muestras a 12 bits y aplica:
+In the ADC interrupt (`FUN_00002754`), **channel 1 (internal pedal)** uses
+the 32-sample average at 12 bits and applies:
 
 ```
-000045b0  subs.w r1,r12,r2      ; Δ = retenido − nuevo
+000045b0  subs.w r1,r12,r2      ; Δ = held − new
 000045b6  rsbs   r1,r1          ; |Δ|
-000045b8  asrs   r1,r1,#0x4     ; |Δ| < 16  → no cambia
-000045bc  adds   r3,r3,#0x1     ; |Δ| ≥ 16 → contador
-000045be  cmp    r3,#0xff       ; actualiza solo tras 256 interrupciones seguidas
+000045b8  asrs   r1,r1,#0x4     ; |Δ| < 16  → no change
+000045bc  adds   r3,r3,#0x1     ; |Δ| ≥ 16 → counter
+000045be  cmp    r3,#0xff       ; updates only after 256 consecutive interrupts
 ```
 
-Así, los movimientos pequeños se ignoran y el valor salta de golpe cuando el
-acumulado supera 16 cuentas. Además el pedal interno pasa por un `atan`
-(`FUN_00049c7c` → `FUN_0004291c` = `atanf`), así que el tamaño del escalón
-cambia a lo largo del recorrido. El EXP externo (canal 3) baja a 8 bits y usa
-un umbral de 2 (unas 8 veces más fino).
+So small movements are ignored and the value jumps at once when the
+accumulated change exceeds 16 counts. In addition, the internal pedal goes
+through an `atan` (`FUN_00049c7c` → `FUN_0004291c` = `atanf`), so the step
+size changes along the travel. The external EXP (channel 3) drops to 8 bits
+and uses a threshold of 2 (about 8 times finer).
 
-### Parche experimental `exp4`
+### Experimental `exp4` patch
 
-- `0x45b8`: `asrs r1,r1,#4` (`09 11`) → `asrs r1,r1,#2` (`89 10`): umbral
-  de 16 a 4 cuentas. Offset en el archivo: `0x6C + 0x45b8 = 0x4624`.
-- El resultado de `asrs` solo se usa para el `beq` siguiente: `r1` se
-  sobrescribe en los dos caminos (`uxth r1,r2` / `mov r1,r12`).
-- Checksum `0x0E`: `0xE3` → `0x62` (`fwtool.py checksum --fix`). El archivo
-  difiere del original en 3 bytes.
+- `0x45b8`: `asrs r1,r1,#4` (`09 11`) → `asrs r1,r1,#2` (`89 10`):
+  threshold from 16 to 4 counts. File offset: `0x6C + 0x45b8 = 0x4624`.
+- The result of `asrs` is only used by the following `beq`: `r1` is
+  overwritten on both paths (`uxth r1,r2` / `mov r1,r12`).
+- Checksum `0x0E`: `0xE3` → `0x62` (`fwtool.py checksum --fix`). The file
+  differs from the original in 3 bytes.
 
-### Verificaciones antes de flashear
+### Checks before flashing
 
-- **Sin autoverificación del código:** no hay CRC ni suma sobre la imagen
-  ARM. La tabla CRC32 de `blob2` no tiene referencias.
-- `FUN_0000aedc` (al arrancar) es un **chequeo anticopia**: lee 0x88 bytes de
-  la flash en `0x7FF000`, los mezcla con una tabla de `0x8000013F` y compara
-  8 bytes con `FUN_0000fec8` (probablemente el ID del chip). Si no coinciden,
-  reinicia (`SRC_SCR |= 0x2000`). No usa el código parcheado.
-- El comando SysEx `0x100` del despachador (`FUN_0002c18c`) reinicia el
-  equipo de la misma forma (entrada al modo de actualización desde el
-  editor).
-- El bootloader no está en el `.bin`; lo que verifica al recibir el archivo
-  sigue siendo desconocido. Recuperación: ver `recovery.md`.
+- **No code self-verification:** there is no CRC or sum over the ARM image.
+  The CRC32 table in `blob2` has no references.
+- `FUN_0000aedc` (at boot) is an **anti-copy check**: it reads 0x88 bytes of
+  flash at `0x7FF000`, mixes them with a table at `0x8000013F` and compares
+  8 bytes with `FUN_0000fec8` (probably the chip ID). If they do not match,
+  it resets (`SRC_SCR |= 0x2000`). It does not use the patched code.
+- SysEx command `0x100` of the dispatcher (`FUN_0002c18c`) resets the device
+  the same way (entering update mode from the editor).
+- The bootloader is not in the `.bin`; what it verifies when receiving the
+  file is still unknown. Recovery: see `recovery.md`.
 
-### Resultados en el equipo
+### Results on the device
 
-| Parche | Umbral | Checksum `0x0E` | Position (pedal interno, lineal) | Escucha |
+| Patch | Threshold | Checksum `0x0E` | Position (internal pedal, linear) | Listening |
 |---|---|---|---|---|
-| Original | 16 cuentas (`asrs #4`, `09 11`) | `0xE3` | 10, 23, 36, 49, 67… (~13) | Saltos grandes |
-| `exp4` | 4 cuentas (`asrs #2`, `89 10`) | `0x62` | 0, 7, 13, 19, 25, 33, 40… (~6–7) | Mejor, sobre todo en curva exponencial; aún no es glissando |
-| `exp2` | 2 cuentas (`asrs #1`, `49 10`) | `0x22` | sin medir | Bastante más cercano a glissando |
-| `exp2` + `cnt15` | 2 cuentas y contador > 15 (`cmp r3,#0x0f`, `0f 2b` en `0x45BE`) | `0xE7` (con el gate) | sin medir | Muy bien y con menos latencia, pero Position oscila con el pedal quieto en posiciones medias |
-| `exp4` + `cnt63` | 4 cuentas y contador > 63 (`cmp r3,#0x3f`) | `0x57` (con el gate) | sin medir | Sin oscilación y con menos latencia que el original; **adoptado** (ver `idea-contador-pedal.md`) |
+| Original | 16 counts (`asrs #4`, `09 11`) | `0xE3` | 10, 23, 36, 49, 67… (~13) | Large jumps |
+| `exp4` | 4 counts (`asrs #2`, `89 10`) | `0x62` | 0, 7, 13, 19, 25, 33, 40… (~6–7) | Better, especially with the exponential curve; still not a glissando |
+| `exp2` | 2 counts (`asrs #1`, `49 10`) | `0x22` | not measured | Much closer to a glissando |
+| `exp2` + `cnt15` | 2 counts and counter > 15 (`cmp r3,#0x0f`, `0f 2b` at `0x45BE`) | `0xE7` (with the gate) | not measured | Very good and lower latency, but Position oscillates with the pedal still in middle positions |
+| `exp4` + `cnt63` | 4 counts and counter > 63 (`cmp r3,#0x3f`) | `0x57` (with the gate) | not measured | No oscillation and lower latency than the original; **adopted** (see `pedal-confirm-counter.md`) |
 
-Bajar el umbral 4 veces solo redujo el paso a la mitad: el contador de 256
-interrupciones seguidas (`0x45be`, `cmp r3,#0xff`) también agrupa el
-movimiento y es el siguiente candidato. No usar `asrs #0`: en Thumb un
-desplazamiento inmediato de 0 en `ASR` significa 32.
+Lowering the threshold 4 times only halved the step: the counter of 256
+consecutive interrupts (`0x45be`, `cmp r3,#0xff`) also groups the movement
+and is the next candidate. Do not use `asrs #0`: in Thumb, an immediate
+shift of 0 in `ASR` means 32.
 
-Flasheado desde una PC con Windows real (ver `recovery.md`).
+Flashed from a real Windows PC (see `recovery.md`).
 
-Con `exp2`: el pitch es estable con el pedal quieto (no aparece ruido del
-ADC) y, tras recalibrar el pedal, alcanza bien los dos topes.
+With `exp2`: the pitch is stable with the pedal still (no ADC noise shows
+up) and, after recalibrating the pedal, it reaches both ends well.

@@ -2,7 +2,7 @@
 ; 88). No se ensambla solo: lo incluyen tb_fx1.asm y tb_fx2.asm, que
 ; definen las direcciones de su casilla (CODE_BASE, PTRS_BASE, DATA_BASE,
 ; DATA_TABLES, TABLE_BASE) e incluyen antes tb_data.inc (generado).
-; Diseño: modelo.md. Modelo de referencia: tools/tb_sharc_model.py
+; Diseño: model.md. Modelo de referencia: tools/tb_sharc_model.py
 ; (SharcToneBender); este código sigue su MISMO ORDEN DE OPERACIONES para
 ; coincidir bit a bit en el simulador (tools/tests/test_tb_asm.py).
 ;

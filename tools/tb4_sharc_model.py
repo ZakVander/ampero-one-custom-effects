@@ -4,7 +4,7 @@
 que el ensamblador (o en float64 con exact=True).
 
 Es el circuito de tb_sharc_model (variante 8x) con tres cambios que lo
-abaratan sin cambiar su respuesta (effects/tone-bender-4x/modelo.md):
+abaratan sin cambiar su respuesta (effects/tone-bender-4x/model.md):
 - 4x (las dos primeras medias bandas del Bazz) con Q3 resuelto de verdad
   (sin iteraciones de Newton desde el paso anterior): la base de Q3 no ve
   la corriente exponencial de la unión B-C (sí su fuga constante), así

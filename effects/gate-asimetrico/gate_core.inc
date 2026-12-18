@@ -1,7 +1,7 @@
 ; Gate asimétrico: código común a FX1 y FX2 (reemplaza a Screamood).
 ; No se ensambla solo: lo incluyen gate_fx1.asm y gate_fx2.asm, que definen
 ; las direcciones de su casilla (CODE_BASE, PTRS_BASE, DATA_BASE).
-; Diseño: descripcion.md. Modelo de referencia: tools/gate_model.py; este
+; Diseño: description.md. Modelo de referencia: tools/gate_model.py; este
 ; código sigue su MISMO ORDEN DE OPERACIONES para coincidir bit a bit en el
 ; simulador (tools/sharc_sim.py, pruebas en tools/tests/test_effects.py).
 ;

@@ -26,7 +26,7 @@ Al elegir un efecto, el ARM recorre los parámetros según la cantidad, tiene
 lugar para 15 por bloque y siempre envía 15 al DSP; el rango (0-100) y la
 conversión a 0-255 de los parámetros 6 y 7 de la ranura 90 son los de
 siempre (verificado emulando FUN_000168CC y FUN_000201EC con la cantidad en
-7). Ver effects/wave-shaper/descripcion.md.
+7). Ver effects/wave-shaper/description.md.
 
 Espacio: Sound Clone 1-5 tienen cada uno su copia, idéntica y contigua, de
 los nombres (Gain, VOL, Bass, Middle, Treble) y de los valores por defecto

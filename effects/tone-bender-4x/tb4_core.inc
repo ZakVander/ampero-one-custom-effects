@@ -3,7 +3,7 @@
 ; tb4_fx1.asm y tb4_fx2.asm, que definen las direcciones de su casilla
 ; (CODE_BASE, PTRS_BASE, DATA_BASE, DATA_TABLES, TAB_BASE, TABLE_BASE) e
 ; incluyen antes tb4_data.inc (generado).
-; Diseño: modelo.md. Modelo de referencia: tools/tb4_sharc_model.py
+; Diseño: model.md. Modelo de referencia: tools/tb4_sharc_model.py
 ; (SharcToneBender4); este código sigue su MISMO ORDEN DE OPERACIONES para
 ; coincidir bit a bit en el simulador (tools/tests/test_tb4_asm.py).
 ;

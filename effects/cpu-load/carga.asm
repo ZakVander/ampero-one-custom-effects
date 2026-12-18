@@ -1,5 +1,5 @@
 ; Módulo de carga: mide cuántos ciclos libres por muestra quedan en el SHARC
-; (Fase 0 del Fuzz Factory, effects/cpu-load/descripcion.md).
+; (Fase 0 del Fuzz Factory, effects/cpu-load/description.md).
 ; Va en la casilla FX1, Sound Clone 4 (alg. 89):
 ;   python3 -B tools/build_firmware.py firmware.bin --carga -o salida.bin
 ;

@@ -22,9 +22,9 @@ Aplica, en orden:
    (Octave up y Aggressive del gate, R1 y Transistor del Bazz Fuss:
    máximo 1, "Off"/"On") y nombre del efecto, en FX1 y FX2.
 
-Documentación de cada efecto: effects/gate-asimetrico/descripcion.md,
-effects/wave-shaper/descripcion.md, effects/bazz-fuss/modelo.md,
-effects/fuzz-factory/descripcion.md y effects/tone-bender-4x/modelo.md (la
+Documentación de cada efecto: effects/gate-asimetrico/description.md,
+effects/wave-shaper/description.md, effects/bazz-fuss/model.md,
+effects/fuzz-factory/description.md y effects/tone-bender-4x/model.md (la
 variante a 4x; la de 8x, effects/tone-bender/, queda como referencia).
 
 Con --carga se instala además el módulo de carga en Sound Clone 4 de FX1
@@ -102,7 +102,7 @@ CPU_LOAD_MODULE = (("FX1", 89, os.path.join(ROOT, "effects", "cpu-load",
                                              "carga.asm")),)   # Sound Clone 4
 # Probado en la pedalera: estable con el pedal quieto y con menos latencia
 # que el original. Con 2-16 cuentas y contador 15, Position oscilaba en
-# posiciones medias (docs/idea-contador-pedal.md).
+# posiciones medias (docs/pedal-confirm-counter.md).
 PEDAL_COUNTS = 4
 PEDAL_CONFIRM = 63
 

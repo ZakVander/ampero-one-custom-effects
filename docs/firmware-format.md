@@ -1,199 +1,196 @@
-# Formato del firmware oficial de la Ampero One
+# Format of the official Ampero One firmware
 
-Análisis de `Ampero One_firmware_V3.1.bin` (10 750 288 bytes, `0xA40950`),
-publicado el 31/01/2026 y compatible con el Ampero Editor V1.5.0. Es un
-análisis estático: no se ha probado nada en el equipo.
+Analysis of `Ampero One_firmware_V3.1.bin` (10,750,288 bytes, `0xA40950`),
+released on 2026-01-31 and compatible with Ampero Editor V1.5.0. This is a
+static analysis: nothing in it was tested on the device.
 
-Notación: enteros en little-endian. "Offset" es la posición absoluta dentro
-del archivo.
+Notation: little-endian integers. "Offset" is the absolute position inside
+the file.
 
-## Cabecera (`0x00`–`0x4F`)
+## Header (`0x00`–`0x4F`)
 
-| Offset | Valor (V3.1) | Interpretación |
+| Offset | Value (V3.1) | Interpretation |
 |---|---|---|
 | `0x00` | `"FRMW"` | Magic |
-| `0x04` | `0x00A40920` | Tamaño desde `0x30` hasta el final (= archivo − 0x30) |
-| `0x08` | bytes `03 00 01 03` | Versión: `0x0B` = mayor, `0x0A` = menor (V2.1 trae `03 00 01 02`). `0x08` = 3 sin interpretar |
-| `0x0C` | `0x00E30000` | **Checksum** en el byte `0x0E` (ver Integridad); `0x0C`, `0x0D` y `0x0F` valen 0 |
-| `0x10` | `"Ampero One"` | Modelo, relleno con ceros |
-| `0x20` | `0x00000001` | Desconocido |
-| `0x30` | 4 × (offset, tamaño) | Tabla de secciones. Los offsets son relativos a `0x30` |
+| `0x04` | `0x00A40920` | Size from `0x30` to the end (= file − 0x30) |
+| `0x08` | bytes `03 00 01 03` | Version: `0x0B` = major, `0x0A` = minor (V2.1 has `03 00 01 02`). `0x08` = 3, not interpreted |
+| `0x0C` | `0x00E30000` | **Checksum** in byte `0x0E` (see Integrity); `0x0C`, `0x0D` and `0x0F` are 0 |
+| `0x10` | `"Ampero One"` | Model, zero-padded |
+| `0x20` | `0x00000001` | Unknown |
+| `0x30` | 4 × (offset, size) | Section table. Offsets are relative to `0x30` |
 
-Comparación de secciones con V2.1 (`0xD84110` bytes): ARM `0x4EC800`,
-SHARC `0x7D9000` (mucho mayor que en V3.1), modelos `0x468C0` (igual) y
-presets `0x78000` (igual).
+Section comparison with V2.1 (`0xD84110` bytes): ARM `0x4EC800`, SHARC
+`0x7D9000` (much larger than in V3.1), models `0x468C0` (same) and presets
+`0x78000` (same).
 
-Tabla de secciones (contigua: cada offset más su tamaño da el offset de la
-siguiente, y la última termina exactamente al final del archivo):
+Section table (contiguous: each offset plus its size gives the next offset,
+and the last one ends exactly at the end of the file):
 
-| # | Offset rel. | Offset abs. | Tamaño | Contenido probable |
+| # | Rel. offset | Abs. offset | Size | Probable contents |
 |---|---|---|---|---|
-| 1 | `0x20` | `0x50` | `0x4EE040` (4.9 MB) | Aplicación ARM (i.MX RT, Cortex-M7) |
-| 2 | `0x4EE060` | `0x4EE090` | `0x494000` (4.6 MB) | Código y datos del DSP SHARC |
-| 3 | `0x982060` | `0x982090` | `0x0468C0` (282 KB) | Datos de modelos de amplificadores y gabinetes |
-| 4 | `0x9C8920` | `0x9C8950` | `0x078000` (480 KB) | Presets de fábrica y ajustes (relleno `0xFF`) |
+| 1 | `0x20` | `0x50` | `0x4EE040` (4.9 MB) | ARM application (i.MX RT, Cortex-M7) |
+| 2 | `0x4EE060` | `0x4EE090` | `0x494000` (4.6 MB) | SHARC DSP code and data |
+| 3 | `0x982060` | `0x982090` | `0x0468C0` (282 KB) | Amplifier and cabinet model data |
+| 4 | `0x9C8920` | `0x9C8950` | `0x078000` (480 KB) | Factory presets and settings (`0xFF` padding) |
 
-## Sección 1: ARM
+## Section 1: ARM
 
-- `0x50`: subcabecera de 4 palabras: `0x0008001C`, `0x0004B204`,
-  `0x000CB220`, `0x004A2E20`. Relaciones que se cumplen en V2.1 y V3.1:
-  `w3 = w1 + w2` y `w2 + 0x1C + w4` = tamaño de la sección
-  (`0x4B220 + 0x4A2E20 = 0x4EE040`), es decir, `w4` es el tamaño de un
-  bloque que empieza en `w2 + 0x1C` y llega al final. Significado aún por
-  confirmar.
-- `0x60`: marca `55555555 AAAAAAAA A5A5A5A5`.
-- `0x6C`: tabla de vectores Cortex-M: SP inicial `0x20004C00` (DTCM), reset
-  `0x000005A9` (Thumb). Indica una imagen enlazada en `0x0` (ITCM).
-- Mapa de entropía:
-  - `0x00000–0x50000`: código (~7.0).
-  - `0x50000–0xD0000`: datos de baja entropía.
-  - `0xE0000–0x140000`: entropía 8.0, probablemente comprimido (¿imágenes o
-    fuentes?).
-  - `0x140000–0x350000`: recursos dispersos.
-  - `0x300000–0x350000`: ceros.
-  - `0x3A0000–0x4EE000`: entropía ~6, por determinar.
-- Cadenas de interés: nombres de efectos y parámetros (~`0x4E3000`) y las
-  fuentes de control `MIDI`, `EXP 1`, `USB`, … También aparecen
-  `encodeKey Testing...` y `HOTONE MP80 PRODUCT`.
+- `0x50`: 4-word sub-header: `0x0008001C`, `0x0004B204`, `0x000CB220`,
+  `0x004A2E20`. Relations that hold in V2.1 and V3.1: `w3 = w1 + w2` and
+  `w2 + 0x1C + w4` = section size (`0x4B220 + 0x4A2E20 = 0x4EE040`), that
+  is, `w4` is the size of a block that starts at `w2 + 0x1C` and runs to the
+  end. Meaning still to be confirmed.
+- `0x60`: marker `55555555 AAAAAAAA A5A5A5A5`.
+- `0x6C`: Cortex-M vector table: initial SP `0x20004C00` (DTCM), reset
+  `0x000005A9` (Thumb). This points to an image linked at `0x0` (ITCM).
+- Entropy map:
+  - `0x00000–0x50000`: code (~7.0).
+  - `0x50000–0xD0000`: low-entropy data.
+  - `0xE0000–0x140000`: entropy 8.0, probably compressed (images or
+    fonts?).
+  - `0x140000–0x350000`: scattered resources.
+  - `0x300000–0x350000`: zeros.
+  - `0x3A0000–0x4EE000`: entropy ~6, to be determined.
+- Strings of interest: effect and parameter names (~`0x4E3000`) and the
+  control sources `MIDI`, `EXP 1`, `USB`, … `encodeKey Testing...` and
+  `HOTONE MP80 PRODUCT` also appear.
 
-## Sección 2: SHARC
+## Section 2: SHARC
 
-- `0x4EE090`: subcabecera `0x10`, `0x00011B9C`, `0x00011BAC`, `0x003E8CEC`.
-- Después vienen datos con entropía ~6, típicos de instrucciones SHARC de
-  48 bits. Falta identificar el formato (¿loader stream de Analog Devices?).
+- `0x4EE090`: sub-header `0x10`, `0x00011B9C`, `0x00011BAC`, `0x003E8CEC`.
+- Then comes data with entropy ~6, typical of 48-bit SHARC instructions.
+  The format is still to be identified (Analog Devices loader stream?).
 
-## Integridad
+## Integrity
 
-**Resuelto (03/12/2026, análisis diferencial V2.1 vs V3.1):** el byte `0x0E`
-es la **suma de todos los bytes desde `0x30` hasta el final del archivo,
-módulo 256** (la misma región que mide el campo de tamaño en `0x04`).
+**Solved (2026-12-03, differential analysis V2.1 vs V3.1):** byte `0x0E` is
+the **sum of all bytes from `0x30` to the end of the file, modulo 256** (the
+same region measured by the size field at `0x04`).
 
-| Versión | Tamaño | Suma 8 bits de `file[0x30:]` | Byte `0x0E` |
+| Version | Size | 8-bit sum of `file[0x30:]` | Byte `0x0E` |
 |---|---|---|---|
 | V2.1 | `0xD84110` | `0x09` | `0x09` |
 | V3.1 | `0xA40950` | `0xE3` | `0xE3` |
 
-Ninguna otra variante probada (CRC32, CRC16, XOR, sumas de 16 bits, otras
-regiones) coincide en ambos archivos. Para recalcularlo tras modificar el
-firmware: `file[0x0E] = sum(file[0x30:]) & 0xFF`.
+No other variant tried (CRC32, CRC16, XOR, 16-bit sums, other regions)
+matches in both files. To recompute it after modifying the firmware:
+`file[0x0E] = sum(file[0x30:]) & 0xFF`.
 
-**Confirmado en el editor:** la validación completa es `FUN_00447b80`
-(única llamada desde `FUN_0055cfd0`). Recibe una copia de la cabecera y el
-puntero al archivo, y devuelve:
+**Confirmed in the editor:** the complete validation is `FUN_00447b80`
+(single call from `FUN_0055cfd0`). It receives a copy of the header and the
+pointer to the file, and returns:
 
-| Código | Comprobación |
+| Code | Check |
 |---|---|
-| `−1` | Magic `FRMW` en `0x00` |
-| `−2`/`−3`/`−5`/`−10` | Modelo en `0x10` (16 bytes) según el equipo conectado; `−3` = `"Ampero One"` |
-| `−4` | Suma de 8 bits: `size = file[0x04]`, suma `file[0x30 .. 0x30+size)` con `PADDB` (SSE, módulo 256) y compara con `file[0x0E]` (`0x447c2a`–`0x447cb9`) |
-| `0` | Correcto |
+| `−1` | Magic `FRMW` at `0x00` |
+| `−2`/`−3`/`−5`/`−10` | Model at `0x10` (16 bytes) according to the connected device; `−3` = `"Ampero One"` |
+| `−4` | 8-bit sum: `size = file[0x04]`, sums `file[0x30 .. 0x30+size)` with `PADDB` (SSE, modulo 256) and compares with `file[0x0E]` (`0x447c2a`–`0x447cb9`) |
+| `0` | Correct |
 
-No se valida la versión ni hay otra comprobación del archivo. Después de
-validarlo, el llamador usa los tamaños de las secciones de la cabecera para
-partirlo y enviarlo. **Falta saber** si la pedalera (bootloader o aplicación)
-hace su propia verificación al recibirlo; eso no está en el editor.
+The version is not validated and there is no other check of the file. After
+validating it, the caller uses the section sizes from the header to split
+it and send it. **Still unknown:** whether the pedal (bootloader or
+application) performs its own verification on reception; that is not in the
+editor.
 
-### Historial (antes del diferencial)
+### History (before the differential analysis)
 
-Probé CRC32 (zlib y MPEG-2), CRC16-CCITT y sumas de 8, 16 y 32 bits sobre la
-carga completa y sobre cada sección. Ningún resultado aparece en las cabeceras
-ni al final del archivo. **Por ahora no hay checksum identificado** por fuerza
-bruta, pero el editor **sí valida un CRC** (ver abajo). *(La suma de 8 bits no
-se detectó porque se comparó contra palabras de 32 bits completas, no contra
-el byte `0x0E`.)*
+CRC32 (zlib and MPEG-2), CRC16-CCITT and 8-, 16- and 32-bit sums were tried
+over the whole payload and over each section. None of the results appears in
+the headers or at the end of the file. **At that point no checksum had been
+identified** by brute force, but the editor **does validate a CRC** (see
+below). *(The 8-bit sum was missed because it was compared against full
+32-bit words, not against byte `0x0E`.)*
 
-### Qué se descartó (03/12/2026)
+### What was ruled out (2026-12-03)
 
-- **No es un flujo comprimido estándar.** Barrido de firmas gzip (`1f 8b 08`),
-  zlib (`78 01/9c/da`), LZ4 y xz: 0 flujos válidos (488 candidatos `78 xx`,
-  ninguno descomprime). Las zonas de entropía 8.0 son código DSP crudo o datos
-  cifrados, no compresión. Por tanto el "CRC error" **no** es el CRC de un
-  gzip interno.
-- **No cuadra una zlib-CRC32 simple.** Barrido exhaustivo: CRC32 sobre
-  `file[0x30:]`, `file[0x50:]`, cada sección (con y sin su subcabecera de 16
-  bytes, y sin los últimos 4 bytes), y sobre el archivo con cada palabra de la
-  cabecera puesta a cero, comparado contra todas las palabras de 32 bits de la
-  cabecera y de las 4 subcabeceras. **0 coincidencias.**
+- **It is not a standard compressed stream.** A scan for gzip (`1f 8b 08`),
+  zlib (`78 01/9c/da`), LZ4 and xz signatures found 0 valid streams (488
+  `78 xx` candidates, none decompresses). The entropy-8.0 regions are raw
+  DSP code or encrypted data, not compression. Therefore the "CRC error" is
+  **not** the CRC of an internal gzip.
+- **A plain zlib CRC32 does not fit.** Exhaustive scan: CRC32 over
+  `file[0x30:]`, `file[0x50:]`, each section (with and without its 16-byte
+  sub-header, and without the last 4 bytes), and over the file with each
+  header word zeroed, compared against every 32-bit word of the header and
+  of the 4 sub-headers. **0 matches.**
 
-### Dónde vive la validación (editor, por desensamblado)
+### Where the validation lives (editor, by disassembly)
 
-- El editor incluye una **zlib** completa; su `crc32()` es
-  `FUN_006187c0` (slice-by-8, tablas en `0x01a52100`/`500`/`900`/`d00`, poly
-  reflejado `0xEDB88320`, `init=0xFFFFFFFF`, XOR final). Todos sus ~40
-  llamadores están dentro de la propia zlib/libpng/NAM (deflate, inflate,
-  gzip), así que esa `crc32()` es de la librería, no necesariamente la del
-  chequeo del firmware.
-- Las cadenas de error del firmware (`Firmware file CRC error`,
-  `This firmware is not compatible with Ampero One`) **no tienen xrefs
-  resueltas** por Ghidra (se arman en runtime como CString/recurso). La única
-  que sí, `Firmware file type error`, la usa el **formateador de mensajes**
-  `FUN_005aed10(obj, code)` con `code` ∈ {−1,−2,−3,−4}.
-- El único llamador de ese formateador es el **despachador gigante**
-  `FUN_005ab540` (máquina de estados de la comunicación con el equipo; el
-  flasheo es un caso del `switch`). Ahí dentro está la validación, pero
-  requiere lectura manual en la GUI de Ghidra (función de ~745 líneas
-  descompiladas, con muchos `case`).
+- The editor includes a complete **zlib**; its `crc32()` is `FUN_006187c0`
+  (slice-by-8, tables at `0x01a52100`/`500`/`900`/`d00`, reflected poly
+  `0xEDB88320`, `init=0xFFFFFFFF`, final XOR). All its ~40 callers are
+  inside zlib/libpng/NAM itself (deflate, inflate, gzip), so that `crc32()`
+  belongs to the library, not necessarily to the firmware check.
+- The firmware error strings (`Firmware file CRC error`,
+  `This firmware is not compatible with Ampero One`) **have no xrefs
+  resolved** by Ghidra (they are built at runtime as CString/resource). The
+  only one that does, `Firmware file type error`, is used by the **message
+  formatter** `FUN_005aed10(obj, code)` with `code` ∈ {−1,−2,−3,−4}.
+- The only caller of that formatter is the **giant dispatcher**
+  `FUN_005ab540` (state machine for communication with the device; flashing
+  is one case of the `switch`). The validation is in there, but it requires
+  manual reading in the Ghidra GUI (a function of ~745 decompiled lines,
+  with many `case`s).
 
-**Desenlace:** la sospecha de CRC32 era falsa; el análisis diferencial
-(V2.1 vs V3.1) encontró la suma de 8 bits y la validación real resultó estar
-en `FUN_00447b80`, fuera del despachador (ver el inicio de esta sección). Se
-llegó a ella porque `=FRMWt` no es una cadena sino la instrucción
-`cmp eax, 0x574D5246` + `je`. El proyecto de Ghidra ya analizado está en
-`work/editor-ghidra/` (reutilizable con `-process -noanalysis`).
+**Outcome:** the CRC32 suspicion was false; the differential analysis
+(V2.1 vs V3.1) found the 8-bit sum, and the real validation turned out to be
+in `FUN_00447b80`, outside the dispatcher (see the start of this section).
+It was found because `=FRMWt` is not a string but the instruction
+`cmp eax, 0x574D5246` + `je`. The already-analyzed Ghidra project is in
+`work/editor-ghidra/` (reusable with `-process -noanalysis`).
 
-## Análisis del Ampero Editor (V1.6.0 para Windows)
+## Analysis of the Ampero Editor (V1.6.0 for Windows)
 
-Instalador NSIS. El ejecutable `Ampero Editor.exe` es un PE32 de 32 bits
-(x86), construido con MFC/MSVC140 y Qt-less (usa MFC + Direct2D). Análisis
-estático; no se ejecutó.
+NSIS installer. The executable `Ampero Editor.exe` is a 32-bit PE32 (x86),
+built with MFC/MSVC140 and without Qt (it uses MFC + Direct2D). Static
+analysis; it was not executed.
 
-### Transporte: USB-MIDI (no HID, no WinUSB)
+### Transport: USB-MIDI (not HID, not WinUSB)
 
-Las únicas DLL de dispositivo que importa son `WINMM.dll`. Usa la API MIDI
-clásica de Windows: `midiInOpen`, `midiOutOpen`, `midiOutLongMsg`,
+The only device DLL it imports is `WINMM.dll`. It uses the classic Windows
+MIDI API: `midiInOpen`, `midiOutOpen`, `midiOutLongMsg`,
 `midiInAddBuffer`, `midiInPrepareHeader`, etc.
 
-**Conclusión:** el editor se comunica con la pedalera **enteramente por
-USB-MIDI mediante SysEx** (`midiOutLongMsg` = envío de mensajes SysEx largos).
-La actualización de firmware también viaja por ese canal. Aunque la One no
-tenga conector MIDI físico, se presenta como dispositivo USB-MIDI de clase.
+**Conclusion:** the editor talks to the pedal **entirely over USB-MIDI using
+SysEx** (`midiOutLongMsg` = sending long SysEx messages). Firmware updates
+also travel over that channel. Although the One has no physical MIDI
+connector, it presents itself as a class-compliant USB-MIDI device.
 
-Implicaciones:
-- El protocolo de actualización se puede **capturar** (monitor MIDI o captura
-  USB) sin desensamblar: observando el SysEx que el editor envía al actualizar.
-- La ingeniería inversa del protocolo SysEx de la Ampero II
-  (`github.com/dtnprt/ampero2-com-re`) es una referencia directa (framing
-  SysEx, LZO, catálogo de comandos).
+Implications:
+- The update protocol can be **captured** (MIDI monitor or USB capture)
+  without disassembling: by watching the SysEx the editor sends when
+  updating.
+- The reverse engineering of the Ampero II SysEx protocol
+  (`github.com/dtnprt/ampero2-com-re`) is a direct reference (SysEx framing,
+  LZO, command catalog).
 
-### Validación del firmware (cadenas del editor)
+### Firmware validation (editor strings)
 
-- `=FRMWt` — no es una cadena: son los bytes de `cmp eax, 0x574D5246`
-  (magic `FRMW`) dentro de `FUN_00447b80`.
-- `Firmware file CRC error - file may be damaged` — el mensaje dice "CRC",
-  pero la comprobación real es la suma de 8 bits del byte `0x0E` (ver
-  Integridad).
+- `=FRMWt` — not a string: these are the bytes of `cmp eax, 0x574D5246`
+  (magic `FRMW`) inside `FUN_00447b80`.
+- `Firmware file CRC error - file may be damaged` — the message says "CRC",
+  but the real check is the 8-bit sum in byte `0x0E` (see Integrity).
 - `Firmware file type error`.
-- `This firmware is not compatible with Ampero One` / `... Ampero` — valida
-  el modelo (código interno **MP80** = Ampero One; cf. `update_firmware_mp80`,
-  `GeneralSettingContent_MP80`).
-- Clases C++ presentes: `FirmwareUpdate`, `UpdateFirmware`,
+- `This firmware is not compatible with Ampero One` / `... Ampero` —
+  validates the model (internal code **MP80** = Ampero One; cf.
+  `update_firmware_mp80`, `GeneralSettingContent_MP80`).
+- C++ classes present: `FirmwareUpdate`, `UpdateFirmware`,
   `UpdateFirmwareContent`.
-- Avisos: `CAUTION: ALL USER PRESETS WILL BE ERASED AFTER FIRMWARE UPDATING`
-  → la actualización borra los presets de usuario.
+- Warnings: `CAUTION: ALL USER PRESETS WILL BE ERASED AFTER FIRMWARE UPDATING`
+  → the update erases user presets.
 
-El algoritmo, la región y los códigos de retorno están en la sección
-Integridad.
+The algorithm, region and return codes are in the Integrity section.
 
-### Recuperación
+### Recovery
 
-Ver `docs/recovery.md`: existe un bootloader con la pantalla "Firmware
-Update / Restore", pero falta confirmar la combinación de botones de la One
-antes de instalar nada modificado.
+See `docs/recovery.md`: there is a bootloader with the "Firmware Update /
+Restore" screen, entered with the 2 + CTRL + MENU/VALUE combination at
+power-up.
 
-## Efecto tipo Whammy
+## Whammy-type effect
 
-- Nombre en el firmware: **Classic PS** (agregado en V2.1, "based on
-  Whammy").
-- Posibles parámetros relacionados: `Hi Pitch`, `Low Pitch`.
-- Estrategia candidata: cuantizar a semitonos el valor de EXP 1 en el código
-  ARM antes de enviarlo al parámetro del DSP.
+- Name in the firmware: **Classic PS** (added in V2.1, "based on Whammy").
+- Possibly related parameters: `Hi Pitch`, `Low Pitch`.
+- Candidate strategy: quantize the EXP 1 value to semitones in the ARM code
+  before sending it to the DSP parameter.

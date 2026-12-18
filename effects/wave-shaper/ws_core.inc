@@ -1,7 +1,7 @@
 ; Wave shaper: código común a FX1 y FX2 (en Sound Clone 5, algoritmo 90).
 ; No se ensambla solo: lo incluyen ws_fx1.asm y ws_fx2.asm, que definen las
 ; direcciones de su casilla (CODE_BASE, PTRS_BASE, DATA_BASE).
-; Diseño: descripcion.md. Modelo de referencia: tools/wave_shaper_model.py;
+; Diseño: description.md. Modelo de referencia: tools/wave_shaper_model.py;
 ; este código sigue su MISMO ORDEN DE OPERACIONES para coincidir bit a bit
 ; en el simulador (pruebas en tools/tests/test_effects.py).
 ;

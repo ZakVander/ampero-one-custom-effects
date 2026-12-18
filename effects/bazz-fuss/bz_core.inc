@@ -2,7 +2,7 @@
 ; ensambla solo: lo incluyen bz_fx1.asm y bz_fx2.asm, que definen las
 ; direcciones de su casilla (CODE_BASE, PTRS_BASE, DATA_BASE, TABLE_BASE) e
 ; incluyen antes bz_data.inc (generado).
-; Diseño: modelo.md. Modelo de referencia: tools/bazz_sharc_model.py
+; Diseño: model.md. Modelo de referencia: tools/bazz_sharc_model.py
 ; (SharcBazz); este código sigue su MISMO ORDEN DE OPERACIONES para
 ; coincidir bit a bit en el simulador (tools/tests/test_bazz_asm.py).
 ;

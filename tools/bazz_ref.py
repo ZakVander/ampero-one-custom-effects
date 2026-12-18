@@ -9,7 +9,7 @@ macromodelo del MPSA13 y guarda:
   ref/ondas.npz             formas de onda a 44.1 kHz (senos y ráfaga)
 
 Es una referencia INFORMATIVA: las ecuaciones del modelo suponen un solo
-transistor equivalente y no se espera que coincidan (ver modelo.md).
+transistor equivalente y no se espera que coincidan (ver model.md).
 
 Necesita ngspice y numpy (correr dentro del contenedor dsp_ubuntu).
 Uso:

@@ -3,7 +3,7 @@
 
 Los efectos propios van en ranuras normales de FX1 y FX2 (Custom Gate,
 Behemoth M, Smart Gate, Basshammer 1 y 2); la huella del firmware probado
-está en firmware/ULTIMA_VERSION.md (test_firmware_version).
+está en firmware/LATEST_VERSION.md (test_firmware_version).
 
 Ejecutar desde la raíz del repo:
   python3 -B -m unittest discover -s tools/tests -v
@@ -75,7 +75,7 @@ class Pedal(unittest.TestCase):
         self.assertEqual(new[patch.CHECKSUM_OFFSET], 0x62)
 
     def test_cmp_encoding(self):
-        # Bytes del desensamblado (docs/idea-contador-pedal.md).
+        # Bytes del desensamblado (docs/pedal-confirm-counter.md).
         self.assertEqual(arm_pedal.cmp_r3(255).hex(), "ff2b")
         self.assertEqual(arm_pedal.cmp_r3(63).hex(), "3f2b")
         self.assertEqual(arm_pedal.cmp_r3(0).hex(), "002b")

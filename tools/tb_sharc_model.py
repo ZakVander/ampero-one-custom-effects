@@ -10,7 +10,7 @@ float64 con exp, log y 1/x exactos (para separar el efecto del redondeo).
 Es el modelo de tiempo real de tb_model.ToneBender (iteraciones fijas de
 Newton con pnjlim: 2 en el lazo de la etapa 1 y 1 en Q3; saturación de la
 etapa 1 explícita), reformulado para float32
-(effects/tone-bender/modelo.md):
+(effects/tone-bender/model.md):
 - Las historias de los capacitores y los nudos que se acumulan se guardan
   como desviación del reposo (en float32, h7 ≈ −9 no puede acumular
   incrementos de 1e-7; una desviación cercana a cero sí).

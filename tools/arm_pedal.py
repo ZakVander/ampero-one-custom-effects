@@ -16,7 +16,7 @@ Contador de confirmación: después del umbral, el valor nuevo solo se acepta
 si el pedal sigue fuera de la zona muerta durante más de N interrupciones
 seguidas ("cmp r3,#0xff" en 0x45BE: N = 255). Mientras tanto la salida se
 congela y luego salta: es el escalón que queda con exp2. Ver
-docs/idea-contador-pedal.md.
+docs/pedal-confirm-counter.md.
 
 Pasa-bajos (set_lowpass): reemplaza la zona muerta y el contador del canal
 1 por polos en cascada (por defecto dos secciones de 2.º orden, ~3.5 Hz) y

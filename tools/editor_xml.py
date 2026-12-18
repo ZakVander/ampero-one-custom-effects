@@ -102,7 +102,7 @@ DESCRIPTION = (
     "a harsher sound")
 # Aviso para los efectos pesados (Bazz Fuss, Fuzz Factory y Tone Bender:
 # cerca de 2000 ciclos por muestra cada uno, de unos 5900 libres con una
-# cadena típica; effects/cpu-load/descripcion.md).
+# cadena típica; effects/cpu-load/description.md).
 HEAVY_NOTE = (
     "\r\n\r\nCaution: this is a heavy effect that uses a large part of the "
     "DSP. Use it with care together with other demanding effects (amps, "

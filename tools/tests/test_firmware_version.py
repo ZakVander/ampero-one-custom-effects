@@ -1,4 +1,4 @@
-"""La huella de firmware/ULTIMA_VERSION.md coincide con lo que genera
+"""La huella de firmware/LATEST_VERSION.md coincide con lo que genera
 build_firmware.py. Necesita el firmware oficial (AMPERO_FW).
 
 Ejecutar desde la raíz del repo:
@@ -19,11 +19,11 @@ import sharc_patch as patch  # noqa: E402
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
     "~/Documentos/Ampero One_firmware_V3.1.bin"))
 VERSION_FILE = os.path.join(os.path.dirname(__file__), "..", "..",
-                            "firmware", "ULTIMA_VERSION.md")
+                            "firmware", "LATEST_VERSION.md")
 
 
 def recorded():
-    """Valores de la tabla "Huella" de ULTIMA_VERSION.md."""
+    """Valores de la tabla "Fingerprint" de LATEST_VERSION.md."""
     with open(VERSION_FILE, encoding="utf-8") as f:
         text = f.read()
 
@@ -34,10 +34,10 @@ def recorded():
             raise AssertionError(f"falta '{label}' en {VERSION_FILE}")
         return m.group(1).strip()
 
-    return {"base": value("SHA-256 de la base"),
-            "sha256": value("SHA-256 del firmware"),
+    return {"base": value("Base SHA-256"),
+            "sha256": value("Firmware SHA-256"),
             "checksum": value("Checksum (byte `0x0E`)"),
-            "size": value("Tamaño")}
+            "size": value("Size")}
 
 
 # La versión probada: los cinco efectos propios (como build_firmware.py
@@ -66,7 +66,7 @@ class LatestVersion(unittest.TestCase):
         with open(FW, "rb") as f:
             got = actual(f.read())
         self.assertEqual(recorded(), got,
-                         "firmware/ULTIMA_VERSION.md no está al día; "
+                         "firmware/LATEST_VERSION.md no está al día; "
                          f"valores actuales: {got}")
 
 

@@ -7,7 +7,7 @@ ensamblador, así que el módulo en el simulador tiene que dar exactamente
 estos valores.
 
 Diferencias con el modelo float64 (bazz_fuss_model), todas medidas en
-tools/bazz_rt_study.py y documentadas en effects/bazz-fuss/modelo.md:
+tools/bazz_rt_study.py y documentadas en effects/bazz-fuss/model.md:
 - Sobremuestreo 16x con cuatro medias bandas en cascada (sharc_halfband).
 - En lugar de Newton, una tabla g(u′, t) -> (i1, V_C) de 5 KB: Hermite en
   u′ = u − β·(t − t_op) con las derivadas exactas y lineal en t. El corte

@@ -1,86 +1,86 @@
-# Flujo de trabajo con Git
+# Git workflow
 
-Nota de referencia para este repo. Convención de ramas y comandos de uso
-diario.
+Reference note for this repository: branch conventions and everyday
+commands.
 
-## Ramas
+## Branches
 
 ```
-main                     versiones estables (probadas en la pedalera)
- └─ develop              integración
-     ├─ feature/fw-analysis    análisis del firmware oficial
-     ├─ feature/whammy-steps   (más adelante) Whammy por semitonos
-     └─ feature/...            una rama por tarea
+main                     stable releases (tested on the pedal)
+ └─ develop              integration
+     ├─ feature/fw-analysis    analysis of the official firmware
+     ├─ feature/whammy-steps   (later) semitone-stepped Whammy
+     └─ feature/...            one branch per task
 ```
 
-- Las ramas de trabajo salen de `develop` y se integran a `develop`.
-- `develop` pasa a `main` solo cuando hay una versión probada.
-- El remoto es `origin` (github.com/ZakVander/ampero-one-custom-effects),
-  por el alias SSH `github-zak`.
+- Work branches start from `develop` and are merged into `develop`.
+- `develop` goes into `main` only when there is a tested release.
+- The remote is `origin` (github.com/ZakVander/ampero-one-custom-effects),
+  through the SSH alias `github-zak`.
 
-## Listar lo hecho
+## Listing what has been done
 
 ```bash
-git log --oneline --graph --all --decorate   # todo, con ramas
-git log --oneline <rama>                      # solo una rama
-git log --oneline develop..feature/fw-analysis  # lo que falta integrar a develop
-git log --stat -3                             # últimos 3 commits con archivos
-git show <hash>                               # contenido de un commit
-git status                                    # estado del árbol de trabajo
-git branch -vv                                # ramas locales y su upstream
+git log --oneline --graph --all --decorate   # everything, with branches
+git log --oneline <branch>                    # a single branch
+git log --oneline develop..feature/fw-analysis  # what is not yet in develop
+git log --stat -3                             # last 3 commits with files
+git show <hash>                               # contents of a commit
+git status                                    # working tree status
+git branch -vv                                # local branches and upstreams
 ```
 
-## Trabajo diario en una feature
+## Daily work on a feature
 
 ```bash
-git switch feature/fw-analysis        # cambiar a la rama
-# ...editar archivos...
-git add <archivos>                    # o: git add -p  (por trozos)
-git commit -m "tipo: descripción"
+git switch feature/fw-analysis        # switch to the branch
+# ...edit files...
+git add <files>                       # or: git add -p  (hunk by hunk)
+git commit -m "type: description"
 ```
 
-Prefijos de commit sugeridos: `docs:`, `feat:`, `fix:`, `refactor:`,
+Suggested commit prefixes: `docs:`, `feat:`, `fix:`, `refactor:`,
 `tools:`, `chore:`.
 
-## Crear una nueva feature
+## Creating a new feature
 
 ```bash
 git switch develop
-git switch -c feature/<nombre> develop
+git switch -c feature/<name> develop
 ```
 
-## Integrar una feature en develop
+## Merging a feature into develop
 
-Antes del merge, actualizar la feature con lo último de develop:
+Before the merge, bring the feature up to date with develop:
 
 ```bash
-git switch feature/<nombre>
-git merge develop            # resolver conflictos si los hay
+git switch feature/<name>
+git merge develop            # resolve conflicts if any
 ```
 
-Luego integrar:
+Then merge it:
 
 ```bash
 git switch develop
-git merge --no-ff feature/<nombre>   # --no-ff conserva el commit de merge
+git merge --no-ff feature/<name>   # --no-ff keeps the merge commit
 ```
 
-## Publicar en el remoto
+## Publishing to the remote
 
-El push lo ejecuta el usuario (ver abajo). Comandos:
+The push is done by the user (see below). Commands:
 
 ```bash
-git push -u origin feature/<nombre>   # primera vez (fija upstream)
-git push                              # siguientes veces
-git push origin develop main          # subir varias ramas
+git push -u origin feature/<name>   # first time (sets upstream)
+git push                            # later pushes
+git push origin develop main        # push several branches
 ```
 
-## Reglas de este proyecto
+## Project rules
 
-- **El remoto lo modifica solo el usuario.** Claude puede hacer commits y
-  merges locales, pero nunca `push`, `push --force`, borrar ramas remotas ni
-  abrir PRs.
-- Los binarios de Hotone (`firmware/original/`, `*.zip`, `*.bin`, `*.dxe`) y
-  los temporales (`work/`) están en `.gitignore` y no se versionan.
-- Atribución en los mensajes de commit: la que indique el entorno en cada
-  momento.
+- **Only the user modifies the remote.** Claude may make local commits and
+  merges, but never `push`, `push --force`, delete remote branches or open
+  PRs, unless the user explicitly asks for it.
+- Hotone binaries (`firmware/original/`, `*.zip`, `*.bin`, `*.dxe`) and
+  temporary files (`work/`) are in `.gitignore` and are not versioned.
+- Attribution in commit messages: whatever the environment specifies at
+  the time.

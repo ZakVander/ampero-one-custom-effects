@@ -115,7 +115,7 @@ class TestReformulation(unittest.TestCase):
         tb_model con las mismas iteraciones (2 en la etapa 1, Q3_ITERS en
         Q3) y la carga fija del Volume sobre el tono. (Con Fuzz al máximo
         y 0.6 a 1 kHz el circuito pasa por un umbral y la diferencia de
-        redondeo de float64 crece hasta ~1e-6: ver modelo.md.)"""
+        redondeo de float64 crece hasta ~1e-6: ver model.md.)"""
         for fuzz, tone, amp, f in ((0.3, 1.0, 0.05, 1000.0),
                                    (1.0, 0.0, 0.6, 196.0),
                                    (0.5, 0.5, 0.3, 330.0)):

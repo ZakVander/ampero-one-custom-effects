@@ -2,7 +2,7 @@
 """Modelo del Tone Bender MK III (float64, Python puro).
 
 Tiene la estructura del modelo de tiempo real (effects/tone-bender/
-modelo.md) y se compara contra ngspice (tools/tb_ref.py):
+model.md) y se compara contra ngspice (tools/tb_ref.py):
 
 - Etapa 1 (Q1+Q2): Q1 lleva casi solo la corriente de R3, así que su
   V_EB es constante (V1); la corriente de Q2 es exponencial en

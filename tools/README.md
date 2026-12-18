@@ -6,6 +6,11 @@ Adapts the Ampero Editor XML files to the Asym Gate and the Wave Shaper
 (names, knobs, help text and image), and, with options, to the Fuzz Factory,
 the Bazz Fuss and the Tone Bender; see `effects/asym-gate/description.md`,
 "Ampero Editor", and `effects/wave-shaper/description.md`.
+It writes the folders `File/` and `Image/` (default `work/editor`) to paste
+into the editor's `Resource/Ampero`. The original XML files come from
+`editor_installer.py`, which reads them from the ZIP downloaded from
+Hotone, the installer `.exe` (an NSIS installer, read with the standard
+library) or an installed editor, and checks their SHA-256.
 
 ## `build_firmware.py`
 

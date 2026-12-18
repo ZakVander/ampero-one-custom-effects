@@ -11,10 +11,13 @@ from XML in its installation folder (Resource/Ampero/):
   same number).
 - Image/<block>/<name>.png: the effect image, looked up by name.
 
-The XML files are not strict XML (there are duplicate attributes), so they
-are not rewritten: the text is changed in place and the format is kept.
-The installation is not modified: a folder with the changed files is
-written, with the same structure, to be copied over Resource/Ampero/.
+The XML files belong to Hotone and are not in the repository: they are
+read from the ZIP downloaded from Hotone, the installer or an installed
+editor (editor_installer.py). They are not strict XML (there are duplicate
+attributes), so they are not rewritten: the text is changed in place and
+the format is kept. Nothing is installed: the output folder gets the two
+folders File/ and Image/, to be pasted into the editor's Resource/Ampero/
+folder.
 
 Each custom effect replaces, in FX1 and FX2, the same effect as in the
 firmware (build_firmware.py): Asym Gate for Custom Gate, Wave Shaper for
@@ -25,9 +28,10 @@ from effects/thumbnails/). Screamood and the Sound Clones stay as they
 come from the factory.
 
 Usage:
-  editor_xml.py <editor Resource/Ampero> -o <output folder>
+  editor_xml.py "Ampero Editor Setup V1.6.0 for Windows....zip"
+  editor_xml.py <installer .exe or Resource/Ampero folder> -o <output folder>
   editor_xml.py ... --no-gate --no-wave-shaper --bazz --fuzz --tone-bender
-  (the same options as the firmware)
+  (the same options as the firmware; output by default in work/editor)
 
 """
 
@@ -44,6 +48,7 @@ from build_firmware import (BZ_DEFAULTS, BZ_EFFECT, BZ_PARAMS, BZ_REPLACES,
                             TB_DEFAULTS, TB_EFFECT, TB_PARAMS, TB_REPLACES,
                             TB_SLOT, WS_EFFECT, WS_PARAMS, WS_REPLACES,
                             WS_SLOT)
+from editor_installer import InstallerError, read_originals
 from wave_shaper_model import DEFAULTS as WS_DEFAULTS
 
 
@@ -78,12 +83,12 @@ BZ_POSITIONS = ((83, 70), (228, 70), (156, 188), (302, 188))
 BZ_KINDS = ("knob", "knob", "switch", "switch")
 FF_POSITIONS = ((83, 70), (228, 70), (373, 70), (156, 188), (302, 188))
 TB_POSITIONS = ((83, 133), (228, 133), (373, 133))  # like Green Drive
-# Custom thumbnails (140 px, like the factory ones), by effect name; if one
-# is missing, the factory image of the Target is copied.
+# Custom thumbnails (140 px, like the factory ones), by effect name.
 THUMBNAILS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
                           "effects", "thumbnails", "140px")
-ALGORITHMS = os.path.join("File", "algorithm.xml")
-DESCRIPTIONS = os.path.join("File", "description_en.xml")
+ALGORITHMS = "File/algorithm.xml"
+DESCRIPTIONS = "File/description_en.xml"
+OUTPUT = os.path.join("work", "editor")
 # In English, like the rest of the editor descriptions.
 DESCRIPTION = (
     "Asym Gate is an asymmetric gate (a custom effect that replaces "
@@ -167,7 +172,7 @@ class Target:
     """An editor effect to change: blocks, old and new names."""
 
     def __init__(self, slots, old_name, old_params, new_name, description,
-                 new_params, knobs=None, defaults=None, image=None):
+                 new_params, knobs=None, defaults=None):
         """knobs: if given, the knobs are replaced by these
         (name, default, (DisplayMin, DisplayMax), (x, y)); otherwise, only
         the names (new_params) and the default values of `defaults`
@@ -177,7 +182,6 @@ class Target:
         self.new_name, self.description = new_name, description
         self.new_params, self.knobs = new_params, knobs
         self.defaults = defaults or {}
-        self.image = image or old_name
 
 
 def _target(slot, replaces, name, description, params, defaults,
@@ -340,51 +344,56 @@ def thumbnail(name):
     return path if os.path.isfile(path) else None
 
 
-def _read(path):
-    with open(path, encoding="utf-8", newline="") as f:
-        return f.read()
-
-
-def _write(path, text):
+def _write(out, rel, text):
+    path = os.path.join(out, *rel.split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(text)
 
 
-def build(resource, out, wave_shaper=True, fuzz=False, bazz=False,
+def build(originals, out, wave_shaper=True, fuzz=False, bazz=False,
           tone_bender=False, gate=True):
-    """Writes the changed files to `out`; returns their paths."""
+    """Writes the changed files to `out` (File/ and Image/); originals:
+    {ALGORITHMS: text, DESCRIPTIONS: text} (editor_installer). Returns the
+    written paths, relative to `out`."""
     targets = tuple(t for t, on in ((GATE, gate), (WAVE_SHAPER, wave_shaper),
                                     (BAZZ, bazz), (FUZZ, fuzz),
                                     (TONE_BENDER, tone_bender)) if on)
-    algorithms = _read(os.path.join(resource, ALGORITHMS))
-    descriptions = _read(os.path.join(resource, DESCRIPTIONS))
+    algorithms, descriptions = originals[ALGORITHMS], originals[DESCRIPTIONS]
     for target in targets:
         algorithms = patch_algorithms(algorithms, target)
         descriptions = patch_descriptions(descriptions, target)
-    written = []
-    for rel, text in ((ALGORITHMS, algorithms),
-                      (DESCRIPTIONS, descriptions)):
-        _write(os.path.join(out, rel), text)
-        written.append(rel)
+    written = [ALGORITHMS, DESCRIPTIONS]
+    _write(out, ALGORITHMS, algorithms)
+    _write(out, DESCRIPTIONS, descriptions)
     for target in targets:
+        src = thumbnail(target.new_name)
+        if src is None:
+            raise EditorError(f"missing thumbnail for {target.new_name}")
         for module, _ in target.slots:
-            # The image is looked up by name: the custom thumbnail or, if
-            # there is none, a copy of the factory one.
-            rel = os.path.join("Image", module, target.new_name + ".png")
-            src = thumbnail(target.new_name) or os.path.join(
-                resource, "Image", module, target.image + ".png")
+            # The editor looks the image up by the effect name.
+            rel = f"Image/{module}/{target.new_name}.png"
             os.makedirs(os.path.join(out, "Image", module), exist_ok=True)
-            shutil.copyfile(src, os.path.join(out, rel))
+            shutil.copyfile(src, os.path.join(out, *rel.split("/")))
             written.append(rel)
     return written
+
+
+INSTRUCTIONS = """
+Done. Paste the folders File and Image from {out}
+into the editor's Resource{sep}Ampero folder, replacing the files (back up
+File{sep}algorithm.xml and File{sep}description_en.xml first). On Windows,
+the editor's folder opens with right-click on its shortcut > Open file
+location; Resource is inside it."""
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("resource", help="the editor's Resource/Ampero folder")
-    ap.add_argument("-o", "--output", required=True)
+    ap.add_argument("editor", help="the ZIP downloaded from Hotone, the "
+                    "installer (.exe) or the editor's Resource/Ampero folder")
+    ap.add_argument("-o", "--output", default=OUTPUT,
+                    help=f"output folder (default {OUTPUT})")
     ap.add_argument("--no-gate", action="store_true",
                     help="without the Asym Gate")
     ap.add_argument("--no-wave-shaper", action="store_true",
@@ -397,12 +406,14 @@ def main():
                     help="also the Tone Bender")
     a = ap.parse_args()
     try:
-        written = build(a.resource, a.output, not a.no_wave_shaper, a.fuzz,
+        originals = read_originals(a.editor)
+        written = build(originals, a.output, not a.no_wave_shaper, a.fuzz,
                         a.bazz, a.tone_bender, not a.no_gate)
-    except (EditorError, OSError) as e:
+    except (EditorError, InstallerError, OSError) as e:
         sys.exit(f"error: {e}")
     for rel in written:
-        print(os.path.join(a.output, rel))
+        print(os.path.join(a.output, *rel.split("/")))
+    print(INSTRUCTIONS.format(out=a.output, sep=os.sep))
 
 
 if __name__ == "__main__":

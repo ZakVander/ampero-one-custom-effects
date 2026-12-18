@@ -1,22 +1,22 @@
-"""Ajuste vectorizado (numpy) del núcleo del modelo híbrido.
+"""Vectorized (numpy) fit of the hybrid model core.
 
-steady_batch es fuzz_hybrid_model.steady_note para B juegos de parámetros a
-la vez (el tiempo sigue siendo secuencial; numpy reparte entre filas). Sin
-ADAA, igual que steady_note; los filtros de salida no corren durante las
-iteraciones de Aitken (su estado se olvida en los periodos de asentamiento).
+steady_batch is fuzz_hybrid_model.steady_note for B parameter sets at once
+(time is still sequential; numpy spreads across rows). Without ADAA, like
+steady_note; the output filters do not run during the Aitken iterations
+(their state is forgotten in the settling periods).
 
-fit_cores ajusta todos los puntos × niveles a la vez, en dos etapas:
-1. exploración: muestreo aleatorio y una estrategia evolutiva (CEM: por
-   trabajo, media y dispersión en el espacio crudo; la media pasa al
-   promedio de la élite de cada población);
-2. refinamiento: búsqueda por coordenadas con la atadura
-   smooth_weight·|x − ancla|², ancla = promedio de los mejores de los
-   vecinos en la grilla (perillas y nivel): así las tablas
-   quedan suaves y se pueden interpolar.
-El costo de las notas es el de la caracterización: RMS, armónicos con piso
-relativo, pares/impares y la fase de H2 (polaridad).
+fit_cores fits all points × levels at once, in two stages:
+1. exploration: random sampling and an evolution strategy (CEM: per job,
+   mean and spread in the raw space; the mean moves to the average of the
+   elite of each population);
+2. refinement: coordinate search with the tie
+   smooth_weight·|x − anchor|², anchor = average of the best of the
+   neighbors in the grid (knobs and level): this way the tables stay
+   smooth and can be interpolated.
+The cost of the notes is that of the characterization: RMS, harmonics with
+a relative floor, even/odd and the phase of H2 (polarity).
 
-Necesita numpy (en el contenedor dsp_ubuntu).
+Needs numpy (in the dsp_ubuntu container).
 """
 
 import numpy as np
@@ -27,7 +27,7 @@ N_RAW = 9
 RAW_SLOTS = {"vp": 1, "vn": 2, "fp": 3, "r": 4, "tc": 5, "td": 6, "fe": 8}
 
 
-# --- Evaluador --------------------------------------------------------------
+# --- Evaluator --------------------------------------------------------------
 
 def _clip(u, vp, vn):
     return np.where(u >= 0.0, vp * np.tanh(u / vp), vn * np.tanh(u / vn))
@@ -45,10 +45,10 @@ def _db(x):
 
 def steady_batch(p, a, a0, a_min, f0=fhm.NOTE_F, n=fhm.STEADY_N,
                  aitken=fhm.STEADY_AITKEN, count=8):
-    """p: dict de arreglos (B,) con b0, vp, vn, fp, r, tc, td, ke, fe;
-    a: amplitud en s; a0: ganancia de pequeña señal (lineal). Devuelve
-    rms_db (B,), harm_db (B, count), even_odd_db (B,) y fase de H2
-    relativa a la fundamental (B,)."""
+    """p: dict of (B,) arrays with b0, vp, vn, fp, r, tc, td, ke, fe;
+    a: amplitude in s; a0: small-signal gain (linear). Returns rms_db (B,),
+    harm_db (B, count), even_odd_db (B,) and the phase of H2 relative to
+    the fundamental (B,)."""
     fs = n * f0
     b0, vp, vn = p["b0"], p["vp"], p["vn"]
     t = np.tanh(b0 / np.where(b0 >= 0.0, vp, vn))
@@ -60,7 +60,7 @@ def steady_batch(p, a, a0, a_min, f0=fhm.NOTE_F, n=fhm.STEADY_N,
     lp_b, lp_a1 = _first_order("lp", p["fp"], fs)
     hp_b, hp_a1 = _first_order("hp", p["fe"], fs)
     sines = np.sin(2.0 * np.pi * np.arange(n) / n)
-    gs = [-g * a * v for v in sines]         # G·(−s): ver Core.run
+    gs = [-g * a * v for v in sines]         # G·(−s): see Core.run
 
     def charge(c, u):
         c = np.where(u > theta, c + kc * (u - theta), c)
@@ -109,10 +109,10 @@ def _metrics(w, n, count):
     return _db(rms), _db(mag), _db(even) - _db(odd), rel2
 
 
-# --- Costo ------------------------------------------------------------------
+# --- Cost -------------------------------------------------------------------
 
 def unpack(x, bounds, b0_max, ke_max):
-    """Parámetros del núcleo (dict de arreglos) desde x crudo (B, 9)."""
+    """Core parameters (dict of arrays) from raw x (B, 9)."""
     p = {}
     for name, slot in RAW_SLOTS.items():
         lo, hi = bounds[name]
@@ -125,8 +125,8 @@ def unpack(x, bounds, b0_max, ke_max):
 
 
 def note_cost(x, job, cfg):
-    """Error de fuzz_hybrid_fit.note_error, vectorizado. job: dict de
-    arreglos por fila (a, a0, a_min y la referencia)."""
+    """Error of fuzz_hybrid_fit.note_error, vectorized. job: dict of
+    arrays per row (a, a0, a_min and the reference)."""
     p = unpack(x, cfg["bounds"], cfg["b0_max"], cfg["ke_max"])
     rms, harm, eo, ph2 = steady_batch(p, job["a"], job["a0"], job["a_min"])
     ref = job["harm"]
@@ -151,9 +151,9 @@ def _parallel_cost(pool, x, job, cfg, chunks):
     return np.concatenate(res)
 
 
-# --- Optimizador ------------------------------------------------------------
+# --- Optimizer --------------------------------------------------------------
 
-START_BATCH = 128      # arranques aleatorios evaluados a la vez (memoria)
+START_BATCH = 128      # random starts evaluated at once (memory)
 
 def _canon(x, low, fp_raw):
     x = x.copy()
@@ -163,12 +163,12 @@ def _canon(x, low, fp_raw):
 
 
 def _anchors(best, near):
-    """Promedio de los mejores del trabajo y de sus vecinos."""
+    """Average of the best of the job and of its neighbors."""
     return np.stack([best[idx].mean(axis=0) for idx in near])
 
 
 def _evaluate(x, job, low, cfg, pool):
-    """Costo de una población x (J, M, 9) por trabajo."""
+    """Cost of a population x (J, M, 9) per job."""
     jn, m = x.shape[:2]
     rep = {k: np.repeat(v, m, axis=0) for k, v in job.items()}
     return _parallel_cost(pool, x.reshape(-1, N_RAW), rep, cfg,
@@ -176,7 +176,7 @@ def _evaluate(x, job, low, cfg, pool):
 
 
 def _explore(job, low, cfg, pool, rng):
-    """Muestreo aleatorio y CEM (sin atadura): el mejor por trabajo."""
+    """Random sampling and CEM (without the tie): the best per job."""
     jn, r = len(low), cfg["random"]
     x = rng.uniform(-4.0, 4.0, (jn, r, N_RAW))
     x[..., 0] = rng.uniform(-2.0, 2.0, (jn, r))
@@ -202,9 +202,9 @@ def _explore(job, low, cfg, pool, rng):
 
 
 def _refine(best, job, low, near, cfg, pool):
-    """Búsqueda por coordenadas (±paso en cada eje; el paso se reduce a la
-    mitad si nada mejora), con la atadura a los vecinos creciendo hasta
-    smooth_weight en la primera mitad."""
+    """Coordinate search (±step on each axis; the step is halved if
+    nothing improves), with the tie to the neighbors growing up to
+    smooth_weight in the first half."""
     jn, steps = len(low), cfg["refine"]
     step = np.full(jn, cfg["step0"])
     dirs = np.concatenate([np.zeros((1, N_RAW)), np.eye(N_RAW),
@@ -221,22 +221,22 @@ def _refine(best, job, low, near, cfg, pool):
         step = np.where(k == 0, np.maximum(0.5 * step, cfg["step_min"]),
                         step)
         if cfg.get("log") and (it + 1) % 20 == 0:
-            print(f"  refinamiento {it + 1}: costo mediano "
+            print(f"  refinement {it + 1}: median cost "
                   f"{np.median(cost[np.arange(jn), k]):.2f}", flush=True)
     return best
 
 
 def fit_cores(job, low, near, cfg, pool, seed=1):
-    """job: dict de arreglos (J,) / (J, 8); low: (J,) bool (nivel más
-    bajo); near: lista de índices vecinos por trabajo (incluido él mismo).
-    Devuelve los vectores crudos (J, 9)."""
+    """job: dict of (J,) / (J, 8) arrays; low: (J,) bool (lowest level);
+    near: list of neighbor indices per job (including itself). Returns
+    the raw vectors (J, 9)."""
     best = _explore(job, low, cfg, pool, np.random.default_rng(seed))
     return _refine(best, job, low, near, cfg, pool)
 
 
 def neighbors(index):
-    """index: lista de tuplas de índices de grilla (perillas y nivel);
-    vecinos a un paso en un solo eje, más él mismo."""
+    """index: list of tuples of grid indices (knobs and level); neighbors
+    one step away on a single axis, plus itself."""
     pos = {v: k for k, v in enumerate(index)}
     out = []
     for idx in index:
@@ -252,7 +252,7 @@ def neighbors(index):
 
 
 def note_job_row(ac, note, a_min):
-    """Fila de job para una nota: lo que note_cost necesita."""
+    """Row of job for a note: what note_cost needs."""
     return {"a": note["amp"] * fhm.analog_shape(fhm.NOTE_F, ac),
             "a0": 10.0 ** (ac["a0_db"] / 20.0), "a_min": a_min,
             "rms": note["rms_db"], "eo": note["even_odd_db"],

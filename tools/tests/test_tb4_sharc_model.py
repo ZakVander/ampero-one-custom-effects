@@ -1,8 +1,8 @@
-"""Pruebas del Tone Bender MK III a 4x (tb4_sharc_model): tablas de Q3 y
-del lazo del emisor contra sus funciones exactas, arranque y robustez, y
-nivel contra la referencia float64 y contra la variante 8x.
+"""Tests of the 4x Tone Bender MK III (tb4_sharc_model): Q3 and emitter
+loop tables against their exact functions, start-up and robustness, and
+level against the float64 reference and against the 8x variant.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest tools.tests.test_tb4_sharc_model -v
 """
 
@@ -43,8 +43,8 @@ def _rms(x):
 
 
 class _Converged:
-    """El circuito de tb_model a 8x con Newton hasta converger, con los
-    filtros y la escala de salida del módulo (float64)."""
+    """The tb_model circuit at 8x with Newton until convergence, with the
+    module's filters and output scale (float64)."""
 
     def __init__(self, params):
         fz, vol, tn = (params[k] / sm.PARAM_MAX
@@ -63,7 +63,7 @@ class _Converged:
 
 
 def _armed(params, exact=False):
-    """Un modelo con las tablas de la base ya armadas para params."""
+    """A model with the base tables already built for params."""
     fx = t4.SharcToneBender4(exact=exact)
     fx.process([0.0] * (t4.BUILD_STEPS // t4.BUILD_FAST + 1), params)
     assert fx.valid
@@ -73,8 +73,8 @@ def _armed(params, exact=False):
 class TestTables(unittest.TestCase):
 
     def test_base_table(self):
-        """b3 de tab_n y tab_s cumple la ecuación de la base,
-        b3 + rth·i(b3) = vth, con error < 1e-4 V entre los nodos."""
+        """b3 of tab_n and tab_s satisfies the base equation,
+        b3 + rth·i(b3) = vth, with error < 1e-4 V between the nodes."""
         for fuzz in (0, 128, 255):
             fx = _armed((128, 255, fuzz), exact=True)
             for tab, rth in ((fx.tab_n, fx.c["q_nom"] + fx.rf3),
@@ -114,8 +114,8 @@ class TestRealtime(unittest.TestCase):
         self.assertTrue(fx.valid)
 
     def test_fuzz_change_keeps_sound(self):
-        """Mover Fuzz rearma las tablas de a un paso por muestra sin
-        callar la salida."""
+        """Moving Fuzz rebuilds the tables one step per sample without
+        muting the output."""
         fx = _armed((128, 255, 255))
         y = fx.process(_sine(330, 0.5, 300), (128, 255, 40))
         self.assertGreater(_rms(y[100:]), 1e-3)
@@ -134,11 +134,11 @@ class TestRealtime(unittest.TestCase):
             self.assertLess(max(abs(v) for v in y), 10.0)
 
     def test_level(self):
-        """Nivel contra el circuito resuelto (tb_model a 8x con Newton
-        hasta converger): ±1 dB en todos los casos. Contra la variante 8x
-        del firmware (una iteración de Q3 por paso), ±0.5 dB con señal
-        suave; con ataques fuertes y brillantes esa variante queda hasta
-        unos 3.5 dB arriba del circuito resuelto, y el 4x no la sigue."""
+        """Level against the solved circuit (tb_model at 8x with Newton
+        until convergence): ±1 dB in every case. Against the firmware's 8x
+        variant (one Q3 iteration per step), ±0.5 dB with a soft signal;
+        with hard, bright attacks that variant ends up to about 3.5 dB above
+        the solved circuit, and the 4x does not follow it."""
         n = int(0.04 * FS)
         tail = slice(n // 4, None)
         soft = ((82.4, 0.05, (0, 255, 255)), (329.6, 0.05, (128, 255, 255)),

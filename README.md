@@ -41,7 +41,7 @@ Clone slots, is left as shipped.
 
 | Effect | What it does | Replaces | Build option | Documentation |
 |---|---|---|---|---|
-| **Asym Gate** | Asymmetric noise gate: separate thresholds for the positive and negative half of the wave, with an *Octave up* switch (full-wave rectification) and an *Aggressive* switch | Custom Gate | default | `effects/gate-asimetrico/description.md` |
+| **Asym Gate** | Asymmetric noise gate: separate thresholds for the positive and negative half of the wave, with an *Octave up* switch (full-wave rectification) and an *Aggressive* switch | Custom Gate | default | `effects/asym-gate/description.md` |
 | **Wave Shaper** | Waveshaping distortion: a degree-4 curve through 5 adjustable points, plus Gain and a pre-filter | Behemoth M | default | `effects/wave-shaper/description.md` |
 | **Bazz Fuss** | Circuit model of the classic single-transistor DIY fuzz, with switches for the collector resistor and the transistor (MPSA13 / 2N3904) | Smart Gate | `--bazz` | `effects/bazz-fuss/model.md` |
 | **Fuzz Factory** | Five-knob germanium fuzz with gating, compression and self-oscillation (hybrid model fitted to a SPICE simulation) | Basshammer 1 | `--fuzz` | `effects/fuzz-factory/description.md` |
@@ -125,9 +125,8 @@ sha256sum work/patched/ampero_cfw.bin   # compare with firmware/LATEST_VERSION.m
 
 Without options you get the pedal change, the Asym Gate and the Wave
 Shaper; `--bazz`, `--fuzz` and `--tone-bender` add the other three effects.
-`--sin-pedal`, `--sin-gate` and `--sin-wave-shaper` leave out the default
-modifications (the command-line options are in Spanish: *sin* means
-*without*). `python3 -B tools/build_firmware.py -h` lists the rest,
+`--no-pedal`, `--no-gate` and `--no-wave-shaper` leave out the default
+modifications. `python3 -B tools/build_firmware.py -h` lists the rest,
 including experimental pedal variants.
 
 ### Adapt the Ampero Editor
@@ -170,7 +169,7 @@ The existing effects follow the same workflow, and each step has tests:
    modules: two entry points (`init`, `process`), parameters as integers
    0-255, a buffer of `(x0, x1)` float pairs where `x0` is what you hear,
    and write the result to both positions. `effects/passthrough/`,
-   `effects/gain/` and `effects/gate-asimetrico/` are good starting points;
+   `effects/gain/` and `effects/asym-gate/` are good starting points;
    `effects/common/` has shared filters.
 4. **Bit-exact check** in the simulator (`tools/sharc_sim.py`): the module
    must produce exactly the same output as the model, including irregular
@@ -194,14 +193,14 @@ cycles per sample if the effect should coexist with a normal chain.
 docs/                 research notes and design documents (see the index below)
 effects/              SHARC modules, one folder per effect
   common/             shared assembly (filters, half-band stages)
-  gate-asimetrico/    Asym Gate
+  asym-gate/    Asym Gate
   wave-shaper/        Wave Shaper
   bazz-fuss/          Bazz Fuss (+ spice/ reference)
   fuzz-factory/       Fuzz Factory (+ spice/ reference)
   tone-bender-4x/     Tone Bender installed by the firmware
   tone-bender/        8x reference implementation (+ spice/ reference)
   passthrough/, gain/, pair-probe/, cpu-load/   test modules
-  miniaturas/         effect thumbnails for the editor (140 and 280 px)
+  thumbnails/         effect thumbnails for the editor (140 and 280 px)
 firmware/             LATEST_VERSION.md (fingerprint of the tested build);
                       original/ holds the official binaries locally, unversioned
 tools/                Python tools (see tools/README.md)
@@ -238,7 +237,7 @@ regenerate that data.
 Tests that need Hotone files are skipped when the files are not found:
 
 - the official firmware, from the `AMPERO_FW` environment variable (default
-  `~/Documentos/Ampero One_firmware_V3.1.bin`);
+  `~/Documents/Ampero One_firmware_V3.1.bin`);
 - the editor's `Resource/Ampero` folder, from `AMPERO_EDITOR` (default
   `work/editor/nsis/Resource/Ampero`).
 
@@ -270,8 +269,6 @@ Tests that need Hotone files are skipped when the files are not found:
   `effects/fuzz-factory/description.md` and `effects/fuzz-factory/NOTES.md`.
 - The low-pass filter for the expression pedal (`--pedal-lpf`) is still
   experimental (`docs/pedal-lpf.md`).
-- The documentation is in English; code comments, docstrings and
-  command-line help are still mostly in Spanish.
 
 ## Contributing
 

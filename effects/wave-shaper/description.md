@@ -25,7 +25,7 @@ x[n] → Pre-LP → × Gain → p(u) → clip to [−1, 1] → × 1/√Gain → 
 
 - **Pre-LP** and **DC HPF**: the same as the asymmetric gate's (2nd-order
   Butterworth from 1 to 20 kHz on a logarithmic scale, and a DC blocker at
-  10 Hz; see `effects/gate-asimetrico/description.md`). The code is the same
+  10 Hz; see `effects/asym-gate/description.md`). The code is the same
   (`effects/common/`) and so is the coefficient table.
 - **Gain**: input gain before the polynomial. A guitar has peaks of 0.1 to
   0.3: without gain only the central part of the curve would be used.

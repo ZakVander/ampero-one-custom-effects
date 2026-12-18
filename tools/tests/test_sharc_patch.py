@@ -1,7 +1,7 @@
-"""Pruebas del parche del firmware (capa 4, sharc_patch). Necesitan el
-firmware (AMPERO_FW, por defecto ~/Documentos/Ampero One_firmware_V3.1.bin).
+"""Tests of the firmware patch (layer 4, sharc_patch). They need the
+firmware (AMPERO_FW, default ~/Documents/Ampero One_firmware_V3.1.bin).
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -19,13 +19,13 @@ from sharc_encode import AsmError  # noqa: E402
 from test_sharc_ldr import MINIMAL  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 FX1, SCREAMOOD = 0, 33
 
 
 def setUpModule():
     if not os.path.exists(FW):
-        raise unittest.SkipTest("firmware no disponible")
+        raise unittest.SkipTest("firmware not available")
     global fw
     with open(FW, "rb") as f:
         fw = f.read()
@@ -48,8 +48,8 @@ class Checksum(unittest.TestCase):
 
 
 class LibrarySum(unittest.TestCase):
-    """La primera palabra de la biblioteca es la suma de 32 bits de sus
-    bytes; si no coincide, el DSP no arranca."""
+    """The first word of the library is the 32-bit sum of its bytes; if
+    it does not match, the DSP does not boot."""
 
     def test_original_word_is_the_sum(self):
         start, _ = sd.library_span(fw)
@@ -57,14 +57,14 @@ class LibrarySum(unittest.TestCase):
         self.assertEqual(sd.library_sum(fw), 0x0E5DEAD7)
 
     def test_detects_module_change_without_new_sum(self):
-        # Lo que pasó con el primer passthrough.bin: módulo cambiado y
-        # checksum del archivo correcto, pero la suma de la biblioteca vieja.
+        # What happened with the first passthrough.bin: module changed and
+        # correct file checksum, but the old library sum.
         start, _ = sd.module_table(fw)[FX1][SCREAMOOD]
         bad = bytearray(fw)
         bad[start + 0x100] ^= 1
         bad[patch.CHECKSUM_OFFSET] = patch.checksum(bad)
         problems = " ".join(patch.check_firmware(bytes(bad)))
-        self.assertIn("biblioteca", problems)
+        self.assertIn("library", problems)
         self.assertNotIn("checksum", problems)
 
     def test_patched_firmware_has_new_sum(self):
@@ -108,20 +108,20 @@ class Replace(unittest.TestCase):
 
     def test_too_large_image_is_rejected(self):
         _, size = sd.module_table(fw)[FX1][SCREAMOOD]
-        with self.assertRaisesRegex(AsmError, "no cabe"):
+        with self.assertRaisesRegex(AsmError, "does not fit"):
             patch.replace_module(fw, FX1, SCREAMOOD, bytes(size + 4))
 
     def test_invalid_input_firmware_is_rejected(self):
         bad = bytearray(fw)
         bad[patch.CHECKSUM_OFFSET] ^= 0xFF
-        with self.assertRaisesRegex(AsmError, "inválido"):
+        with self.assertRaisesRegex(AsmError, "invalid"):
             patch.replace_module(bytes(bad), FX1, SCREAMOOD, b"")
 
 
 
 class MergeSlots(unittest.TestCase):
-    """Sound Clone 4 (89) ocupa también el lugar de Sound Clone 3 (88), que
-    pasa a usar los bytes de Sound Clone 2 (87)."""
+    """Sound Clone 4 (89) also takes Sound Clone 3's space (88), which
+    starts using Sound Clone 2's bytes (87)."""
 
     def test_merge(self):
         new = patch.merge_slots(fw, "FX1", 89)
@@ -149,7 +149,7 @@ class MergeSlots(unittest.TestCase):
         self.assertEqual(sd.module_table(new)[FX1][89][1], len(big))
 
     def test_donor_when_previous_changed(self):
-        # Si 87 ya no es el módulo de Sound Clone, 88 toma los bytes de 86.
+        # If 87 is no longer the Sound Clone module, 88 takes 86's bytes.
         start, size = sd.module_table(fw)[FX1][87]
         other = patch.replace_module(fw, FX1, 87, bytes(size))
         new = patch.merge_slots(other, "FX1", 89)

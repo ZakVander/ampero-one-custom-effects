@@ -1,5 +1,5 @@
-* Respuesta a una nota (196 Hz) sin oscilacion (Stab = 0), perillas a la mitad
-.include modelos.lib
+* Response to a note (196 Hz) without oscillation (Stab = 0), knobs at noon
+.include models.lib
 .include fuzz_factory.cir
 VG gtr 0 SIN(0 {amp} 196)
 .param amp=0.1

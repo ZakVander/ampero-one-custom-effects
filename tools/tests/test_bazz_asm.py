@@ -1,8 +1,8 @@
-"""Pruebas del Bazz Fuss ensamblado (effects/bazz-fuss/, fase 4) en el
-simulador: coincide bit a bit con bazz_sharc_model.SharcBazz (la
-especificación) y M12, ciclos por muestra.
+"""Tests of the assembled Bazz Fuss (effects/bazz-fuss/, phase 4) in the
+simulator: it matches bazz_sharc_model.SharcBazz (the specification) bit
+for bit, and M12, cycles per sample.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest tools.tests.test_bazz_asm -v
 """
 
@@ -22,8 +22,8 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 BZ_DIR = os.path.join(ROOT, "effects", "bazz-fuss")
 DATA = os.path.join(BZ_DIR, "bz_data.inc")
 BUF, PARAMS, FLAG = 0xD0000, 0xD1000, 0xD2000
-CYCLES_MAX = 2000              # M12, ciclos por muestra (estimados)
-JUMP_CYCLES = 2                # ciclos extra de un salto sin (DB)
+CYCLES_MAX = 2000              # M12, cycles per sample (estimated)
+JUMP_CYCLES = 2                # extra cycles of a jump without (DB)
 f32 = sm.f32
 
 _CACHE = {}
@@ -44,7 +44,7 @@ def program(slot=1):
 
 
 class Module:
-    """El módulo en el simulador, con el contrato del programa base."""
+    """The module in the simulator, with the base program's contract."""
 
     def __init__(self, slot=1):
         self.prog = program(slot)
@@ -70,8 +70,8 @@ class Module:
 
 
 def warm(slot=1, params=(0, 0)):
-    """Módulo y especificación después de la primera copia (la zona de
-    trabajo arranca vacía): un bloque de silencio que la completa."""
+    """Module and specification after the first copy (the work area starts
+    empty): a block of silence that fills it."""
     mod = Module(slot)
     ref = sm.SharcBazz(tables=tables(), loaded=False)
     pairs = -(-ref.nrows * 2 // sm.ROWS_PER_PAIR)
@@ -91,23 +91,23 @@ class Data(unittest.TestCase):
         with open(DATA, encoding="utf-8") as f:
             self.assertEqual(f.read(), sm.asm_data(sm.SharcBazz(
                 tables=tables())),
-                             "regenerar con bazz_sharc_model.py --data")
+                             "regenerate with bazz_sharc_model.py --data")
 
     def test_step_assumptions(self):
-        """bz_step.inc supone NT = 2 y filas de 16 palabras (corrimiento
-        de 4); el de la celda sale de CELL_SHIFT en bz_data.inc."""
+        """bz_step.inc assumes NT = 2 and 16-word rows (shift of 4); the
+        cell shift comes from CELL_SHIFT in bz_data.inc."""
         self.assertEqual((sm.NT, sm.ROW_WORDS), (2, 16))
 
     def test_filter_assumptions(self):
-        """bz_core.inc supone 29, 6, 4 y 4 pares (etapas 0 a 3) y retardo
-        central = pares − 1 en las etapas 1 a 3."""
+        """bz_core.inc assumes 29, 6, 4 and 4 pairs (stages 0 to 3) and
+        center delay = pairs − 1 in stages 1 to 3."""
         phases = [hb.halfband_phases(t, 1.0) for t in sm.STAGES]
         self.assertEqual([len(c) for c, _, _ in phases], [29, 6, 4, 4])
         self.assertEqual([lag for _, _, lag in phases[1:]], [5, 3, 3])
 
 
 class ModuleExact(unittest.TestCase):
-    """El módulo ensamblado da exactamente lo que SharcBazz.process."""
+    """The assembled module gives exactly what SharcBazz.process gives."""
 
     def test_sequence(self):
         mod, ref = warm()
@@ -124,15 +124,15 @@ class ModuleExact(unittest.TestCase):
             self.assertEqual(y1, want)
 
     def test_long_note(self):
-        """Más muestras que la historia circular de la etapa 0 (58), con
-        bloques de distinto largo y la ganancia al máximo."""
+        """More samples than the circular history of stage 0 (58), with
+        blocks of different lengths and the gain at maximum."""
         mod, ref = warm()
         start = 0
         for n in (32, 17, 32, 9):
             xs = note(n, 0.8, f0=196.0, start=start)
             start += n
             self.assertEqual(mod.process(xs, [255, 230])[0],
-                             ref.process(xs, [255, 230]), f"desde {start}")
+                             ref.process(xs, [255, 230]), f"from {start}")
 
     def test_disabled_leaves_buffer_and_reenable_resets(self):
         mod, ref = warm(2)
@@ -147,12 +147,11 @@ class ModuleExact(unittest.TestCase):
 
 
 class Switches(unittest.TestCase):
-    """Interruptores: silencio mientras se calculan las filas de la posición
-    nueva desde la SDRAM y después el circuito nuevo, bit a bit con
-    SharcBazz."""
+    """Switches: silence while the rows of the new position are computed
+    from SDRAM and then the new circuit, bit for bit with SharcBazz."""
 
     def test_first_block_copies(self):
-        """La zona de trabajo arranca vacía: silencio hasta completarla."""
+        """The work area starts empty: silence until it is filled."""
         mod = Module()
         ref = sm.SharcBazz(tables=tables(), loaded=False)
         start = 0
@@ -160,7 +159,7 @@ class Switches(unittest.TestCase):
             xs = note(n, 0.6, start=start)
             start += n
             self.assertEqual(mod.process(xs, [200, 255])[0],
-                             ref.process(xs, [200, 255]), f"desde {start}")
+                             ref.process(xs, [200, 255]), f"from {start}")
 
     def test_switch_sequence(self):
         mod, ref = warm(2)
@@ -177,13 +176,13 @@ class Switches(unittest.TestCase):
             want = ref.process(xs, params)
             muted += n and all(v == 0.0 for v in want)
             self.assertEqual(mod.process(xs, params)[0], want,
-                             f"desde {start} {params}")
+                             f"from {start} {params}")
         self.assertGreaterEqual(muted, 4)
         self.assertTrue(any(ref.process(note(8, 0.6), [255, 200, 0, 0])))
 
     def test_rows_reach_working_area(self):
-        """Después de copiar, la zona de trabajo (kconst y filas) es la de
-        la posición pedida, en FX1 y FX2."""
+        """After copying, the work area (kconst and rows) is the one of the
+        requested position, in FX1 and FX2."""
         fx = sm.SharcBazz(tables=tables())
         for slot in (1, 2):
             for pos, params in ((3, [0, 255, 1, 1]),
@@ -196,7 +195,7 @@ class Switches(unittest.TestCase):
                 want = [sim.float_to_bits(v) if isinstance(v, float) else
                         v & 0xFFFFFFFF for v in sm.kconst_words(fx, pos)]
                 got = [m.read(sym["KCONST"] + k) for k in range(len(want))]
-                self.assertEqual(got, want, f"FX{slot} posición {pos}")
+                self.assertEqual(got, want, f"FX{slot} position {pos}")
                 t = fx.tables[pos]
                 for label, side in (("ROWS_POS", 1), ("ROWS_NEG", -1)):
                     rows = [sim.float_to_bits(c) for row in t.sides[side]
@@ -206,8 +205,8 @@ class Switches(unittest.TestCase):
 
 
 class Cost(unittest.TestCase):
-    """M12: ciclos por muestra estimados (instrucciones más saltos sin
-    (DB)) en régimen."""
+    """M12: estimated cycles per sample (instructions plus jumps without
+    (DB)) in steady state."""
 
     def test_m12(self):
         mod, _ = warm()
@@ -225,7 +224,7 @@ class Cost(unittest.TestCase):
         before = m.steps
         mod.process(note(n, 0.5), [200, 255])
         cycles = (m.steps - before + JUMP_CYCLES * stats["jumps"]) / n
-        print(f"\nM12: {cycles:.0f} ciclos por muestra (estimados)")
+        print(f"\nM12: {cycles:.0f} cycles per sample (estimated)")
         self.assertLessEqual(cycles, CYCLES_MAX)
 
 

@@ -1,58 +1,58 @@
 #!/usr/bin/env python3
-"""Modelo híbrido del Fuzz Factory (plan B, fase B1), en float64.
+"""Hybrid model of the Fuzz Factory (plan B, phase B1), in float64.
 
-No resuelve el circuito: lo imita con bloques simples cuyos parámetros salen
-de la caracterización en ngspice (fuzz_char.py) y los ajusta
-fuzz_hybrid_fit.py. Por muestra, a la tasa interna fs·os:
+It does not solve the circuit: it imitates it with simple blocks whose
+parameters come from the ngspice characterization (fuzz_char.py) and are
+fitted by fuzz_hybrid_fit.py. Per sample, at the internal rate fs·os:
 
-    s   = pre(x)                          dos pasa-altos (fl1, fl2) y dos
-                                          pasa-bajos (fh1, fh2) de 1.er
-                                          orden
-    env += ka·(|s| − env) si |s| > env, si no kr·(|s| − env)
-    u   = b0 − G·s − c                    c: carga del acople de 100 nF
-    c  += kc·(u − θ) si u > θ;  c −= kd·c sujeción de la base de Q2: el
-                                          capacitor se carga mientras la
-                                          unión conduce (τc) y se descarga
-                                          más lento (τd)
-    w   = clip(u) − clip(b0)              Vp·tanh(u/Vp) si u ≥ 0,
-                                          si no Vn·tanh(u/Vn); sin el punto
-                                          de reposo, el silencio da 0 con
-                                          cualquier perilla
+    s   = pre(x)                          two 1st-order high-passes (fl1,
+                                          fl2) and two low-passes (fh1,
+                                          fh2)
+    env += ka·(|s| − env) if |s| > env, otherwise kr·(|s| − env)
+    u   = b0 − G·s − c                    c: charge of the 100 nF coupling
+    c  += kc·(u − θ) if u > θ;  c −= kd·c clamp of the Q2 base: the
+                                          capacitor charges while the
+                                          junction conducts (τc) and
+                                          discharges more slowly (τd)
+    w   = clip(u) − clip(b0)              Vp·tanh(u/Vp) if u ≥ 0,
+                                          otherwise Vn·tanh(u/Vn); without
+                                          the rest point, silence gives 0
+                                          with any knob setting
     y   = vol · (dc(−lp1(w) − ke·hp1(w)) + osc)
-                                          pasa-bajos (fp), flancos (ke, fe),
-                                          bloqueo de continua (DC_HZ) y el
-                                          oscilador de Stab (Oscillator)
+                                          low-pass (fp), edges (ke, fe), DC
+                                          blocking (DC_HZ) and the Stab
+                                          oscillator (Oscillator)
 
-G = A0 / clip'(b0): así la ganancia de pequeña señal es la del circuito
-(respuesta AC de ngspice, A0 = ganancia de la banda pasante). Con b0 muy
-adentro de la saturación (hasta B0_MAX·V) el núcleo tiene un umbral: casi
-no pasa la pequeña señal y una nota fuerte satura (Comp a la derecha).
-El umbral de la sujeción es θ = b0 + r·G·max(a, a_min), con a la amplitud
-de la nota en s: así la sujeción escala con la nota (el pulso se angosta
-cuando la nota crece, como en el circuito) y no actúa por debajo de a_min
-(la pequeña señal sigue siendo lineal). El núcleo opera sobre −s y la
-salida se invierte: la sujeción carga con los picos negativos de s, el lado
-que da la polaridad de ngspice (el reflejado da los mismos armónicos con la
-fase de H2 invertida); fijar el lado evita soluciones gemelas en la tabla.
+G = A0 / clip'(b0): this way the small-signal gain is the circuit's
+(ngspice AC response, A0 = passband gain). With b0 deep in saturation (up
+to B0_MAX·V) the core has a threshold: the small signal barely passes and
+a strong note saturates (Comp fully clockwise). The clamp threshold is
+θ = b0 + r·G·max(a, a_min), with a the amplitude of the note in s: this
+way the clamp scales with the note (the pulse narrows as the note grows,
+like in the circuit) and does not act below a_min (the small signal stays
+linear). The core operates on −s and the output is inverted: the clamp
+charges with the negative peaks of s, the side that gives ngspice's
+polarity (the mirrored one gives the same harmonics with the phase of H2
+inverted); fixing the side avoids twin solutions in the table.
 
-El oscilador de Stab es aparte (sin señal el circuito oscila según las
-perillas): un pulso de banda limitada (polyBLEP) a la tasa interna, con
-frecuencia, ciclo de trabajo y Vpp de tablas sobre Stab × Gate × Comp ×
-Drive (la oscilación de ngspice, "osc"). Por ahora se suma a la salida sin
-interactuar con la nota.
+The Stab oscillator is separate (without a signal the circuit oscillates
+depending on the knobs): a band-limited pulse (polyBLEP) at the internal
+rate, with frequency, duty cycle and Vpp from tables over Stab × Gate ×
+Comp × Drive (the ngspice oscillation, "osc"). For now it is added to the
+output without interacting with the note.
 
-Tablas (ref/hibrido.json), con una grilla por perilla ("grids"):
-  AC_PARAMS   sobre Gate × Comp × Drive
-  CORE_PARAMS sobre Gate × Comp × Drive × nivel
-El nivel es la amplitud equivalente de una nota de NOTE_F a la entrada,
-level = env / (C·|pre(NOTE_F)|), con C el valor fijo de la envolvente para
-una senoide de amplitud 1 (steady_env); se interpola en escala logarítmica
-y se recorta a los niveles medidos.
+Tables (ref/hybrid.json), with one grid per knob ("grids"):
+  AC_PARAMS   over Gate × Comp × Drive
+  CORE_PARAMS over Gate × Comp × Drive × level
+The level is the equivalent amplitude of a NOTE_F note at the input,
+level = env / (C·|pre(NOTE_F)|), with C the fixed value of the envelope
+for a sine of amplitude 1 (steady_env); it is interpolated on a
+logarithmic scale and clipped to the measured levels.
 
-Los parámetros del núcleo se recalculan cada BLOCK muestras (a fs); las
-perillas se suavizan por bloques (KNOB_TAU). El sobremuestreo usa semibandas
-FIR de fase lineal. Stab no se modela todavía (el oscilador va después):
-equivale a Stab = 0.
+The core parameters are recomputed every BLOCK samples (at fs); the knobs
+are smoothed per block (KNOB_TAU). The oversampling uses linear-phase FIR
+half-band filters. Stab is not modeled yet (the oscillator comes later):
+it is equivalent to Stab = 0.
 """
 
 import bisect
@@ -63,34 +63,34 @@ import os
 import fuzz_char as fc
 import fuzz_factory_model as ffm
 
-PARAMS_PATH = os.path.join(ffm.SPICE_DIR, "ref", "hibrido.json")
+PARAMS_PATH = os.path.join(ffm.SPICE_DIR, "ref", "hybrid.json")
 AC_PARAMS = ("fl1", "fl2", "fh1", "fh2", "a0_db")
 CORE_PARAMS = ("b0", "vp", "vn", "fp", "r", "tc", "td", "ke", "fe")
 LOG_PARAMS = ("fl1", "fl2", "fh1", "fh2", "vp", "vn", "fp", "r", "tc", "td",
               "fe")
-NOTE_F = 200.0             # Hz, la nota de la caracterización
+NOTE_F = 200.0             # Hz, the characterization note
 DC_HZ = 5.0
-BLOCK = 32                 # muestras (a fs) entre recálculos de parámetros
-KNOB_TAU = 0.02            # s, suavizado de las perillas
-LEVEL_TAU = 0.005          # s, dos polos: suavizado del nivel que leen los
-                           # parámetros:
-                           # quita la ondulación de la envolvente (2·f0)
-                           # antes de muestrearla por bloque (si no, se
-                           # pliega y modula la nota)
-C_MARGIN = 1.05           # margen de la cota de la sujeción (Core.bound)
-B0_MAX = 10.0              # |b0/V| máximo (umbral de Comp a la derecha)
-OSC_FADE = (0.4, 0.5)      # oscilación: fracción de esquinas oscilantes de
-                           # la celda en la que pasa de 0 a amplitud plena
-LOCK_P = 4.0               # enganche: caída de la ganancia bajo l_rel
-LOCK_HOLD = 0.03           # V, nivel de entrada con el que el núcleo ve la
-                           # nota enganchada (fuzz saturado; 20-50 mV dan
-                           # lo mismo contra ngspice)
-HALFBAND_TAPS = 47         # etapas internas del sobremuestreo (Blackman)
-OUTER_TAPS = 111           # etapa junto a fs (Kaiser): pasa hasta 20 kHz y
-OUTER_BETA = 7.86          # rechaza ~80 dB desde fs − 20 kHz (H8)
+BLOCK = 32                 # samples (at fs) between parameter recomputations
+KNOB_TAU = 0.02            # s, knob smoothing
+LEVEL_TAU = 0.005          # s, two poles: smoothing of the level read by
+                           # the parameters:
+                           # it removes the envelope ripple (2·f0) before
+                           # sampling it per block (otherwise it folds and
+                           # modulates the note)
+C_MARGIN = 1.05           # margin of the clamp bound (Core.bound)
+B0_MAX = 10.0              # maximum |b0/V| (Comp fully clockwise threshold)
+OSC_FADE = (0.4, 0.5)      # oscillation: fraction of oscillating corners of
+                           # the cell where it goes from 0 to full amplitude
+LOCK_P = 4.0               # lock: gain drop below l_rel
+LOCK_HOLD = 0.03           # V, input level at which the core sees the
+                           # locked note (saturated fuzz; 20-50 mV give the
+                           # same against ngspice)
+HALFBAND_TAPS = 47         # internal oversampling stages (Blackman)
+OUTER_TAPS = 111           # stage next to fs (Kaiser): passes up to 20 kHz and
+OUTER_BETA = 7.86          # rejects ~80 dB from fs − 20 kHz (H8)
 
 
-# --- Bloques ----------------------------------------------------------------
+# --- Blocks -----------------------------------------------------------------
 
 def clip(u, vp, vn):
     return vp * math.tanh(u / vp) if u >= 0.0 else vn * math.tanh(u / vn)
@@ -102,7 +102,7 @@ def _logcosh(x):
 
 
 def clip_integral(u, vp, vn):
-    """Antiderivada de clip (0 en u = 0): V²·ln cosh(u/V) de cada lado."""
+    """Antiderivative of clip (0 at u = 0): V²·ln cosh(u/V) on each side."""
     v = vp if u >= 0.0 else vn
     return v * v * _logcosh(u / v)
 
@@ -113,7 +113,7 @@ def clip_slope(u, vp, vn):
 
 
 def first_order(kind, fc, fs):
-    """Sección de 1.er orden bilineal precompensada: (b0, b1, a1)."""
+    """Prewarped bilinear 1st-order section: (b0, b1, a1)."""
     k = math.tan(math.pi * min(fc, 0.45 * fs) / fs)
     a1 = (k - 1.0) / (k + 1.0)
     if kind == "lp":
@@ -122,8 +122,8 @@ def first_order(kind, fc, fs):
 
 
 def pair_coefs(kind, f1, f2, fs):
-    """Biquad (b0, b1, b2, a1, a2) = producto de dos secciones de 1.er
-    orden del mismo tipo ("lp" o "hp"), en f1 y f2."""
+    """Biquad (b0, b1, b2, a1, a2) = product of two 1st-order sections of
+    the same kind ("lp" or "hp"), at f1 and f2."""
     b0, b1, a1 = first_order(kind, f1, fs)
     c0, c1, d1 = first_order(kind, f2, fs)
     return (b0 * c0, b0 * c1 + b1 * c0, b1 * c1, a1 + d1, a1 * d1)
@@ -139,21 +139,21 @@ def biquad_mag(c, f, fs):
 
 
 def lp1_coefs(fc, fs):
-    """Pasa-bajos de 1.er orden bilineal (precompensado): (b, a1)."""
+    """Bilinear 1st-order low-pass (prewarped): (b, a1)."""
     b0, _, a1 = first_order("lp", fc, fs)
     return b0, a1
 
 
 def analog_shape(f, p):
-    """|pre(f)| analógico (ganancia 1 en la banda pasante); p con fl1, fl2,
-    fh1 y fh2."""
+    """Analog |pre(f)| (gain 1 in the passband); p with fl1, fl2, fh1 and
+    fh2."""
     s = 1j * f
     h = (s / (s + p["fl1"])) * (s / (s + p["fl2"]))
     return abs(h / ((1.0 + s / p["fh1"]) * (1.0 + s / p["fh2"])))
 
 
 class Biquad:
-    """Biquad en forma directa II transpuesta."""
+    """Biquad in transposed direct form II."""
 
     def __init__(self):
         self.c = (1.0, 0.0, 0.0, 0.0, 0.0)
@@ -176,8 +176,8 @@ def _bessel_i0(x):
 
 
 def halfband_taps(n=HALFBAND_TAPS, beta=None):
-    """Semibanda de fase lineal (sinc con ventana de Blackman, o de Kaiser
-    con ese beta), suma 1."""
+    """Linear-phase half-band filter (sinc with a Blackman window, or a
+    Kaiser window with that beta), sum 1."""
     mid = (n - 1) // 2
     h = []
     for k in range(n):
@@ -205,8 +205,9 @@ class Fir:
 
 
 def steady_env(r, ratio):
-    """Valor fijo de la envolvente para una forma r periódica: el que anula
-    el avance medio, con ataque ratio veces más rápido que la descarga."""
+    """Fixed value of the envelope for a periodic shape r: the one that
+    cancels the mean advance, with an attack ratio times faster than the
+    release."""
     r = sorted(r)
     prefix = [0.0]
     for v in r:
@@ -222,15 +223,15 @@ def steady_env(r, ratio):
 
 
 def sine_env(ratio, n=1024):
-    """C: valor fijo de la envolvente para |sin| de amplitud 1."""
+    """C: fixed value of the envelope for |sin| of amplitude 1."""
     return steady_env([abs(math.sin(2 * math.pi * k / n)) for k in range(n)],
                       ratio)
 
 
 class Core:
-    """Núcleo por muestra (a la tasa interna fs): sujeción, recorte y
-    filtros de salida. Lo usan FuzzHybrid y steady_note (una sola
-    implementación)."""
+    """Per-sample core (at the internal rate fs): clamp, clipping and
+    output filters. Used by FuzzHybrid and steady_note (a single
+    implementation)."""
 
     def __init__(self, fs, adaa=False):
         self.fs, self.adaa = fs, adaa
@@ -238,7 +239,7 @@ class Core:
         self.u1, self.f1 = 0.0, 0.0
 
     def set(self, p, g, a):
-        """p: parámetros del núcleo; g: G; a: amplitud de la nota en s."""
+        """p: core parameters; g: G; a: amplitude of the note in s."""
         fs = self.fs
         self.g, self.b0, self.vp, self.vn = g, p["b0"], p["vp"], p["vn"]
         self.rest = clip(p["b0"], p["vp"], p["vn"])
@@ -251,18 +252,18 @@ class Core:
         self.f1 = clip_integral(self.u1, self.vp, self.vn)
 
     def bound(self, amp):
-        """Acota la carga a la que sostiene la señal con los parámetros
-        actuales: c ≤ b0 + C_MARGIN·G·amp − θ (amp: amplitud de s). Sin
-        esto, al empezar una nota el nivel medido va atrasado, G (la del
-        nivel bajo) es mucho mayor, la sujeción se sobrecarga y la salida
-        queda en silencio hasta que se descarga (0.1 a 0.3 s). En régimen
-        permanente no actúa (c ≈ b0 + G·amp − θ)."""
+        """Bounds the charge to the one that sustains the signal with the
+        current parameters: c ≤ b0 + C_MARGIN·G·amp − θ (amp: amplitude of
+        s). Without this, when a note starts the measured level lags, G (the
+        one of the low level) is much larger, the clamp overcharges and the
+        output stays silent until it discharges (0.1 to 0.3 s). In steady
+        state it does not act (c ≈ b0 + G·amp − θ)."""
         top = self.b0 + C_MARGIN * self.g * amp - self.theta
         self.c = min(self.c, max(top, 0.0))
 
     def _clip(self, u):
-        """clip(u), o con ADAA de 1.er orden: el promedio de clip entre la
-        muestra anterior y esta, (F(u) − F(u1)) / (u − u1)."""
+        """clip(u), or with 1st-order ADAA: the mean of clip between the
+        previous sample and this one, (F(u) − F(u1)) / (u − u1)."""
         if not self.adaa:
             return clip(u, self.vp, self.vn)
         f = clip_integral(u, self.vp, self.vn)
@@ -275,10 +276,10 @@ class Core:
         return w
 
     def run(self, s):
-        """La sujeción carga con los picos negativos de s: el núcleo opera
-        sobre −s y la salida se invierte de vuelta (y = −núcleo(−s)). Ese
-        lado es el que da la polaridad de ngspice (fase de H2 ≈ 180° en
-        señal fuerte); el otro da la forma de onda en espejo."""
+        """The clamp charges with the negative peaks of s: the core operates
+        on −s and the output is inverted back (y = −core(−s)). That side is
+        the one that gives ngspice's polarity (phase of H2 ≈ 180° with a
+        strong signal); the other one gives the mirrored waveform."""
         u = self.b0 - self.g * s - self.c
         if u > self.theta:
             self.c += self.kc * (u - self.theta)
@@ -290,7 +291,7 @@ class Core:
         return -(self.lp + self.ke * self.hp)
 
 
-# --- Tablas -----------------------------------------------------------------
+# --- Tables -----------------------------------------------------------------
 
 def load_params(path=PARAMS_PATH):
     with open(path, encoding="ascii") as f:
@@ -304,7 +305,7 @@ def _bracket(grid, v):
 
 
 def _interp(table, idx, log):
-    """Interpolación multilineal de una tabla anidada; idx = [(k, t)]."""
+    """Multilinear interpolation of a nested table; idx = [(k, t)]."""
     acc = 0.0
     for corner in range(1 << len(idx)):
         w, cell = 1.0, table
@@ -318,14 +319,14 @@ def _interp(table, idx, log):
 
 
 def interp_ac(params, key):
-    """key = (Gate, Comp, Drive, Stab), como las grillas de las tablas."""
+    """key = (Gate, Comp, Drive, Stab), like the grids of the tables."""
     idx = [_bracket(g, v) for g, v in zip(params["grids"], key)]
     return {n: _interp(params["ac"][n], idx, n in LOG_PARAMS)
             for n in AC_PARAMS}
 
 
 def interp_core(params, key, level):
-    """Parámetros del núcleo; el nivel se interpola en escala logarítmica."""
+    """Core parameters; the level is interpolated on a logarithmic scale."""
     levels = [math.log(v) for v in params["levels"]]
     idx = [_bracket(g, v) for g, v in zip(params["grids"], key)]
     idx.append(_bracket(levels, math.log(max(level, 1e-12))))
@@ -337,7 +338,7 @@ def interp_core(params, key, level):
 
 
 def point_params(params, key, level):
-    """AC + núcleo del nivel + a_min: todo lo que usa steady_note; key =
+    """AC + core of the level + a_min: everything steady_note uses; key =
     (Gate, Comp, Drive, Stab)."""
     p = dict(interp_ac(params, key), **interp_core(params, key, level))
     p["a_min"] = params["levels"][0] * analog_shape(NOTE_F, p)
@@ -350,7 +351,7 @@ def small_gain(p):
 
 
 def volume_gain(params, vol):
-    """Volume: interpolación lineal en amplitud de la tabla medida."""
+    """Volume: linear interpolation in amplitude of the measured table."""
     grid, gains = params["grid"], [10.0 ** (g / 20.0)
                                    for g in params["volume_db"]]
     k, t = _bracket(grid, vol)
@@ -358,7 +359,7 @@ def volume_gain(params, vol):
 
 
 def _blep(t, dt):
-    """Corrección polyBLEP de un escalón unitario (fase t en [0, 1))."""
+    """polyBLEP correction of a unit step (phase t in [0, 1))."""
     if t < dt:
         t /= dt
         return t + t - t * t - 1.0
@@ -369,8 +370,8 @@ def _blep(t, dt):
 
 
 class Oscillator:
-    """Pulso sin continua de banda limitada (polyBLEP): Vpp, frecuencia y
-    ciclo de trabajo (fracción del periodo en el nivel alto)."""
+    """Band-limited pulse without DC (polyBLEP): Vpp, frequency and duty
+    cycle (fraction of the period at the high level)."""
 
     def __init__(self, fs):
         self.fs, self.phase = fs, 0.0
@@ -391,15 +392,15 @@ class Oscillator:
 
 
 def interp_osc(params, stab, gate, comp, drive):
-    """(Vpp, frecuencia, ciclo de trabajo) del oscilador: interpolación
-    entre las esquinas de la celda que oscilan (log f, Vpp en dB); la
-    amplitud pasa de 0 a plena según la fracción de esquinas que oscilan
-    (OSC_FADE) y baja linealmente a 0 entre el primer Stab de la grilla y
-    Stab = 0 (que nunca oscila)."""
+    """(Vpp, frequency, duty cycle) of the oscillator: interpolation
+    between the oscillating corners of the cell (log f, Vpp in dB); the
+    amplitude goes from 0 to full depending on the fraction of oscillating
+    corners (OSC_FADE) and drops linearly to 0 between the first Stab of
+    the grid and Stab = 0 (which never oscillates)."""
     t = params["osc"]
     idx = [_bracket(g, v) for g, v in zip(t["grids"],
                                           (stab, gate, comp, drive))]
-    acc = [0.0, 0.0, 0.0, 0.0]          # peso, log f, dB, ciclo
+    acc = [0.0, 0.0, 0.0, 0.0]          # weight, log f, dB, duty
     for corner in range(16):
         w, key = 1.0, []
         for axis, (k, frac) in enumerate(idx):
@@ -421,12 +422,12 @@ def interp_osc(params, stab, gate, comp, drive):
 
 
 def interp_lock(params, stab, gate, comp, drive):
-    """(l_hold, l_rel) del enganche (lock_gain) o None si la tabla no
-    está. La tabla guarda log(l_rel) cuantizado a `bits` entre log_lo y
-    log(LOCK_HOLD) (el tope = sin enganche, ganancia 1); se interpola en
-    log sobre Stab × Gate × Comp × Drive. Entre el primer Stab de la tabla
-    y Stab = 0 (que nunca oscila) va en log hasta LOCK_HOLD, como la
-    amplitud del oscilador."""
+    """(l_hold, l_rel) of the lock (lock_gain) or None if the table is not
+    there. The table stores log(l_rel) quantized to `bits` between log_lo
+    and log(LOCK_HOLD) (the top = no lock, gain 1); it is interpolated in
+    log over Stab × Gate × Comp × Drive. Between the first Stab of the
+    table and Stab = 0 (which never oscillates) it goes in log up to
+    LOCK_HOLD, like the oscillator amplitude."""
     t = params.get("lock")
     if t is None:
         return None
@@ -442,18 +443,18 @@ def interp_lock(params, stab, gate, comp, drive):
     return LOCK_HOLD, LOCK_HOLD * math.exp(min(rel, 0.0))
 
 def osc_gate(params, level):
-    """La nota apaga la oscilación (ngspice: osc_note): ganancia
-    1/sqrt(1 + (level/L0)^(2p)) con L0 y p globales."""
+    """The note turns off the oscillation (ngspice: osc_note): gain
+    1/sqrt(1 + (level/L0)^(2p)) with global L0 and p."""
     t = params["osc"]
     return 1.0 / math.sqrt(1.0 + (level / t["gate_l0"]) ** (2.0 * t["gate_p"]))
 
 
 def lock_gain(level, lock):
-    """Ganancia de entrada al núcleo con la oscilación enganchada a la nota
-    (ngspice: osc_lock): entre l_rel y l_hold el núcleo ve la nota como si
-    tuviera l_hold (la sostiene al nivel del fuzz); bajo l_rel la ganancia
-    cae con LOCK_P y la oscilación se suelta. lock = (l_hold, l_rel) o
-    None (sin enganche)."""
+    """Input gain to the core with the oscillation locked to the note
+    (ngspice: osc_lock): between l_rel and l_hold the core sees the note as
+    if it had l_hold (it sustains it at the fuzz level); below l_rel the
+    gain drops with LOCK_P and the oscillation lets go. lock = (l_hold,
+    l_rel) or None (no lock)."""
     if lock is None or level >= lock[0]:
         return 1.0
     l_hold, l_rel = lock
@@ -462,7 +463,7 @@ def lock_gain(level, lock):
     return max(1.0, l_hold / l_rel * (level / l_rel) ** LOCK_P)
 
 
-# --- Modelo por muestra -----------------------------------------------------
+# --- Per-sample model -------------------------------------------------------
 
 DEFAULT_KNOBS = {"gate_r": 0.5, "comp_r": 0.5, "drive_x": 0.5, "vol_x": 1.0,
                  "stab_r": 0.0}
@@ -470,12 +471,12 @@ KNOB_NAMES = tuple(DEFAULT_KNOBS)
 
 
 class FuzzHybrid:
-    """Modelo híbrido por muestra; knobs como en fuzz_factory.cir (0..1)."""
+    """Per-sample hybrid model; knobs as in fuzz_factory.cir (0..1)."""
 
     def __init__(self, fs, knobs=None, params=None, os_factor=2, adaa=False,
-                 lock="tabla"):
-        """lock: "tabla" (interp_lock), None (sin enganche) o un par
-        (l_hold, l_rel) fijo (pruebas)."""
+                 lock="table"):
+        """lock: "table" (interp_lock), None (no lock) or a fixed pair
+        (l_hold, l_rel) (tests)."""
         self.params = params or load_params()
         self.lock_mode, self.lock, self.g_in = lock, None, 1.0
         self.fs, self.os = fs, os_factor
@@ -491,8 +492,8 @@ class FuzzHybrid:
         self.kr = 1.0 - math.exp(-1.0 / (tau_r * fsi))
         self.c_sine = sine_env(tau_r / tau_a)
         stages = int(round(math.log2(os_factor)))
-        # la etapa junto a fs (la primera al subir, la última al bajar)
-        # necesita la transición angosta; las internas, no
+        # the stage next to fs (the first going up, the last going down)
+        # needs the narrow transition; the internal ones do not
         inner = halfband_taps()
         outer = halfband_taps(OUTER_TAPS, OUTER_BETA)
         self.ups = [Fir(outer if k == 0 else inner) for k in range(stages)]
@@ -511,8 +512,8 @@ class FuzzHybrid:
             self._update_knobs()
 
     def small_signal_db(self, f):
-        """Respuesta de pequeña señal (dB) en f: A0·pre·salida·vol, con los
-        parámetros actuales (el nivel más bajo si no hay señal)."""
+        """Small-signal response (dB) at f: A0·pre·output·vol, with the
+        current parameters (the lowest level if there is no signal)."""
         fsi = self.fs * self.os
         h = (10.0 ** (self.p["a0_db"] / 20.0) * self.vol *
              biquad_mag(self.pre[0].c, f, fsi) *
@@ -533,7 +534,7 @@ class FuzzHybrid:
                                    k["comp_r"], k["drive_x"])
         self.lock = (interp_lock(self.params, k["stab_r"], k["gate_r"],
                                  k["comp_r"], k["drive_x"])
-                     if self.lock_mode == "tabla" else self.lock_mode)
+                     if self.lock_mode == "table" else self.lock_mode)
         self._update_core()
 
     def _key(self):
@@ -590,7 +591,7 @@ class FuzzHybrid:
         return [self.step(x) for x in xs]
 
 
-# --- Nota en régimen permanente (para el ajuste) ----------------------------
+# --- Steady-state note (for the fit) ----------------------------------------
 
 _TABLES = {}
 
@@ -604,20 +605,20 @@ def _tables(n, count):
     return _TABLES[(n, count)]
 
 
-STEADY_N = 441            # puntos por periodo: 88.2 kHz con NOTE_F = 200
-STEADY_AITKEN = 4         # iteraciones de Aitken sobre la carga c
-STEADY_SETTLE = 2         # periodos extra antes del que se mide
+STEADY_N = 441            # points per period: 88.2 kHz with NOTE_F = 200
+STEADY_AITKEN = 4         # Aitken iterations on the charge c
+STEADY_SETTLE = 2         # extra periods before the measured one
 
 
 def steady_note(p, amp, f0=NOTE_F, n=STEADY_N, aitken=STEADY_AITKEN,
                 count=8):
-    """Una nota senoidal con los parámetros p fijos (p = AC + núcleo del
-    nivel de la nota + a_min), por el mismo Core que el modelo por muestra,
-    en régimen permanente: la carga c al final de cada periodo converge a
-    un punto fijo, que se acelera con Aitken (partiendo del equilibrio con
-    sujeción ideal, pico en θ); luego STEADY_SETTLE periodos y se mide el
-    siguiente (sin el bloqueo de continua). Devuelve las métricas de
-    fuzz_char.coef_metrics (las mismas que mide la caracterización)."""
+    """A sine note with the parameters p fixed (p = AC + core of the note's
+    level + a_min), through the same Core as the per-sample model, in
+    steady state: the charge c at the end of each period converges to a
+    fixed point, accelerated with Aitken (starting from the equilibrium
+    with an ideal clamp, peak at θ); then STEADY_SETTLE periods and the
+    next one is measured (without the DC blocking). Returns the metrics of
+    fuzz_char.coef_metrics (the same ones the characterization measures)."""
     a = amp * analog_shape(f0, p)
     core = Core(n * f0)
     core.set(p, small_gain(p), a)
@@ -651,7 +652,7 @@ def steady_note(p, amp, f0=NOTE_F, n=STEADY_N, aitken=STEADY_AITKEN,
 
 
 def out_mag(p, fs, f):
-    """|lp1(fp) + ke·hp1(fe)| digital en f (la etapa de salida)."""
+    """Digital |lp1(fp) + ke·hp1(fe)| at f (the output stage)."""
     z = _z(f, fs)
     lb, la = lp1_coefs(p["fp"], fs)
     hb, _, ha = first_order("hp", p["fe"], fs)

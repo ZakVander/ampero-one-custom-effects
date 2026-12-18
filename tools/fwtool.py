@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Herramienta para el firmware de la Ampero One (formato FRMW).
+"""Tool for the Ampero One firmware (FRMW format).
 
-Uso:
+Usage:
   fwtool.py info     <firmware.bin>
   fwtool.py checksum <firmware.bin> [--fix]
-  fwtool.py extract  <firmware.bin> <directorio_salida>
+  fwtool.py extract  <firmware.bin> <output_directory>
 
-Ver docs/firmware-format.md y docs/arm-analysis.md.
+See docs/firmware-format.md and docs/arm-analysis.md.
 """
 import struct
 import sys
 from pathlib import Path
 
-HDR_SIZE = 0x30          # el tamaño (0x04) y la suma cubren desde aquí
-CHECKSUM_OFF = 0x0E      # suma de 8 bits de file[0x30:0x30+size]
+HDR_SIZE = 0x30          # the size (0x04) and the sum cover from here on
+CHECKSUM_OFF = 0x0E      # 8-bit sum of file[0x30:0x30+size]
 NUM_SECTIONS = 4
 SECTION_NAMES = ("arm", "sharc", "models", "presets")
 
@@ -23,7 +23,7 @@ def u32(buf, off):
 
 
 def sections(fw):
-    """Devuelve [(nombre, offset_absoluto, tamaño)] según la tabla en 0x30."""
+    """Returns [(name, absolute_offset, size)] from the table at 0x30."""
     out = []
     for i in range(NUM_SECTIONS):
         rel, size = struct.unpack_from("<II", fw, HDR_SIZE + 8 * i)
@@ -37,30 +37,30 @@ def compute_checksum(fw):
 
 
 def cmd_info(fw):
-    assert fw[:4] == b"FRMW", "magic incorrecto"
-    print(f"tamaño archivo : {len(fw):#x}")
-    print(f"tamaño (0x04)  : {u32(fw, 0x04):#x}")
-    print(f"versión        : {fw[0x0B]}.{fw[0x0A]}")
-    print(f"modelo         : {fw[0x10:0x20].rstrip(bytes(1)).decode()}")
+    assert fw[:4] == b"FRMW", "wrong magic"
+    print(f"file size      : {len(fw):#x}")
+    print(f"size (0x04)    : {u32(fw, 0x04):#x}")
+    print(f"version        : {fw[0x0B]}.{fw[0x0A]}")
+    print(f"model          : {fw[0x10:0x20].rstrip(bytes(1)).decode()}")
     print(f"checksum 0x0E  : {fw[CHECKSUM_OFF]:#04x} "
-          f"(calculado {compute_checksum(fw):#04x})")
+          f"(computed {compute_checksum(fw):#04x})")
     for name, off, size in sections(fw):
-        print(f"  {name:8s} {off:#010x} tamaño {size:#x}")
+        print(f"  {name:8s} {off:#010x} size {size:#x}")
 
 
 def cmd_checksum(path, fw, fix):
     calc = compute_checksum(fw)
-    print(f"guardado {fw[CHECKSUM_OFF]:#04x}, calculado {calc:#04x}")
+    print(f"stored {fw[CHECKSUM_OFF]:#04x}, computed {calc:#04x}")
     if fix and fw[CHECKSUM_OFF] != calc:
         fw = bytearray(fw)
         fw[CHECKSUM_OFF] = calc
         Path(path).write_bytes(fw)
-        print("corregido")
+        print("fixed")
     return 0 if fw[CHECKSUM_OFF] == calc else 1
 
 
 def armlink_decompress(src, pos, size):
-    """Descompresor LZ de armlink (rutina 0x43C del arranque)."""
+    """armlink LZ decompressor (boot routine 0x43C)."""
     out = bytearray()
     while len(out) < size:
         b = src[pos]; pos += 1
@@ -80,14 +80,14 @@ def armlink_decompress(src, pos, size):
     return bytes(out[:size]), pos
 
 
-# Rutinas de __scatterload en la V3.1 (bloque 1). Pueden cambiar entre
-# versiones: si no coinciden, revisar el arranque en Ghidra.
+# __scatterload routines in V3.1 (block 1). They may change between
+# versions: if they do not match, check the boot code in Ghidra.
 SCATTER_COPY, SCATTER_DECOMPRESS = 0x498, 0x43C
 BLOB2_BASE = 0x80000000
 
 
 def find_region_table(blob1):
-    """__main en 0x400 guarda la tabla como desplazamientos relativos."""
+    """__main at 0x400 stores the table as relative offsets."""
     start = (u32(blob1, 0x434) + 0x434) & 0xFFFFFFFF
     end = (u32(blob1, 0x438) + 0x434) & 0xFFFFFFFF
     return [struct.unpack_from("<4I", blob1, t) for t in range(start, end, 16)]
@@ -103,8 +103,8 @@ def cmd_extract(fw, outdir):
     blob2 = sec[0x1C + w2:0x1C + w2 + w4]
     (out / "blob1_0x0.bin").write_bytes(blob1)
     (out / f"blob2_{BLOB2_BASE:#x}.bin").write_bytes(blob2)
-    print(f"bloque 1: {len(blob1):#x} bytes en 0x0")
-    print(f"bloque 2: {len(blob2):#x} bytes en {BLOB2_BASE:#x}")
+    print(f"block 1: {len(blob1):#x} bytes at 0x0")
+    print(f"block 2: {len(blob2):#x} bytes at {BLOB2_BASE:#x}")
     for src, dst, n, fn in find_region_table(blob1):
         if fn not in (SCATTER_COPY, SCATTER_DECOMPRESS) or src == dst:
             continue
@@ -115,8 +115,8 @@ def cmd_extract(fw, outdir):
             data, end = armlink_decompress(blob2, pos, n)
         name = f"ram_{dst:#010x}.bin"
         (out / name).write_bytes(data)
-        kind = "copia" if fn == SCATTER_COPY else "descomprimido"
-        print(f"{name}: {n:#x} bytes ({kind}, origen {src:#x}.."
+        kind = "copy" if fn == SCATTER_COPY else "decompressed"
+        print(f"{name}: {n:#x} bytes ({kind}, source {src:#x}.."
               f"{BLOB2_BASE + end:#x})")
 
 

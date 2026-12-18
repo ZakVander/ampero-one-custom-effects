@@ -1,6 +1,6 @@
-* Frecuencia de la autooscilacion segun Drive y Gate (Stab = 0.8, Comp = 0.5).
-* f se cuenta en 4 periodos; solo tiene sentido si vpp > 10 mV.
-.include modelos.lib
+* Self-oscillation frequency depending on Drive and Gate (Stab = 0.8, Comp = 0.5).
+* f is counted over 4 periods; it only makes sense if vpp > 10 mV.
+.include models.lib
 .include fuzz_factory.cir
 VG gtr 0 PULSE(0 1m 1m 10u 10u 100u 1)
 .control

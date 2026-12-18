@@ -36,7 +36,7 @@ alternative").
 
 ## Test variants
 
-Variants built with `tools/build_firmware.py --pedal-contador N` (complete
+Variants built with `tools/build_firmware.py --pedal-counter N` (complete
 firmware: gate, exp2 and the counter; `arm_pedal.set_confirm_count`):
 
 | File | Counter | Checksum |

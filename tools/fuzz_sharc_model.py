@@ -1,31 +1,32 @@
 #!/usr/bin/env python3
-"""Modelo de referencia float32 del Fuzz Factory para el SHARC (plan B, B2).
+"""float32 reference model of the Fuzz Factory for the SHARC (plan B, B2).
 
-Reproduce el modelo híbrido (fuzz_hybrid_model.FuzzHybrid, float64) tal
-como lo ejecutará el módulo ensamblado: cada operación de float se redondea
-a float32 (sharc_sim.sharc_float) en el MISMO ORDEN que el ensamblador, así
-que el módulo, en el simulador, tiene que dar exactamente estos valores
-(B3). Cada línea de cómputo de este archivo es una instrucción del SHARC.
+Reproduces the hybrid model (fuzz_hybrid_model.FuzzHybrid, float64) as the
+assembled module will run it: each float operation is rounded to float32
+(sharc_sim.sharc_float) in the SAME ORDER as the assembly, so the module,
+in the simulator, has to give exactly these values (B3). Each compute line
+of this file is one SHARC instruction.
 
-Diferencias con el modelo float64, todas para que quepa y corra en el
-módulo (27 KB en total, código y tablas):
-- Tablas compactas (COMPACT) de 8 bits por valor, cuatro por palabra, con
-  escala y desplazamiento por campo; todo lo logarítmico se guarda en log2.
-- fp, fe y ke no dependen del nivel (medido: casi no cambian el error).
-- La normalización del nivel (1/(C·|pre(200 Hz)|)) se interpola de la tabla
-  en vez de calcularse de las frecuencias.
-- tanh y su integral (ADAA) salen de una tabla de tanh lineal por tramos y
-  su integral exacta (cuadrática por tramos); en el cálculo por bloque, de
-  exp2. log2, exp2, 1/x, 1/raíz(x) y tan son aproximaciones con
-  polinomios y trucos de bits, sin RECIPS ni tablas del SHARC.
-- Los filtros de entrada son cuatro secciones de 1.er orden en cascada (en
-  float32 son más estables que un biquad con polos cerca de 1).
-- Sobremuestreo 4x con semibandas polifásicas (las mismas que el modelo).
+Differences from the float64 model, all so that it fits and runs in the
+module (27 KB in total, code and tables):
+- Compact tables (COMPACT) of 8 bits per value, four per word, with a
+  scale and offset per field; everything logarithmic is stored in log2.
+- fp, fe and ke do not depend on the level (measured: they barely change
+  the error).
+- The level normalization (1/(C·|pre(200 Hz)|)) is interpolated from the
+  table instead of computed from the frequencies.
+- tanh and its integral (ADAA) come from a piecewise-linear tanh table and
+  its exact integral (piecewise quadratic); in the per-block computation,
+  from exp2. log2, exp2, 1/x, 1/sqrt(x) and tan are approximations with
+  polynomials and bit tricks, without RECIPS or SHARC tables.
+- The input filters are four cascaded 1st-order sections (in float32 they
+  are more stable than a biquad with poles near 1).
+- 4x oversampling with polyphase half-band filters (the same as the model).
 
-Contrato (el del gate, effects/gate-asimetrico/): process(buffer, params)
-con el buffer en pares (x0, x1); lee x0 y escribe la salida en los dos.
-params: 5 enteros de 0 a 255 en el orden de PARAM_NAMES; internamente
-las perillas van en el orden (vol, drive, gate, comp, stab_r).
+Contract (the gate's, effects/asym-gate/): process(buffer, params) with
+the buffer in (x0, x1) pairs; it reads x0 and writes the output to both.
+params: 5 integers from 0 to 255 in PARAM_NAMES order; internally the
+knobs go in the order (vol, drive, gate, comp, stab_r).
 """
 
 import math
@@ -42,11 +43,11 @@ OS = 4
 FSI = FS * OS
 BLOCK = fhm.BLOCK
 PARAM_MAX = 255
-# Orden de params: el de las perillas de Sound Clone (Gain, VOL, Bass,
-# Middle, Treble), donde se instala el efecto.
+# Order of params: that of the Sound Clone knobs (Gain, VOL, Bass, Middle,
+# Treble), where the effect is installed.
 PARAM_NAMES = ("drive", "volume", "gate", "comp", "stab")
 
-# Tablas compactas: subconjunto de las grillas del ajuste (hibrido.json).
+# Compact tables: subset of the fitting grids (hybrid.json).
 COMPACT = {"gate": (0.0, 0.05, 0.1, 0.3, 0.5, 1.0),
            "comp": (0.0, 0.05, 0.1, 0.3, 0.5, 1.0),
            "drive": (0.0, 0.5, 1.0),
@@ -54,15 +55,15 @@ COMPACT = {"gate": (0.0, 0.05, 0.1, 0.3, 0.5, 1.0),
 KNOB_FIELDS = ("lfl1", "lfl2", "lfh1", "lfh2", "la0", "lnorm", "lfp", "lfe",
                "ke")
 LEVEL_FIELDS = ("b0", "lvp", "lvn", "lr", "ltc", "ltd")
-FF_BYTES = 48               # bytes por registro (los 45 campos + relleno)
-LOCK_WORD = 11              # palabra del registro con la tabla del enganche
+FF_BYTES = 48               # bytes per record (the 45 fields + padding)
+LOCK_WORD = 11              # record word holding the lock table
 OSC_COMPACT = ((0.02, 0.1, 0.3, 0.75, 1.0), (0.0, 0.05, 0.18, 0.5, 1.0),
                (0.0, 0.05, 0.18, 0.5, 1.0), (0.0, 0.5, 0.7, 0.9, 1.0))
 OSC_FIELDS = ("lvpp", "lf", "duty")
-CLIP_H = 1.0 / 32.0         # paso de la tabla de tanh
-CLIP_N = 192                # tramos: cubre x en [0, 6]
-ADAA_EPS = 1e-3             # |du| relativo debajo del cual se usa el punto
-                            # medio (en float32 la diferencia se cancela)
+CLIP_H = 1.0 / 32.0         # tanh table step
+CLIP_N = 192                # segments: covers x in [0, 6]
+ADAA_EPS = 1e-3             # relative |du| below which the midpoint is
+                            # used (in float32 the difference cancels)
 LOG2E = 1.0 / math.log(2.0)
 
 
@@ -79,17 +80,17 @@ def _signed(v):
     return v - (1 << 32) if v & 0x80000000 else v
 
 
-# --- Polinomios (ajustados en float64, guardados en float32) ---------------
+# --- Polynomials (fitted in float64, stored in float32) --------------------
 
 def _lsq_poly(fn, lo, hi, degree, n=2000, fixed0=None):
-    """Mínimos cuadrados de grado degree en [lo, hi]; con fixed0, el
-    término constante queda fijo (y el polinomio se ajusta a fn − fixed0)."""
+    """Least squares of degree `degree` on [lo, hi]; with fixed0, the
+    constant term stays fixed (and the polynomial is fitted to fn − fixed0)."""
     xs = [lo + (hi - lo) * (k + 0.5) / n for k in range(n)]
     first = 0 if fixed0 is None else 1
     pw = list(range(first, degree + 1))
     a = [[sum(x ** (i + j) for x in xs) for j in pw] for i in pw]
     b = [sum((fn(x) - (fixed0 or 0.0)) * x ** i for x in xs) for i in pw]
-    for c in range(len(pw)):                  # Gauss con pivote parcial
+    for c in range(len(pw)):                  # Gauss with partial pivoting
         p = max(range(c, len(pw)), key=lambda r: abs(a[r][c]))
         a[c], a[p], b[c], b[p] = a[p], a[c], b[p], b[c]
         for r in range(c + 1, len(pw)):
@@ -118,10 +119,10 @@ def _horner(coefs, t):
     return p
 
 
-# --- Funciones con operaciones del SHARC -----------------------------------
+# --- Functions with SHARC operations ---------------------------------------
 
 def log2f(x):
-    """log2 de x > 0 normal: exponente + polinomio de la mantisa."""
+    """log2 of a normal x > 0: exponent + polynomial of the mantissa."""
     b = bits(x)
     e = f32(float(((b >> 23) & 0xFF) - 127))
     m = from_bits((b & 0x7FFFFF) | 0x3F800000)
@@ -130,11 +131,11 @@ def log2f(x):
 
 
 def _round_even(y):
-    return int(round(y))            # FIX del SHARC (al par más cercano)
+    return int(round(y))            # SHARC FIX (to nearest even)
 
 
 def exp2f(y):
-    """2^y con y recortado a [−125, 126]: 2^n por suma al exponente."""
+    """2^y with y clipped to [−125, 126]: 2^n by adding to the exponent."""
     y = min(max(y, -125.0), 126.0)
     n = _round_even(y)
     f = f32(y - f32(float(n)))
@@ -143,7 +144,7 @@ def exp2f(y):
 
 
 def recipf(x):
-    """1/x para x > 0: semilla con la constante mágica y 3 de Newton."""
+    """1/x for x > 0: seed with the magic constant and 3 Newton steps."""
     y = from_bits(0x7EF311C3 - bits(x))
     for _ in range(3):
         e = f32(x * y)
@@ -153,7 +154,7 @@ def recipf(x):
 
 
 def rsqrtf(x):
-    """1/raíz(x) para x ≥ 1: semilla mágica y 3 de Newton."""
+    """1/sqrt(x) for x ≥ 1: magic seed and 3 Newton steps."""
     y = from_bits(0x5F3759DF - (bits(x) >> 1))
     for _ in range(3):
         t = f32(y * y)
@@ -168,7 +169,7 @@ LOG2_PI_FSI = f32(math.log2(math.pi / FSI))
 
 
 def first_order_a1(lf):
-    """a1 = (k − 1)/(k + 1) de la sección bilineal en f = 2^lf, k = tan(πf/fs)."""
+    """a1 = (k − 1)/(k + 1) of the bilinear section at f = 2^lf, k = tan(πf/fs)."""
     x = exp2f(f32(lf + LOG2_PI_FSI))
     x = min(x, f32(0.4))
     x2 = f32(x * x)
@@ -179,7 +180,7 @@ def first_order_a1(lf):
 
 
 def tanh_e(x):
-    """(tanh(x), 1 − tanh²(x)) para x ≥ 0 con e = 2^(−2·log2e·x)."""
+    """(tanh(x), 1 − tanh²(x)) for x ≥ 0 with e = 2^(−2·log2e·x)."""
     e = exp2f(f32(f32(-2.0 * LOG2E) * x))
     d = f32(1.0 + e)
     inv = recipf(d)
@@ -194,10 +195,10 @@ def leak_coef(ltau):
     return f32(1.0 - exp2f(f32(f32(-LOG2E) * q)))
 
 
-# --- Tabla del recorte (tanh lineal por tramos e integral exacta) ----------
+# --- Clipping table (piecewise-linear tanh and exact integral) -------------
 
 def clip_table():
-    """T[k] = tanh(k·h) y L[k] = ∫ de la interpolación lineal de T."""
+    """T[k] = tanh(k·h) and L[k] = ∫ of the linear interpolation of T."""
     t = [f32(math.tanh(k * CLIP_H)) for k in range(CLIP_N + 1)]
     lint, acc = [0.0], 0.0
     for k in range(CLIP_N):
@@ -213,7 +214,7 @@ HALF_H = f32(0.5 * CLIP_H)
 
 
 def clip_norm(x):
-    """(T(x), L(x)) de la tabla para x ≥ 0."""
+    """(T(x), L(x)) from the table for x ≥ 0."""
     if x >= CLIP_X:
         return 1.0, f32(CLIP_L[-1] + f32(x - CLIP_X))
     y = f32(x * INV_H)
@@ -227,7 +228,7 @@ def clip_norm(x):
     return t, f32(CLIP_L[k] + f32(d * q))
 
 
-# --- Tablas empaquetadas ------------------------------------------------------
+# --- Packed tables ------------------------------------------------------------
 
 def _sub_index(grid, values):
     return [min(range(len(grid)), key=lambda i: abs(grid[i] - v))
@@ -235,7 +236,7 @@ def _sub_index(grid, values):
 
 
 def _knob_fields(params, key, c_sine):
-    """Campos que dependen solo de las perillas (float64)."""
+    """Fields that depend only on the knobs (float64)."""
     ac = fhm.interp_ac(params, key)
     core = [fhm.interp_core(params, key, lv) for lv in params["levels"]]
     mean = lambda n: sum(math.log2(c[n]) for c in core) / len(core)
@@ -255,7 +256,7 @@ def _level_fields(params, key, level):
 
 
 def _quantize(rows, names):
-    """{campo: (desplazamiento, escala)} y filas de bytes: v ≈ d + e·q."""
+    """{field: (offset, scale)} and byte rows: v ≈ d + e·q."""
     scale = {}
     for n in names:
         vals = [r[n] for r in rows]
@@ -270,10 +271,10 @@ def _quantize(rows, names):
 
 
 def build_tables(params=None, fine=False):
-    """Tablas del módulo desde hibrido.json: un registro de bytes por punto
-    de las grillas compactas (gate, comp, drive, stab), con los campos
-    KNOB_FIELDS y LEVEL_FIELDS por nivel. fine: con la grilla completa del
-    ajuste (variante de prueba que ocupa dos ranuras)."""
+    """Module tables from hybrid.json: one byte record per point of the
+    compact grids (gate, comp, drive, stab), with the KNOB_FIELDS fields
+    and the LEVEL_FIELDS per level. fine: with the full fitting grid (test
+    variant that takes two slots)."""
     params = params or fhm.load_params()
     c_sine = fhm.sine_env(params["tau_r"] / params["tau_a"])
     grids = ([tuple(g) for g in params["grids"]] if fine else
@@ -301,8 +302,8 @@ def build_tables(params=None, fine=False):
 
 
 def build_osc(params):
-    """Oscilador: por punto de OSC_COMPACT, (log2 Vpp, log2 f, ciclo) en
-    bytes; q = 0 en log2 Vpp marca "no oscila" (1..255 = valores)."""
+    """Oscillator: per OSC_COMPACT point, (log2 Vpp, log2 f, duty) in
+    bytes; q = 0 in log2 Vpp marks "does not oscillate" (1..255 = values)."""
     t = params["osc"]
     idx = [_sub_index(g, c) for g, c in zip(t["grids"], OSC_COMPACT)]
     cells = []
@@ -333,11 +334,11 @@ def build_osc(params):
             "gate_p": t["gate_p"]}
 
 
-# --- Semibandas polifásicas -------------------------------------------------
+# --- Polyphase half-band filters --------------------------------------------
 
 def halfband_phases(taps, gain):
-    """(coeficientes de los pares simétricos, coeficiente central, retardo
-    del central): y = Σ c[j]·(x[n−j] + x[n−M+1+j]) y gain·h[centro]."""
+    """(coefficients of the symmetric pairs, center coefficient, delay of
+    the center): y = Σ c[j]·(x[n−j] + x[n−M+1+j]) and gain·h[center]."""
     n = len(taps)
     mid = (n - 1) // 2
     even = [taps[2 * j] * gain for j in range((n + 1) // 2)]
@@ -347,7 +348,7 @@ def halfband_phases(taps, gain):
 
 
 class HalfbandUp:
-    """Interpolador por 2 (rellenar con ceros y filtrar, ganancia 2)."""
+    """Interpolator by 2 (zero stuffing and filtering, gain 2)."""
 
     def __init__(self, taps):
         self.c, self.mid, self.lag = halfband_phases(taps, 2.0)
@@ -365,7 +366,7 @@ class HalfbandUp:
 
 
 class HalfbandDown:
-    """Diezmador por 2: entra el par (a, b), a primero."""
+    """Decimator by 2: the pair (a, b) comes in, a first."""
 
     def __init__(self, taps):
         self.c, self.mid, self.lag = halfband_phases(taps, 1.0)
@@ -384,10 +385,10 @@ class HalfbandDown:
         return f32(acc + f32(self.mid * self.ha[self.lag]))
 
 
-# --- Constantes del motor -----------------------------------------------------
+# --- Engine constants --------------------------------------------------------
 
 def engine_consts(t, params):
-    """Constantes en float32 que el módulo lleva como datos."""
+    """float32 constants the module carries as data."""
     fsi, levels = float(FSI), params["levels"]
     leak = lambda tau: f32(1.0 - math.exp(-1.0 / (tau * fsi)))
     return {"ka": leak(params["tau_a"]), "kr": leak(params["tau_r"]),
@@ -404,7 +405,7 @@ def engine_consts(t, params):
             "lock_stab_inv": f32(1.0 / t["lock"]["grids"][0][0]),
             "fade_lo": f32(fhm.OSC_FADE[0]),
             "fade_k": f32(1.0 / (fhm.OSC_FADE[1] - fhm.OSC_FADE[0])),
-            # constantes de las funciones (las mismas que usan arriba)
+            # function constants (the same ones used above)
             "log2_pi_fsi": LOG2_PI_FSI, "m2log2e": f32(-2.0 * LOG2E),
             "mlog2e": f32(-LOG2E), "log2_fsi": f32(math.log2(FSI)),
             "clip_x": CLIP_X, "inv_h": INV_H, "half_h": HALF_H,
@@ -415,9 +416,9 @@ def engine_consts(t, params):
 
 
 def bracket(grid, v):
-    """(k, t) con v recortado a la grilla: k = último punto ≤ v (hasta
-    n−2) y t = (v − g[k])·recipf(g[k+1] − g[k]) (el inverso del paso se
-    calcula: no hay tablas de inversos)."""
+    """(k, t) with v clipped to the grid: k = last point ≤ v (up to n−2)
+    and t = (v − g[k])·recipf(g[k+1] − g[k]) (the inverse of the step is
+    computed: there are no tables of inverses)."""
     v = min(max(v, grid[0]), grid[-1])
     k = 0
     while k < len(grid) - 2 and v >= grid[k + 1]:
@@ -428,15 +429,15 @@ def bracket(grid, v):
 # --- Motor --------------------------------------------------------------------
 
 def build_lock(params, qrows):
-    """Tabla del enganche (hibrido.json, "lock"): sus valores de 4 bits,
-    en el orden de _corners (Stab, Gate, Comp, Drive; Drive el menos
-    significativo), van en el relleno de los registros de qrows (que se
-    completan a FF_BYTES): el valor j en el registro j >> 2, palabra
-    LOCK_WORD, bits 16 + 4·(j & 3). Así no ocupa memoria propia."""
+    """Lock table (hybrid.json, "lock"): its 4-bit values, in _corners
+    order (Stab, Gate, Comp, Drive; Drive the least significant), go in the
+    padding of the qrows records (which are padded to FF_BYTES): value j in
+    record j >> 2, word LOCK_WORD, bits 16 + 4·(j & 3). This way it takes no
+    memory of its own."""
     t = params["lock"]
     flat = [v for a in t["q"] for b in a for c in b for v in c]
     if len(flat) > 4 * len(qrows) or t["bits"] != 4:
-        raise ValueError("la tabla del enganche no cabe en el relleno")
+        raise ValueError("the lock table does not fit in the padding")
     for r in qrows:
         r.extend([0] * (FF_BYTES - len(r)))
     for j, q in enumerate(flat):
@@ -449,8 +450,8 @@ def build_lock(params, qrows):
 
 
 class SharcFuzz:
-    """El módulo en float32. process(xs, params) procesa una lista de
-    muestras (los x0 del buffer) con los 5 parámetros de 0 a 255."""
+    """The module in float32. process(xs, params) processes a list of
+    samples (the x0 of the buffer) with the 5 parameters from 0 to 255."""
 
     def __init__(self, tables=None, params=None, fine=False):
         params = params or fhm.load_params()
@@ -466,7 +467,7 @@ class SharcFuzz:
         self.reset()
 
     def reset(self):
-        """Estado en cero (init y paso de apagado a encendido)."""
+        """State at zero (init and the step from off to on)."""
         inner = fhm.halfband_taps()
         outer = fhm.halfband_taps(fhm.OUTER_TAPS, fhm.OUTER_BETA)
         self.up = (HalfbandUp(outer), HalfbandUp(inner))
@@ -478,9 +479,9 @@ class SharcFuzz:
         self.count = 0
 
     def targets(self, params):
-        """Perillas de 0 a 1 en el orden interno (vol, drive, gate_r,
-        comp_r, stab_r). Gate, Comp y Stab invertidos: a la derecha, 0 Ω
-        (como el pedal: spice/README.md, "Sentido de las perillas")."""
+        """Knobs from 0 to 1 in the internal order (vol, drive, gate_r,
+        comp_r, stab_r). Gate, Comp and Stab inverted: fully clockwise, 0 Ω
+        (like the pedal: spice/README.md, "Knob direction")."""
         ip = self.k["inv_param"]
         v = [f32(float(p) * ip) for p in params]
         for i in (2, 3, 4):
@@ -492,7 +493,7 @@ class SharcFuzz:
         return self.run(xs, self.targets(params))
 
     def run(self, xs, tgt):
-        """Como process, con las perillas ya en 0..1 (vol, drive, gate,
+        """Like process, with the knobs already in 0..1 (vol, drive, gate,
         comp, stab_r)."""
         if self.knobs is None:
             self.knobs = list(tgt)
@@ -514,7 +515,7 @@ class SharcFuzz:
         q = self.down[0].run(y[2], y[3])
         return f32(self.vol * self.down[1].run(p, q))
 
-    # --- por bloque ---------------------------------------------------------
+    # --- per block ----------------------------------------------------------
 
     def _smooth(self, tgt):
         a = self.k["knob_a"]
@@ -523,8 +524,8 @@ class SharcFuzz:
             self.knobs[i] = f32(self.knobs[i] + f32(d * a))
 
     def _corners(self, grids, values):
-        """[(peso, índice de registro)] de las 16 esquinas; el bit i de la
-        esquina es el eje i y el eje 0 es el más significativo del índice."""
+        """[(weight, record index)] of the 16 corners; bit i of the corner
+        is axis i and axis 0 is the most significant of the index."""
         br = [bracket(g, v) for g, v in zip(grids, values)]
         sizes = [len(g) for g in grids]
         out = []
@@ -539,8 +540,8 @@ class SharcFuzz:
         return out
 
     def _fields(self, corners):
-        """Valores de los 45 campos: Σ peso·q por campo (esquinas en orden)
-        y luego d + e·Σ."""
+        """Values of the 45 fields: Σ weight·q per field (corners in order)
+        and then d + e·Σ."""
         acc = [0.0] * (4 * len(self.words[0]))
         for wi in range(len(self.words[0])):
             for w, idx in corners:
@@ -555,20 +556,20 @@ class SharcFuzz:
         return out
 
     def _level(self, v):
-        """Nivel de la nota (V de entrada equivalentes) y su log2."""
+        """Level of the note (equivalent input V) and its log2."""
         level = f32(self.env_s * exp2f(v["lnorm"]))
         return level, log2f(max(level, self.k["min_level"]))
 
     def _level_fields(self, v, ll):
-        """Campos por nivel interpolados en la grilla de niveles (log2)."""
+        """Per-level fields interpolated on the level grid (log2)."""
         k, t = bracket(self.t["levels"], ll)
         return {n: f32(v[f"{n}{k}"] + f32(t * f32(
             v[f"{n}{k + 1}"] - v[f"{n}{k}"]))) for n in LEVEL_FIELDS}
 
     def _lock_rel(self, key):
-        """log2(l_rel / LOCK_HOLD) ≤ 0 (fhm.interp_lock): Σ peso·valor de
-        las 16 esquinas de la tabla del enganche (en el relleno de los
-        registros) y desvanecido hacia Stab = 0."""
+        """log2(l_rel / LOCK_HOLD) ≤ 0 (fhm.interp_lock): Σ weight·value of
+        the 16 corners of the lock table (in the record padding) and a fade
+        toward Stab = 0."""
         k, acc = self.k, 0.0
         for w, j in self._corners(self.lgrids, key):
             word = self.words[j >> 2][LOCK_WORD]
@@ -580,8 +581,9 @@ class SharcFuzz:
         return min(rel, 0.0)
 
     def _lock_gain(self, ll, key):
-        """log2 de fhm.lock_gain sin ramas: max(0, min(H − l, (H − R) +
-        4·(l − R))) con H = log2 LOCK_HOLD, R = log2 l_rel, l = log2 nivel."""
+        """log2 of fhm.lock_gain without branches: max(0, min(H − l,
+        (H − R) + 4·(l − R))) with H = log2 LOCK_HOLD, R = log2 l_rel,
+        l = log2 level."""
         rel = self._lock_rel(key)
         a = f32(self.k["lock_h2"] - ll)
         b = f32(f32(-rel) + f32(4.0 * f32(f32(-a) - rel)))
@@ -603,7 +605,7 @@ class SharcFuzz:
         self.vol = f32(g[k] + f32(t * f32(g[k + 1] - g[k])))
 
     def g_in_log2(self):
-        """log2 de la ganancia del enganche del último bloque (pruebas)."""
+        """log2 of the lock gain of the last block (tests)."""
         return self.lg
 
     def _set_filters(self, v):
@@ -618,8 +620,8 @@ class SharcFuzz:
             [f32(f32(1.0 + a) * 0.5) for a in self.pre_a[2:]]
 
     def _set_core(self, v, lv, gain):
-        """Núcleo con la nota vista con la ganancia del enganche (gain): la
-        envolvente que lee y, en _core, la entrada (gs = g·gain)."""
+        """Core with the note seen with the lock gain (gain): the envelope
+        it reads and, in _core, the input (gs = g·gain)."""
         k = self.k
         self.vp, self.vn = exp2f(lv["lvp"]), exp2f(lv["lvn"])
         self.ivp, self.ivn = recipf(self.vp), recipf(self.vn)
@@ -675,10 +677,10 @@ class SharcFuzz:
         self.inv_dt = recipf(self.dt)
         self.one_m_dt = f32(1.0 - self.dt)
 
-    # --- por muestra interna -------------------------------------------------
+    # --- per internal sample -------------------------------------------------
 
     def _integral(self, u):
-        """(v, F(u)) con F = v²·L(|u|/v) del lado de u."""
+        """(v, F(u)) with F = v²·L(|u|/v) on the side of u."""
         if u >= 0.0:
             v, iv, v2 = self.vp, self.ivp, self.vp2
         else:
@@ -763,14 +765,14 @@ class SharcFuzz:
 
 
 def pack_row(row):
-    """Bytes de un registro en palabras de 32 bits (byte 0 = bits 0-7),
-    rellenando a múltiplo de 4."""
+    """Bytes of a record in 32-bit words (byte 0 = bits 0-7), padded to a
+    multiple of 4."""
     row = list(row) + [0] * (-len(row) % 4)
     return [row[i] | row[i + 1] << 8 | row[i + 2] << 16 | row[i + 3] << 24
             for i in range(0, len(row), 4)]
 
 
-# --- Fuente de datos para el ensamblador ----------------------------------------
+# --- Data source for the assembly -----------------------------------------------
 
 def _floats(label, values, per_line=4):
     out = [f"{label}:"]
@@ -789,7 +791,7 @@ def _words(label, values, per_line=6):
 
 
 def _equates(engine):
-    """Tamaños e índices que usa el código (.equ)."""
+    """Sizes and indices used by the code (.equ)."""
     t, rw = engine.t, len(engine.words[0])
     eq = {"FF_RW": rw, "FF_BYTES": 4 * rw, "N_FIELDS": len(t["names"]),
           "FI_LEVEL0": len(KNOB_FIELDS), "LOCK_WORD": LOCK_WORD}
@@ -806,7 +808,7 @@ def _equates(engine):
 
 
 def _axes(engine):
-    """Ejes para bracket: (grilla, n − 2, paso en el índice)."""
+    """Axes for bracket: (grid, n − 2, step in the index)."""
     def strides(sizes, unit):
         out = []
         for i in range(len(sizes)):
@@ -831,10 +833,10 @@ def _axes(engine):
 
 
 def asm_data(engine):
-    """Texto de ff_data.inc: tablas en SDRAM (TABLE_BASE) y constantes en
-    la memoria interna (CONST_BASE)."""
+    """Text of ff_data.inc: tables in SDRAM (TABLE_BASE) and constants in
+    internal memory (CONST_BASE)."""
     t, k = engine.t, engine.k
-    lines = ["; Generado por tools/fuzz_sharc_model.py --data: no editar.",
+    lines = ["; Generated by tools/fuzz_sharc_model.py --data: do not edit.",
              f"        .equ CLIP_N, {CLIP_N}"]
     lines += _equates(engine)
     lines += ["        .data TABLE_BASE"]
@@ -873,14 +875,14 @@ def main():
     import argparse
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--data", metavar="ARCHIVO",
-                    help="escribe la fuente de datos del módulo")
-    ap.add_argument("--fina", action="store_true",
-                    help="con la grilla completa del ajuste (ff_data_fina.inc)")
+    ap.add_argument("--data", metavar="FILE",
+                    help="writes the module's data source")
+    ap.add_argument("--fine", action="store_true",
+                    help="with the full fitting grid (ff_data_fine.inc)")
     a = ap.parse_args()
     if a.data:
         with open(a.data, "w", encoding="utf-8") as f:
-            f.write(asm_data(SharcFuzz(fine=a.fina)))
+            f.write(asm_data(SharcFuzz(fine=a.fine)))
 
 
 if __name__ == "__main__":

@@ -1,11 +1,11 @@
-"""Pruebas del firmware completo (build_firmware) y del parche del pedal
-(arm_pedal). Necesitan el firmware (AMPERO_FW).
+"""Tests of the complete firmware (build_firmware) and of the pedal patch
+(arm_pedal). They need the firmware (AMPERO_FW).
 
-Los efectos propios van en ranuras normales de FX1 y FX2 (Custom Gate,
-Behemoth M, Smart Gate, Basshammer 1 y 2); la huella del firmware probado
-está en firmware/LATEST_VERSION.md (test_firmware_version).
+The custom effects go in normal FX1 and FX2 slots (Custom Gate,
+Behemoth M, Smart Gate, Basshammer 1 and 2); the fingerprint of the tested
+firmware is in firmware/LATEST_VERSION.md (test_firmware_version).
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -30,7 +30,7 @@ import tb_sharc_model as sm  # noqa: E402
 from sharc_encode import AsmError  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 
 
 def _diff(a, b):
@@ -49,7 +49,7 @@ def _modules_changed(a, b):
             if b[o:o + sz] != a[o:o + sz] or new[t][n] != (o, sz)]
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class Pedal(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -75,7 +75,7 @@ class Pedal(unittest.TestCase):
         self.assertEqual(new[patch.CHECKSUM_OFFSET], 0x62)
 
     def test_cmp_encoding(self):
-        # Bytes del desensamblado (docs/pedal-confirm-counter.md).
+        # Bytes from the disassembly (docs/pedal-confirm-counter.md).
         self.assertEqual(arm_pedal.cmp_r3(255).hex(), "ff2b")
         self.assertEqual(arm_pedal.cmp_r3(63).hex(), "3f2b")
         self.assertEqual(arm_pedal.cmp_r3(0).hex(), "002b")
@@ -101,7 +101,7 @@ class Pedal(unittest.TestCase):
         for n in (-1, 256):
             with self.assertRaises(AsmError, msg=n):
                 arm_pedal.set_confirm_count(self.fw, n)
-        with self.assertRaisesRegex(AsmError, "esperado"):
+        with self.assertRaisesRegex(AsmError, "expected"):
             arm_pedal.set_confirm_count(
                 arm_pedal.set_confirm_count(self.fw, 63), 63)
 
@@ -109,13 +109,13 @@ class Pedal(unittest.TestCase):
         for counts in (0, 1, 3, 32):
             with self.assertRaises(AsmError, msg=counts):
                 arm_pedal.set_threshold(self.fw, counts)
-        with self.assertRaisesRegex(AsmError, "esperado"):
+        with self.assertRaisesRegex(AsmError, "expected"):
             arm_pedal.set_threshold(arm_pedal.set_threshold(self.fw, 2), 2)
 
 
-# Pasa-bajos (dos secciones de 2.º orden, ~3.5 Hz) y zona muerta (3
-# cuentas): bytes verificados con el desensamblador y el emulador de Ghidra
-# (tools/ghidra/EmuPedal.java, 0 diferencias con el modelo).
+# Low-pass (two 2nd-order sections, ~3.5 Hz) and dead zone (3 counts):
+# bytes verified with Ghidra's disassembler and emulator
+# (tools/ghidra/EmuPedal.java, 0 differences with the model).
 LPF_CODE = ("4fea0c1108310902c91a03ebe113d11aa2ebe11289e2"
             "00bf00bf00bf00bf00bf00bf")
 CAVE_CODE = ("0ff2380cdcf80000111a00eb2120ccf80000dcf80410081aa1eb2021"
@@ -123,7 +123,7 @@ CAVE_CODE = ("0ff2380cdcf80000111a00eb2120ccf80000dcf80410081aa1eb2021"
              "021082e50000000000000000")
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class Lowpass(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -144,7 +144,7 @@ class Lowpass(unittest.TestCase):
                          arm_pedal.LPF_ORIGINAL)
         self.assertEqual(self.fw[self.cave:self.cave + 68],
                          arm_pedal.CAVE_ORIGINAL)
-        # El literal de 0x4B18 sigue justo después y no se toca.
+        # The 0x4B18 literal follows right after and is not touched.
         self.assertEqual(arm_pedal.CAVE + 68, 0x4B18)
 
     def test_state_at_end_aligned_and_zero(self):
@@ -169,7 +169,7 @@ class Lowpass(unittest.TestCase):
                          {0x24 + 10, 0x24 + 14})
 
     def test_second_order_layout(self):
-        # Con 2 etapas la zona muerta va justo después de "asrs r1,r2,#12".
+        # With 2 stages the dead zone goes right after "asrs r1,r2,#12".
         code = arm_pedal.cave_code((8, 8), 4)
         self.assertEqual(code[:2], arm_pedal.asrs_imm(1, 2, 12))
         self.assertEqual(code[2:26], arm_pedal.deadband_code(
@@ -188,7 +188,7 @@ class Lowpass(unittest.TestCase):
         for fw in (arm_pedal.set_threshold(self.fw, 4),
                    arm_pedal.set_confirm_count(self.fw, 63),
                    arm_pedal.set_lowpass(self.fw)):
-            with self.assertRaisesRegex(AsmError, "esperado"):
+            with self.assertRaisesRegex(AsmError, "expected"):
                 arm_pedal.set_lowpass(fw)
 
     def test_build_option(self):
@@ -197,22 +197,22 @@ class Lowpass(unittest.TestCase):
         self.assertEqual(lpf, arm_pedal.set_lowpass(base))
         self.assertEqual(
             bf.build(self.fw, lowpass=True, deadband=4,
-                     lpf_filter="2o-4hz"),
+                     lpf_filter="2nd-4hz"),
             arm_pedal.set_lowpass(base, 4, (8, 8)))
-        # El resto del firmware es el mismo que el adoptado.
+        # The rest of the firmware is the same as the adopted one.
         rest = _diff(bf.build(self.fw), lpf) - {patch.CHECKSUM_OFFSET}
         self.assertTrue(rest <= self.spans)
 
     def test_build_rejects_mixed_options(self):
         for kw in ({"confirm": 63}, {"counts": 4}):
-            with self.assertRaisesRegex(AsmError, "reemplaza"):
+            with self.assertRaisesRegex(AsmError, "replaces"):
                 bf.build(self.fw, lowpass=True, **kw)
-        with self.assertRaisesRegex(AsmError, "requieren"):
+        with self.assertRaisesRegex(AsmError, "require"):
             bf.build(self.fw, pedal=False, lowpass=True)
-        for kw in ({"deadband": 4}, {"lpf_filter": "2o-4hz"}):
-            with self.assertRaisesRegex(AsmError, "parte del pasa-bajos"):
+        for kw in ({"deadband": 4}, {"lpf_filter": "2nd-4hz"}):
+            with self.assertRaisesRegex(AsmError, "part of the low-pass"):
                 bf.build(self.fw, **kw)
-        with self.assertRaisesRegex(AsmError, "filtro inválido"):
+        with self.assertRaisesRegex(AsmError, "invalid filter"):
             bf.build(self.fw, lowpass=True, lpf_filter="3hz")
 
 
@@ -225,7 +225,7 @@ SLOTS = {"gate": (bf.GATE_SLOT, bf.GATE_MODULES),
 
 
 def _image(fw, slot_name, number, path):
-    """Imagen del módulo propio, con el núcleo de su módulo original."""
+    """Image of the custom module, with the core of its original module."""
     slot = sd.TYPES.index(slot_name)
     o, n = sd.module_table(fw)[slot][number]
     with open(path, encoding="utf-8") as f:
@@ -233,7 +233,7 @@ def _image(fw, slot_name, number, path):
     return ldr.module_image(prog, fw[o:o + n], ldr.read_zones(fw, slot))
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class Build(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -259,8 +259,8 @@ class Build(unittest.TestCase):
                                   wave_shaper=False), self.fw)
 
     def test_modules(self):
-        """Cada módulo propio está en su ranura (FX1 y FX2), Sound Clone
-        2-5 usan los bytes de Sound Clone 1 y nada más cambia."""
+        """Each custom module is in its slot (FX1 and FX2), Sound Clone
+        2-5 use Sound Clone 1's bytes and nothing else changes."""
         old, new = sd.module_table(self.fw), sd.module_table(self.all)
         own = {}
         for (fx1, fx2), modules in SLOTS.values():
@@ -278,13 +278,13 @@ class Build(unittest.TestCase):
                     self.assertEqual(new[t][n], old[t][n], (t, n))
                     self.assertEqual(self.all[o:o + sz],
                                      self.fw[o:o + sz], (t, n))
-        # Fuera de FX1 y FX2, la biblioteca no cambia.
+        # Outside FX1 and FX2, the library does not change.
         for t in range(2, len(old)):
             self.assertEqual(new[t], old[t])
 
     def test_factory_effects_unchanged(self):
-        """Screamood, los Sound Clone y los efectos no reemplazados
-        conservan nombres, cantidad y valores."""
+        """Screamood, the Sound Clones and the effects not replaced keep
+        their names, count and values."""
         replaced = {ap.FX1: {s[0][0] for s in SLOTS.values()},
                     ap.FX2: {s[0][1] for s in SLOTS.values()}}
         for block in (ap.FX1, ap.FX2):
@@ -323,9 +323,9 @@ class Build(unittest.TestCase):
                          ["tb4_fx1.asm", "tb4_fx2.asm"])
 
     def test_arm_changes_only_expected_regions(self):
-        """Fuera del SHARC solo cambian los espacios de arm_slots, los
-        desvíos, los índices de nombres, los punteros a valores por
-        defecto, las cantidades y el pedal."""
+        """Outside the SHARC only the arm_slots spaces, the detours, the
+        name indices, the pointers to default values, the counts and the
+        pedal change."""
         _, sharc, size = fwtool.sections(self.fw)[1]
         allowed = set(range(sharc, sharc + size)) | {patch.CHECKSUM_OFFSET}
         for s_, e_ in arm_slots.caves(self.fw):
@@ -376,7 +376,7 @@ class Build(unittest.TestCase):
 
     def test_threshold_variant(self):
         variant = bf.build(self.fw, counts=2)
-        # asrs #2 (89 10) -> asrs #1 (49 10): solo cambia el primer byte.
+        # asrs #2 (89 10) -> asrs #1 (49 10): only the first byte changes.
         self.assertEqual(_diff(self.full, variant),
                          {self.pedal, patch.CHECKSUM_OFFSET})
         self.assertEqual(variant[self.pedal:self.pedal + 2].hex(), "4910")

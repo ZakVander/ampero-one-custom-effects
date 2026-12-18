@@ -7,5 +7,5 @@
  "n_r": 1.2238414296043452,
  "is_r": 1.7683041149218877e-13,
  "beta_r": 0.20692331010346268,
- "_origen": "tools/bazz_fit.py contra el macromodelo del MPSA13 (ngspice); no editar a mano"
+ "_source": "tools/bazz_fit.py against the MPSA13 macromodel (ngspice); do not edit by hand"
 }

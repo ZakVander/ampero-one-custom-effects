@@ -1,37 +1,37 @@
-; Tone Bender MK III: código común a FX1 y FX2 (Sound Clone 3, algoritmo
-; 88). No se ensambla solo: lo incluyen tb_fx1.asm y tb_fx2.asm, que
-; definen las direcciones de su casilla (CODE_BASE, PTRS_BASE, DATA_BASE,
-; DATA_TABLES, TABLE_BASE) e incluyen antes tb_data.inc (generado).
-; Diseño: model.md. Modelo de referencia: tools/tb_sharc_model.py
-; (SharcToneBender); este código sigue su MISMO ORDEN DE OPERACIONES para
-; coincidir bit a bit en el simulador (tools/tests/test_tb_asm.py).
+; Tone Bender MK III: code shared by FX1 and FX2. It is not assembled
+; alone: it is included by tb_fx1.asm and tb_fx2.asm, which define the
+; addresses of their block (CODE_BASE, PTRS_BASE, DATA_BASE, DATA_TABLES,
+; TABLE_BASE) and include tb_data.inc (generated) first.
+; Design: model.md. Reference model: tools/tb_sharc_model.py
+; (SharcToneBender); this code follows its SAME ORDER OF OPERATIONS to
+; match bit for bit in the simulator (tools/tests/test_tb_asm.py).
 ;
-; Controles (perillas 0-255): 0 Fuzz -> rf3 y gs (tabla fuzz_t), 1 Volume
-; -> ganancia de salida (vol_t), 2 Tone -> 13 coeficientes interpolados
-; entre dos filas de tone_t. Las tablas están en la SDRAM; por bloque se
-; copian a la zona de trabajo tw (15 palabras).
-; Por muestra de 44.1 kHz: subir 8x (3 medias bandas), 8 pasos del
-; circuito, bajar 8x.
+; Controls (knobs 0-255): 0 Fuzz -> rf3 and gs (fuzz_t table), 1 Volume
+; -> output gain (vol_t), 2 Tone -> 13 coefficients interpolated between
+; two rows of tone_t. The tables are in SDRAM; per block they are copied
+; to the tw work area (15 words).
+; Per 44.1 kHz sample: up 8x (3 half-band filters), 8 steps of the
+; circuit, down 8x.
 ;
-; Contrato de process (el del gate, gate_core.inc): R4 = buffer en pares
-; (se lee x0 y se escribe en las dos posiciones), R8 = n muestras
-; (ceil(n/2) pares), R12 = params, DM(2,I6) = puntero a la bandera de
-; encendido. Guarda en memoria los registros no temporales que usa.
+; process contract (the gate's, gate_core.inc): R4 = buffer in pairs (x0
+; is read and both positions are written), R8 = n samples (ceil(n/2)
+; pairs), R12 = params, DM(2,I6) = pointer to the on flag. Saves the
+; non-scratch registers it uses in memory.
 
         .code CODE_BASE
 
-; init(params): estado en reposo y "apagado antes".
+; init(params): state at rest and "off before".
 init:
         CALL reset_state
         R0 = 0
         DM(was_on) = R0
-        I12 = DM(M7,I6)            ; vuelve como el programa base
+        I12 = DM(M7,I6)            ; return like the base program
         JUMP (M14,I12) (DB)
         I7 = I6
         I6 = DM(0x0,I6)
 
-; reset_state: estado de la señal en cero (st_first..st_last) y el reposo
-; de v1, vb y u (SharcToneBender.reset). Pisa R0 e I4.
+; reset_state: signal state at zero (st_first..st_last) and the rest point
+; of v1, vb and u (SharcToneBender.reset). Clobbers R0 and I4.
 reset_state:
         I4 = st_first
         R0 = 0
@@ -49,7 +49,7 @@ reset_end:
         DM(st_u) = R0
         NOP
 
-; process(buffer, n, params, ?, activo*, ...)
+; process(buffer, n, params, ?, active*, ...)
 process:
         DM(sv_r3) = R3
         DM(sv_r5) = R5
@@ -73,17 +73,17 @@ process:
         DM(sv_i5) = R0
         R0 = M0
         DM(sv_m0) = R0
-        R2 = DM(2,I6)              ; puntero a la bandera de encendido
+        R2 = DM(2,I6)              ; pointer to the on flag
         I4 = R2
         R0 = 0
         NOP
         R2 = DM(I4,M5)
         R2 = PASS R2
         IF NE JUMP enabled
-        DM(was_on) = R0            ; apagado: no tocar el buffer
+        DM(was_on) = R0            ; off: do not touch the buffer
         JUMP done
 
-enabled:                           ; de apagado a encendido: reposo
+enabled:                           ; from off to on: rest
         R2 = DM(was_on)
         R2 = PASS R2
         IF NE JUMP knobs
@@ -91,8 +91,8 @@ enabled:                           ; de apagado a encendido: reposo
         R2 = 1
         DM(was_on) = R2
 
-; Perillas (SharcToneBender.set_params): rf3 y gs de fuzz_t[Fuzz],
-; c_out = vol_t[Volume] y la fila de Tone interpolada.
+; Knobs (SharcToneBender.set_params): rf3 and gs from fuzz_t[Fuzz],
+; c_out = vol_t[Volume] and the interpolated Tone row.
 knobs:
         I4 = R12
         I1 = kconst + KBIAS
@@ -122,7 +122,7 @@ knobs:
         IF GT R1 = R1 - R0         ; i = min(i, TONE_SEGMENTS − 1)
         F0 = FLOAT R1
         F2 = F2 - F0               ; fr
-        R0 = LSHIFT R1 BY 3        ; fila = tone_t + 13·i
+        R0 = LSHIFT R1 BY 3        ; row = tone_t + 13·i
         R3 = LSHIFT R1 BY 2
         R0 = R0 + R3
         R0 = R0 + R1
@@ -145,7 +145,7 @@ pairs:
         R8 = R8 + 1
         R8 = LSHIFT R8 BY -1       ; pares = ceil(n/2)
         R8 = PASS R8
-        IF EQ JUMP done            ; bloque vacío
+        IF EQ JUMP done            ; empty block
         DM(t_pairs) = R8
 next_pair:
         CALL sample
@@ -176,11 +176,11 @@ done:
         I7 = I6
         I6 = DM(0x0,I6)
 
-; sample: una muestra de 44.1 kHz del par en t_buf (avanza t_buf).
-; Subir 8x: etapa 0 circular (hb_up), etapa 1 con bucle y etapa 2 con la
-; plantilla hb4_up. Cada etapa lee una historia lineal (las M − 1 muestras
-; viejas y las nuevas, que escribe directamente la etapa anterior) y al
-; final corre las viejas al principio (copy_words).
+; sample: one 44.1 kHz sample of the pair at t_buf (advances t_buf).
+; Up 8x: stage 0 circular (hb_up), stage 1 with a loop and stage 2 with the
+; hb4_up template. Each stage reads a linear history (the M − 1 old
+; samples and the new ones, written directly by the previous stage) and at
+; the end moves the old ones to the start (copy_words).
 sample:
         I3 = DM(t_buf)
         I5 = d_up0
@@ -189,7 +189,7 @@ sample:
         CALL hb_up
         DM(lin_u1 + 11) = R0
         DM(lin_u1 + 12) = R1
-; Etapa 1 (6 pares): lin_u1 -> lin_u2 + 7, 2 entradas.
+; Stage 1 (6 pairs): lin_u1 -> lin_u2 + 7, 2 inputs.
         I0 = lin_u1
         I1 = lin_u1 + 11
         I2 = up1_c
@@ -214,7 +214,7 @@ u1_out:
         I1 = lin_u1 + 2
         R2 = 11
         CALL copy_words
-; Etapa 2: lin_u2 -> blk_b, 4 entradas.
+; Stage 2: lin_u2 -> blk_b, 4 inputs.
         I2 = up2_c
         I0 = lin_u2
         I4 = blk_b
@@ -225,7 +225,7 @@ u1_out:
         I1 = lin_u2 + 4
         R2 = 7
         CALL copy_words
-; Circuito: 8 pasos sobre blk_b, en el lugar.
+; Circuit: 8 steps on blk_b, in place.
         I0 = exp2_c
         I1 = kconst + KBIAS
         I3 = tw
@@ -237,9 +237,9 @@ u1_out:
         NOP
 st_end:
         DM(I4,M6) = R0
-; Bajar: etapa 2 con hb4_dn (historia dlin2 seguida de blk_b), etapa 1 con
-; bucle y etapa 0 circular. Las historias guardan los pares (a, b)
-; intercalados.
+; Down: stage 2 with hb4_dn (history dlin2 followed by blk_b), stage 1 with
+; a loop and stage 0 circular. The histories store the (a, b) pairs
+; interleaved.
         I2 = dn2_c
         I0 = dlin2 + 1
         I4 = dlin1 + 22
@@ -250,7 +250,7 @@ st_end:
         I1 = dlin2 + 8
         R2 = 14
         CALL copy_words
-; Etapa 1 (6 pares): dlin1 -> out2, 2 salidas.
+; Stage 1 (6 pairs): dlin1 -> out2, 2 outputs.
         I0 = dlin1 + 1
         I1 = dlin1 + 23
         I2 = dn1_c
@@ -282,19 +282,19 @@ d1_out:
         R0 = DM(out2)
         R1 = DM(out2 + 1)
         CALL hb_down
-        R1 = DM(c_out)             ; y = salida · bajada
+        R1 = DM(c_out)             ; y = output · down
         F0 = F1 * F0
         I3 = DM(t_buf)
         NOP
         NOP
-        DM(I3,M6) = R0             ; escribe en las dos posiciones del par
+        DM(I3,M6) = R0             ; writes both positions of the pair
         DM(I3,M6) = R0
         R0 = I3
         RTS (DB)
         DM(t_buf) = R0
         NOP
 
-; copy_words: I0 = destino, I1 = origen, R2 = palabras (> 2).
+; copy_words: I0 = destination, I1 = source, R2 = words (> 2).
 copy_words:
         LCNTR = R2, DO cw_end UNTIL LCE
         R0 = DM(I1,M6)
@@ -302,8 +302,8 @@ cw_end:
         DM(I0,M6) = R0
         RTS
 
-; hb4_coefs: coeficientes de una media banda de 4 pares desde I2: c0-c3 en
-; F4-F7, central en F3 y F11 = 0, para hb4_up y hb4_dn.
+; hb4_coefs: coefficients of a 4-pair half-band filter from I2: c0-c3 in
+; F4-F7, center in F3 and F11 = 0, for hb4_up and hb4_dn.
 hb4_coefs:
         R4 = DM(0,I2)
         R5 = DM(1,I2)
@@ -313,20 +313,20 @@ hb4_coefs:
         R3 = DM(4,I2)
         R11 = R11 - R11
 
-; hb4_up: subir por 2 con 4 pares (HalfbandUp), R2 entradas. I0 = historia
-; lineal (7 viejas y las nuevas), I4 = salida (a, b por entrada). Pisa R0,
-; R1, R8-R10, R12-R15.
+; hb4_up: up by 2 with 4 pairs (HalfbandUp), R2 inputs. I0 = linear
+; history (7 old and the new ones), I4 = output (a, b per input). Clobbers
+; R0, R1, R8-R10, R12-R15.
 hb4_up:
         M4 = 2
         LCNTR = R2, DO hb4u_end UNTIL LCE
-        R8 = DM(I0,M6)             ; viejo 0 (I0 avanza 1)
-        R12 = DM(6,I0)             ; nuevo 0
+        R8 = DM(I0,M6)             ; old 0 (I0 advances 1)
+        R12 = DM(6,I0)             ; new 0
         F0 = F8 + F12, R9 = DM(0,I0)
         F14 = F0 * F4, R13 = DM(5,I0)
         F1 = F9 + F13, R8 = DM(1,I0)
         F15 = F1 * F5, F10 = F11 + F14, R12 = DM(4,I0)
         F0 = F8 + F12, R9 = DM(2,I0)
-        F14 = F0 * F6, F10 = F10 + F15, R13 = DM(3,I0)  ; nuevo 3 = x[i − 3]
+        F14 = F0 * F6, F10 = F10 + F15, R13 = DM(3,I0)  ; new 3 = x[i − 3]
         F1 = F9 + F13
         F15 = F1 * F7, F10 = F10 + F14
         F12 = F3 * F13             ; b = central·x[i − 3]
@@ -335,13 +335,13 @@ hb4u_end:
         DM(I4,M4) = R10            ; a
         RTS
 
-; hb4_dn: bajar por 2 con 4 pares (HalfbandDown), R2 salidas. I0 = historia
-; lineal intercalada (a, b) + 1, I4 = salida. Pisa R0-R2, R8-R10, R12-R15.
+; hb4_dn: down by 2 with 4 pairs (HalfbandDown), R2 outputs. I0 = linear
+; interleaved history (a, b) + 1, I4 = output. Clobbers R0-R2, R8-R10, R12-R15.
 hb4_dn:
         M4 = 2
         LCNTR = R2, DO hb4d_end UNTIL LCE
-        R8 = DM(I0,M4)             ; viejo 0 (I0 avanza 2)
-        R12 = DM(12,I0)            ; nuevo 0
+        R8 = DM(I0,M4)             ; old 0 (I0 advances 2)
+        R12 = DM(12,I0)            ; new 0
         F0 = F8 + F12, R9 = DM(0,I0)
         F14 = F0 * F4, R13 = DM(10,I0)
         F1 = F9 + F13, R8 = DM(2,I0)
@@ -360,31 +360,31 @@ hb4d_end:
         .include "../common/halfband.inc"
         .include "tb_step.inc"
 
-; --- Datos ---------------------------------------------------------------------
+; --- Data ----------------------------------------------------------------------
 
         .data PTRS_BASE
         .word init, process
         .zero 14
 
         .data DATA_BASE
-; Estado de la señal: reset_state lo pone en cero (st_first..st_last) y
-; luego carga el reposo de v1, vb y u.
+; Signal state: reset_state zeroes it (st_first..st_last) and then loads
+; the rest point of v1, vb and u.
 st_first:
-buf_u0: .zero HB0_BUF              ; etapa 0: historias circulares dobles
+buf_u0: .zero HB0_BUF              ; stage 0: doubled circular histories
 buf_d0: .zero HB0_BUF
 bufa_d0: .zero HB0_ABUF
-lin_u1: .zero 13                   ; historias lineales: viejas + nuevas
+lin_u1: .zero 13                   ; linear histories: old + new
 lin_u2: .zero 11
-dlin2:  .zero 14                   ; bajada: (a, b) intercalados; dlin2 y
-blk_b:  .zero 8                    ; blk_b (los 8 pasos) son una sola
-dlin1:  .zero 26                   ; historia
-st_dh1: .zero 1                    ; historias de C1, C4, C7, C2, C3 y C5
-st_dh4: .zero 1                    ; (desviaciones del reposo)
+dlin2:  .zero 14                   ; down: (a, b) interleaved; dlin2 and
+blk_b:  .zero 8                    ; blk_b (the 8 steps) are a single
+dlin1:  .zero 26                   ; history
+st_dh1: .zero 1                    ; histories of C1, C4, C7, C2, C3 and C5
+st_dh4: .zero 1                    ; (deviations from the rest point)
 st_dh7: .zero 1
 st_dh2: .zero 1
 st_dh3: .zero 1
 st_dh5: .zero 1
-st_dc12: .zero 1                   ; nudos del paso anterior
+st_dc12: .zero 1                   ; nodes of the previous step
 st_de2: .zero 1
 st_die: .zero 1
 st_ibr: .zero 1
@@ -392,8 +392,8 @@ st_v1:  .zero 1
 st_vb:  .zero 1
 st_u:   .zero 1
 st_last:
-; Temporales del paso (s_*) y de Q3 (q_*), seguidos del estado: el paso los
-; lee con DM(x-vb0,I5), así que todos tienen que quedar a −32..31 de vb0.
+; Temporaries of the step (s_*) and of Q3 (q_*), followed by the state: the
+; step reads them with DM(x-vb0,I5), so all of them must stay within −32..31 of vb0.
 s_vin:  .zero 1
 s_dbeta: .zero 1
 s_db1p: .zero 1
@@ -421,16 +421,16 @@ q_ee:   .zero 1
 q_er:   .zero 1
 q_erc:  .zero 1
 q_div:  .zero 1
-; Descriptores de la etapa 0: pos, M, buf, coef, pares, retardo y, al
-; bajar, pos_a, La, buf_a.
+; Stage 0 descriptors: pos, M, buf, coef, pairs, delay and, when going
+; down, pos_a, La, buf_a.
 d_up0:  .word 0, HB0_M, buf_u0, up0_c, HB0_N, HB0_LAG
 d_dn0:  .word 0, HB0_M, buf_d0, dn0_c, HB0_N, HB0_LAG
         .word 0, HB0_LA, bufa_d0
-; Zona de trabajo de las perillas: 13 palabras de Tone, rf3 y gs.
+; Knob work area: 13 Tone words, rf3 and gs.
 tw:     .zero TONE_WORDS + 2
 ; Control y temporales.
 was_on: .zero 1
-c_out:  .zero 1                    ; ganancia de salida del bloque
+c_out:  .zero 1                    ; output gain of the block
 t_buf:  .zero 1
 t_pairs: .zero 1
 out2:   .zero 2

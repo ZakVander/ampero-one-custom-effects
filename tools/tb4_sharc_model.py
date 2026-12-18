@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""Tone Bender MK III a 4x: el circuito reducido del módulo SHARC liviano
-(effects/tone-bender-4x/), en float32 con el MISMO ORDEN DE OPERACIONES
-que el ensamblador (o en float64 con exact=True).
+"""Tone Bender MK III at 4x: the reduced circuit of the light SHARC module
+(effects/tone-bender-4x/), in float32 with the SAME ORDER OF OPERATIONS as
+the assembly (or in float64 with exact=True).
 
-Es el circuito de tb_sharc_model (variante 8x) con tres cambios que lo
-abaratan sin cambiar su respuesta (effects/tone-bender-4x/model.md):
-- 4x (las dos primeras medias bandas del Bazz) con Q3 resuelto de verdad
-  (sin iteraciones de Newton desde el paso anterior): la base de Q3 no ve
-  la corriente exponencial de la unión B-C (sí su fuga constante), así
-  que b3 depende solo de (vth, rth) y sale de una tabla por perilla de
-  Fuzz (512 puntos, Hermite); el colector, dado b3, es cerrado en activa
-  y en saturación son dos pasos de Newton sobre el exceso de corriente
-  B-C con la inversa w = W(X) tabulada.
-- El lazo del emisor de la etapa 1 en forma cerrada (Lambert W: serie o
-  tabla).
-- La saturación de la etapa 1 se decide después de resolver el paso sin
-  saturar (a 4x, decidir con la corriente anterior desestabiliza).
+It is the tb_sharc_model circuit (8x variant) with three changes that make
+it cheaper without changing its response (effects/tone-bender-4x/model.md):
+- 4x (the first two half-band filters of the Bazz) with Q3 actually
+  solved (no Newton iterations from the previous step): the base of Q3
+  does not see the exponential current of the B-C junction (only its
+  constant leakage), so b3 depends only on (vth, rth) and comes from a
+  table per Fuzz knob value (512 points, Hermite); the collector, given
+  b3, is closed-form in the active region and in saturation it is two
+  Newton steps on the B-C excess current with the inverse w = W(X)
+  tabulated.
+- The stage 1 emitter loop in closed form (Lambert W: series or table).
+- Stage 1 saturation is decided after solving the step without
+  saturation (at 4x, deciding with the previous current destabilizes).
 
-Las tablas de la base se rearman al mover Fuzz por continuación (cada
-punto, tres pasos de Newton desde el anterior), de a un paso cada
-BUILD_EVERY muestras (unos 280 ms, sin callar); al encender el efecto, de
-a BUILD_FAST pasos por muestra con la salida en silencio (unos 35 ms).
+The base tables are rebuilt when Fuzz moves by continuation (each point,
+three Newton steps from the previous one), one step every BUILD_EVERY
+samples (about 280 ms, without muting); when the effect is turned on,
+BUILD_FAST steps per sample with the output muted (about 35 ms).
 
-Con --data genera effects/tone-bender-4x/tb4_data.inc.
+With --data it generates effects/tone-bender-4x/tb4_data.inc.
 """
 
 import math
@@ -36,36 +36,36 @@ from sharc_sim import sharc_float as f32
 FS = sm.FS
 OS = 4
 FSI = FS * OS
-# Medias bandas: la primera más corta que la del 8x (79 coeficientes en
-# lugar de 115): plana hasta 19 kHz y −78 dB de rechazo para todo lo que
-# viene de entradas de hasta 19 kHz; la segunda, la del 8x.
+# Half-band filters: the first one shorter than the 8x's (79 coefficients
+# instead of 115): flat up to 19 kHz and −78 dB of rejection for everything
+# coming from inputs up to 19 kHz; the second one, the 8x's.
 STAGES = [sm.hb.halfband_taps(79, 7.6), sm.STAGES[1]]
 PARAM_MAX = sm.PARAM_MAX
 P_TONE, P_VOLUME, P_FUZZ = sm.P_TONE, sm.P_VOLUME, sm.P_FUZZ
 TONE_WORDS, TONE_SEGMENTS = sm.TONE_WORDS, sm.TONE_SEGMENTS
 LOG2E, LN2 = sm.LOG2E, sm.LN2
 
-# Tablas de la base de Q3 (uniformes en vth).
+# Q3 base tables (uniform in vth).
 NB = 512
 VTH_LO, VTH_HI = -12.0, 12.0
-BUILD_ITERS = 3          # Newton por punto (desde el punto anterior)
-BUILD_FIRST = 12         # el primer punto, desde V_START
+BUILD_ITERS = 3          # Newton per point (from the previous point)
+BUILD_FIRST = 12         # the first point, from V_START
 V_START = -0.3
-BUILD_FAST = 4           # pasos por muestra mientras la salida calla
-BUILD_STEPS = 2 * (BUILD_FIRST + (NB - 1) * BUILD_ITERS)  # pasos totales
-BUILD_EVERY = 4          # con la salida activa, un paso cada 4 muestras
-DV_MAX = 0.05            # tope del paso de Newton del armado
-# Colector.
-WTHR, WSAT = -0.2, 0.15  # umbral de saturación y w inicial
+BUILD_FAST = 4           # steps per sample while the output is muted
+BUILD_STEPS = 2 * (BUILD_FIRST + (NB - 1) * BUILD_ITERS)  # total steps
+BUILD_EVERY = 4          # with the output active, one step every 4 samples
+DV_MAX = 0.05            # limit of the build's Newton step
+# Collector.
+WTHR, WSAT = -0.2, 0.15  # saturation threshold and initial w
 COL_ITERS = 1
 X_MIN = 1e-30
-# Tablas en u' = e + m − 1 (bits del float): nodos cada 1/SUB de octava.
+# Tables in u' = e + m − 1 (float bits): nodes every 1/SUB of an octave.
 SUB = 2
-# 2^f en f ∈ [−0.5, 0.5]: grado 4 (error relativo 7e-6; el 8x usa 5).
+# 2^f for f ∈ [−0.5, 0.5]: degree 4 (relative error 7e-6; the 8x uses 5).
 EXP2_C = fm._lsq_poly(lambda f: 2.0 ** f, -0.5, 0.5, 4, fixed0=1.0)
 W_LO, W_HI = -34.0, 4.0
 W0_LO, W0_HI = -6.0, 14.0
-W0_SERIES = 1.0 / 64.0   # debajo, Lambert W por serie
+W0_SERIES = 1.0 / 64.0   # below, Lambert W by series
 
 
 def _bits(x):
@@ -73,7 +73,7 @@ def _bits(x):
 
 
 def _ubits(x):
-    """u' = e + m − 1 de un float32 positivo (exacto en float64)."""
+    """u' = e + m − 1 of a positive float32 (exact in float64)."""
     return _bits(x) / 8388608.0 - 127.0
 
 
@@ -82,7 +82,7 @@ def _from_u(u):
     return 2.0 ** e * (1.0 + (u - e))
 
 
-# --- Funciones exactas (float64) para armar tablas y constantes ----------
+# --- Exact functions (float64) to build tables and constants -------------
 
 LEAK = tm.IS / tm.BR + tm.ISC3
 _ND, _NF, _NE = tm.ND * tm.VT, tm.NF * tm.VT, tm.NE * tm.VT
@@ -100,8 +100,8 @@ def _bisect(f, lo, hi, n=80):
 
 
 def h_bc(w):
-    """Exceso de corriente B-C de Q3 saturado (X) en función de w = c3 − b3
-    y su derivada."""
+    """B-C excess current of saturated Q3 (X) as a function of
+    w = c3 − b3 and its derivative."""
     er, erc = math.exp(w / _NR), math.exp(w / _NC)
     k = tm.IS * (1.0 - w / tm.VAF) + tm.IS / tm.BR
     return er * k + tm.ISC3 * erc, \
@@ -109,7 +109,7 @@ def h_bc(w):
 
 
 def w_of_x(x):
-    """Inversa de h_bc."""
+    """Inverse of h_bc."""
     return _bisect(lambda w: h_bc(w)[0] - x, -3.0, 0.8)
 
 
@@ -122,9 +122,9 @@ def lambert_w0(y):
 
 
 def bit_table(f, dfdx, lo, hi):
-    """Filas (f, df/du' a la izquierda, df/du' a la derecha) en u' de lo a
-    hi cada 1/SUB (dX/du' = 2^e a la derecha de un nodo de octava y
-    2^(e−1) a su izquierda)."""
+    """Rows (f, df/du' on the left, df/du' on the right) in u' from lo to
+    hi every 1/SUB (dX/du' = 2^e to the right of an octave node and
+    2^(e−1) to its left)."""
     rows = []
     n = int(round((hi - lo) * SUB)) + 1
     for k in range(n):
@@ -138,9 +138,10 @@ def bit_table(f, dfdx, lo, hi):
 
 
 def coef_table(rows, deriv):
-    """Coeficientes por intervalo de la cúbica de Hermite de bit_table:
-    (c0, c1, c2, c3) del valor en s ∈ [0, 1) y, con deriv, (d0, d1, d2)
-    de la derivada respecto de u' (por SUB: dX/du' se aplica aparte)."""
+    """Per-interval coefficients of the bit_table cubic Hermite:
+    (c0, c1, c2, c3) of the value in s ∈ [0, 1) and, with deriv, (d0, d1,
+    d2) of the derivative with respect to u' (times SUB: dX/du' is applied
+    separately)."""
     h, out = 1.0 / SUB, []
     for k in range(len(rows) - 1):
         v0, _, d0 = rows[k]
@@ -157,18 +158,18 @@ def coef_table(rows, deriv):
 
 
 def _t_top(n):
-    """Tope de t (un poco menos que n): int(t) ≤ n − 1."""
+    """Upper limit of t (a bit less than n): int(t) ≤ n − 1."""
     return n * (1.0 - 2.0 ** -20)
 
 
 class Consts4(sm.Consts):
-    """Constantes de la variante 8x a 4x más las del circuito reducido."""
+    """Constants of the 8x variant at 4x plus those of the reduced circuit."""
 
     def __init__(self):
         super().__init__(fs=FSI)
         self.kap = 1.0 / _NF                  # κ = 1/(NF·VT)
         self.ikap = _NF
-        self.kr7p = self.kap * self.r7p       # κ·rs de los dos lazos
+        self.kr7p = self.kap * self.r7p       # κ·rs of both loops
         self.krss = self.kap * self.rss
         self.c_i = -tm.ISD + self.a_f + self.a_e + LEAK
         self.leak = LEAK
@@ -183,7 +184,7 @@ class Consts4(sm.Consts):
         self.c_w3 = 1.5
         self.three = 3.0
         self.zero = 0.0
-        # t = bits·bka − kb (u' en pasos de 1/SUB) y la base t = vth·ihb − kb_b
+        # t = bits·bka − kb (u' in 1/SUB steps) and the base t = vth·ihb − kb_b
         self.bka = SUB / 8388608.0
         self.kb_w = (127.0 + W_LO) * SUB
         self.kb_w0 = (127.0 + W0_LO) * SUB
@@ -201,7 +202,7 @@ class Consts4(sm.Consts):
         self.w0_tab = coef_table(self.w0_rows, False)
 
     def _q_rest(self):
-        """Resistencia de salida de la etapa 1 en reposo."""
+        """Output resistance of stage 1 at rest."""
         ie, m = self.ieo, self.mo
         xg = ie * self.inf
         s = xg * self.r7p + 1.0
@@ -212,7 +213,7 @@ class Consts4(sm.Consts):
 
 
 class Tables4(sm.Tables):
-    """Perillas: fuzz_t con (rf3, gs, 1/(q_nom + rf3)) por valor."""
+    """Knobs: fuzz_t with (rf3, gs, 1/(q_nom + rf3)) per value."""
 
     def __init__(self, consts):
         super().__init__(consts)
@@ -232,7 +233,7 @@ def consts4():
 
 
 class SharcToneBender4:
-    """El circuito reducido a 4x en float32 (o float64 con exact=True)."""
+    """The reduced circuit at 4x in float32 (or float64 with exact=True)."""
 
     def __init__(self, exact=False):
         self.k = k = consts4()
@@ -252,9 +253,9 @@ class SharcToneBender4:
         self.valid = False
         self.reset()
 
-    # --- estado ----------------------------------------------------------
+    # --- state -----------------------------------------------------------
     def reset(self):
-        """Reposo de la señal; las tablas se rearman (salida en silencio)."""
+        """Signal rest point; the tables are rebuilt (output muted)."""
         c = self.c
         self.dh1 = self.dh4 = self.dh7 = self.dh2 = 0.0
         self.dh3 = self.dh5 = 0.0
@@ -266,8 +267,8 @@ class SharcToneBender4:
         self.bv = c["v_start"]
 
     def set_params(self, params):
-        """Perillas del bloque (0-255, P_*). Devuelve la ganancia de
-        salida. Si Fuzz cambió, el armado de las tablas vuelve a empezar."""
+        """Block knobs (0-255, P_*). Returns the output gain. If Fuzz
+        changed, the table build starts over."""
         r = self.r
         p = params[P_FUZZ]
         self.rf3, self.gs, self.irn = self.t_fuzz[p]
@@ -283,8 +284,8 @@ class SharcToneBender4:
         return self.t_vol[params[P_VOLUME]]
 
     def process(self, x, params):
-        """x en unidades de la Ampero (un bloque); params = (tone, volume,
-        fuzz) de 0 a 255 (P_*)."""
+        """x in Ampero units (one block); params = (tone, volume, fuzz)
+        from 0 to 255 (P_*)."""
         r = self.r
         out_k = self.set_params(params)
         out = []
@@ -306,9 +307,9 @@ class SharcToneBender4:
                 self.valid = True
         return out
 
-    # --- funciones -------------------------------------------------------
+    # --- functions -------------------------------------------------------
     def exp2(self, y):
-        """2^y con y recortado (como la del 8x, con EXP2_C de grado 4)."""
+        """2^y with y clipped (like the 8x's, with the degree-4 EXP2_C)."""
         y = min(max(y, sm.EXP_MIN2), sm.EXP_MAX2)
         if self.exact:
             return 2.0 ** y
@@ -321,14 +322,14 @@ class SharcToneBender4:
         return 1.0 / x if self.exact else fm.recipf(x)
 
     def pow2_neg_e(self, x):
-        """2^−e con e el exponente de x (dX/du' = 2^e)."""
+        """2^−e with e the exponent of x (dX/du' = 2^e)."""
         if self.exact:
             return 2.0 ** -math.floor(_ubits(x))
         return fm.from_bits((254 - (_bits(x) >> 23)) << 23)
 
     def coef_lookup(self, tab, kb, tm, x, deriv):
-        """Tabla por intervalos en u' (bits de x): valor y, con deriv, la
-        derivada respecto de x."""
+        """Per-interval table in u' (bits of x): value and, with deriv, the
+        derivative with respect to x."""
         r, c = self.r, self.c
         b = float(_bits(x)) if self.exact else f32(float(_bits(x)))
         t = min(max(r(r(b * c["bka"]) - c[kb]), 0.0), c[tm])
@@ -345,9 +346,9 @@ class SharcToneBender4:
         """w = W(X) y dw/dX."""
         return self.coef_lookup(self.w_tab, "kb_w", "tm_w", x, True)
 
-    # --- tablas de la base -----------------------------------------------
+    # --- base tables -----------------------------------------------------
     def base_current(self, v):
-        """Corriente que sale de b3 (Q3 activo) y su derivada."""
+        """Current leaving b3 (Q3 active) and its derivative."""
         r, c = self.r, self.c
         ed = self.exp2(r(v * c["k_d"]))
         ef = self.exp2(r(v * c["k_f"]))
@@ -358,10 +359,10 @@ class SharcToneBender4:
         return i, di
 
     def build_point(self):
-        """Un paso de Newton del punto en armado de las tablas de la base
-        (tab_n y luego tab_s). Cada punto parte del anterior y toma
-        BUILD_ITERS pasos (BUILD_FIRST desde V_START en el primero de cada
-        tabla); bi cuenta los que faltan (0: el punto aún no empezó)."""
+        """One Newton step of the point being built in the base tables
+        (tab_n and then tab_s). Each point starts from the previous one and
+        takes BUILD_ITERS steps (BUILD_FIRST from V_START in the first of
+        each table); bi counts the ones left (0: the point has not started)."""
         if self.bk >= 2 * NB:
             return
         r, c = self.r, self.c
@@ -389,7 +390,7 @@ class SharcToneBender4:
             self.bk += 1
 
     def base_lookup(self, tab, x, deriv=True):
-        """b3 de la tabla (nodos (v, hb·dv/dvth), Hermite) y dv/dvth."""
+        """b3 from the table (nodes (v, hb·dv/dvth), Hermite) and dv/dvth."""
         r, c = self.r, self.c
         t = min(max(r(r(x * c["ihb"]) - c["kb_b"]), 0.0), c["tm_b"])
         k = int(t)
@@ -407,8 +408,8 @@ class SharcToneBender4:
 
     # --- Q3 --------------------------------------------------------------
     def collector(self, v, c0):
-        """c3 dado b3: cerrado en activa; saturado, Newton en el exceso
-        B-C X con w = W(X)."""
+        """c3 given b3: closed-form in the active region; saturated, Newton
+        on the B-C excess X with w = W(X)."""
         r, c = self.r, self.c
         a, ia = self.tw[0], self.ia
         f = r(c["IS"] * self.exp2(r(v * c["k_f"])))
@@ -431,9 +432,9 @@ class SharcToneBender4:
         return r(v + r(w + r(dw * dx)))     # w final lineal
 
     def solve_q3(self, vth, dq, sat):
-        """b3: tabla tab_n con la corrección de q, o tab_s saturado. El
-        colector (c3) se resuelve una vez, después de decidir la
-        saturación de la etapa 1."""
+        """b3: tab_n table with the q correction, or tab_s saturated. The
+        collector (c3) is solved once, after deciding stage 1
+        saturation."""
         r = self.r
         if sat:
             v = self.base_lookup(self.tab_s, vth, False)
@@ -446,7 +447,7 @@ class SharcToneBender4:
         r, t = self.r, self.tw
         return r(r(r(self.dh3 * t[1]) + t[3]) + r(self.dh5 * t[2]))
 
-    # --- lazo del emisor -------------------------------------------------
+    # --- emitter loop ----------------------------------------------------
     def lambert(self, y):
         r, c = self.r, self.c
         if y < c["w0_series"]:
@@ -457,15 +458,15 @@ class SharcToneBender4:
         return self.coef_lookup(self.w0_tab, "kb_w0", "tm_w0", y, False)
 
     def loop1(self, vx, ism, kr):
-        """z = rs·ism·e^(κ(vx − z)) en forma cerrada (kr = κ·rs)."""
+        """z = rs·ism·e^(κ(vx − z)) in closed form (kr = κ·rs)."""
         r, c = self.r, self.c
         y = r(r(ism * kr) * self.exp2(r(vx * c["k_be1"])))
         return r(self.lambert(y) * c["ikap"])
 
-    # --- paso ------------------------------------------------------------
+    # --- step ------------------------------------------------------------
     def step(self, x):
-        """Una muestra interna; x en unidades de la Ampero. Devuelve w [V]
-        (sin el volumen)."""
+        """One internal sample; x in Ampero units. Returns w [V] (without
+        the volume)."""
         r, c = self.r, self.c
         vin = r(x * c["kv"])
         dbeta = r(r(vin * c["kvin"]) + r(r(self.dh1 + self.dh4) * c["kh"]))
@@ -491,19 +492,19 @@ class SharcToneBender4:
         dp = r(r(q * acc) + self.dc12)
         lim_p = r(r(r(self.dh7 - die_p) * c["r7p"]) + c["ksat"])
         h2 = r(self.dh2 * c["iG2"])
-        # Sin saturar: Q3 con el Thevenin de la etapa 1.
+        # Not saturated: Q3 with the Thevenin of stage 1.
         vth = r(r(dp - h2) + c["b3o"])
         rth = r(q + self.rf3)
         self.solve_q3(vth, r(q - c["q_nom"]), False)
         dvb = r(vth - self.vb)
-        # dc12 = dp − q·dvb/rth ≤ lim_p, sin dividir (rth > 0)
+        # dc12 = dp − q·dvb/rth ≤ lim_p, without dividing (rth > 0)
         if r(r(dp - lim_p) * rth) <= r(q * dvb):
             ibr = r(dvb * self.recip(rth))
             dc12 = r(dp - r(q * ibr))
             dc12 = min(dc12, r(de2 + c["ksat"]))
             db1 = r(r(c["ab"] * dc12) + dbeta)
         else:
-            # Etapa 1 saturada: c12 en el tope y el lazo con la base.
+            # Stage 1 saturated: c12 at the limit and the loop with the base.
             dc12 = lim_p
             vth = r(r(dc12 - h2) + c["b3o"])
             self.solve_q3(vth, 0.0, True)
@@ -520,7 +521,7 @@ class SharcToneBender4:
             die = r(ie - c["ieo"])
             de2 = r(r(self.dh7 - die) * c["r7p"])
             db1 = r(r(r(r(die + dir3) - dct) * c["kh"]) + db10)
-        # c3 dado b3 y la red del colector (Tone) con u = c3.
+        # c3 given b3 and the collector network (Tone) with u = c3.
         self.u = self.collector(self.vb, self.q3_c0())
         t = self.tw
         du = r(self.u - c["uo"])
@@ -528,7 +529,7 @@ class SharcToneBender4:
         self.dh3 = r(r(r(du * t[4]) + r(dh3 * t[5])) + r(dh5 * t[6]))
         self.dh5 = r(r(r(du * t[7]) + r(dh3 * t[8])) + r(dh5 * t[9]))
         w = r(r(r(du * t[10]) + r(dh3 * t[11])) + r(dh5 * t[12]))
-        # Historias de la etapa 1.
+        # Stage 1 histories.
         self.dh1 = r(r(r(db1 - vin) * c["G1x2"]) - self.dh1)
         self.dh4 = r(r(r(db1 - dc12) * c["G4x2"]) - self.dh4)
         self.dh7 = r(r(de2 * c["G7x2"]) - self.dh7)
@@ -538,10 +539,10 @@ class SharcToneBender4:
         return w
 
 
-# --- Datos para el ensamblador (effects/tone-bender-4x/tb4_data.inc) -----
+# --- Data for the assembly (effects/tone-bender-4x/tb4_data.inc) ---------
 
-# Constantes en el orden de kconst (DM(K_nombre,I1), I1 = kconst + KBIAS):
-# las primeras 64 se pueden leer en paralelo con un cómputo.
+# Constants in kconst order (DM(K_name,I1), I1 = kconst + KBIAS): the
+# first 64 can be read in parallel with a compute.
 KCONST = (
     "kv", "kvin", "kh", "ab", "iVAF", "mo", "IS2", "r7p", "vxo", "k_be1",
     "inf", "g7p", "VAF", "A0", "ieo", "iR3", "-ir3o", "G4", "ksat", "iG2",
@@ -549,10 +550,10 @@ KCONST = (
     "kr7p", "krss", "ikap", "one", "two", "three", "IS", "k_f", "leak",
     "wthr", "kb_w0", "x_min", "zero", "bka", "kb_w", "tm_w", "w0_series",
     "c_w3", "c_w4", "ihb", "hb", "tm_w0", "exp_max", "kb_b", "tm_b",
-    # armado de las tablas de la base
+    # building the base tables
     "k_d", "k_e", "isd", "a_f", "a_e", "c_i", "d_d", "d_f", "d_e",
     "dv_max",
-    # solo en lecturas sueltas (fuera de −32..31)
+    # only in standalone reads (outside −32..31)
     "exp_min", "wsat", "vth_lo", "v_start", "vo")
 KBIAS = 32
 
@@ -566,8 +567,8 @@ def kconst_values(fx):
 
 
 def asm_data(fx=None):
-    """Texto de tb4_data.inc (como tb_sharc_model.asm_data, con las tablas
-    W y W0 en la memoria interna y fuzz_t de tres palabras)."""
+    """Text of tb4_data.inc (like tb_sharc_model.asm_data, with the W and
+    W0 tables in internal memory and a three-word fuzz_t)."""
     fx = fx or SharcToneBender4()
     eq = []
     for k, taps in enumerate(STAGES):
@@ -586,8 +587,8 @@ def asm_data(fx=None):
            ("BUILD_FAST", BUILD_FAST), ("BUILD_EVERY", BUILD_EVERY), ("COL_ITERS", COL_ITERS),
            ("W_N", len(fx.w_tab)), ("W0_N", len(fx.w0_tab))]
     eq += [(sm._name(n), i - KBIAS) for i, n in enumerate(KCONST)]
-    out = ["; Generado por: python3 -B tools/tb4_sharc_model.py --data "
-           "effects/tone-bender-4x/tb4_data.inc", "; No editar a mano.", ""]
+    out = ["; Generated by: python3 -B tools/tb4_sharc_model.py --data "
+           "effects/tone-bender-4x/tb4_data.inc", "; Do not edit by hand.", ""]
     out += [f"        .equ {k}, {v}" for k, v in eq]
     out += ["", "        .data DATA_TABLES"]
     for k, taps in enumerate(STAGES):

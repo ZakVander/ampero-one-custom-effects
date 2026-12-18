@@ -126,7 +126,7 @@ recommendations accepted; MPSA13 model for ngspice.
 ## Phase 1 results (ngspice, informative)
 
 `tools/bazz_ref.py` (≈6 s, cases in parallel) →
-`spice/ref/caracterizacion.json` and `spice/ref/ondas.npz`.
+`spice/ref/characterization.json` and `spice/ref/waves.npz`.
 
 - **Operating point:** V_B = 1.028 V, V_C = 1.182 V, I_C ≈ 0.78 mA. The
   diode drops 0.154 V because it only carries I_B.
@@ -154,7 +154,7 @@ recommendations accepted; MPSA13 model for ngspice.
   determinant (no g_d² cancellation), base predictor (follows the input
   through C1), maximum step 0.2 V and linear extension of the exponential
   above arg = 40. It starts at the operating point.
-- `tools/bazz_fit.py` → `parametros.json`: n_f = 1.446, is_f = 1.18e-15,
+- `tools/bazz_fit.py` → `params.json`: n_f = 1.446, is_f = 1.18e-15,
   β_f = 11,259, n_r = 1.274, is_r = 1.23e-11, β_r = 6.28; diode
   n_d = 1.752, is_d = 2.52e-9. Saturation: residual ≤ 11 mV.
 - `tools/tests/test_bazz_fuss_model.py`: 13 tests (M2, M7, M8, M11,
@@ -318,7 +318,7 @@ volume at maximum.
   complete firmware (pedal, gate and Wave Shaper).
 - Knobs: Sound Clone already has Gain and VOL as parameters 0 and 1 (the
   ones the module reads); the count for 87 drops from 5 to 2 so that Bass,
-  Middle and Treble are not shown. A `--bazz-5-perillas` variant keeps all
+  Middle and Treble are not shown. A `--bazz-5-knobs` variant keeps all
   5 in case the reduced count caused display problems.
 - Effect name: "Bazz Fuss" instead of "Sound Clone 2".
 - Firmware builds: `work/patched/ampero_cfw_bazz.bin` (checksum 0x61) and
@@ -422,7 +422,7 @@ volume at maximum.
   it reads `FX1_INDEX[r1][r2]` at run time. Without the Bazz the previous
   routine is still generated, so the normal firmware (0x2F) does not change.
 - It requires the gate (`build_firmware.py` enforces it). With
-  `--bazz-5-perillas` the Sound Clone names remain.
+  `--bazz-5-knobs` the Sound Clone names remain.
 - Verified with `tools/ghidra/EmuNames.java` and the complete ARM patch:
   only the names of FX1 33, FX2 4, FX1/FX2 90 and FX1/FX2 87 change. FX1
   and FX2 87 show Gain, Volume, R1 and Transistor, with defaults 50, 50, 0,
@@ -451,16 +451,16 @@ volume at maximum.
   |---|---|
   | normal | 0x2F |
   | `--fuzz` | 0x6D |
-  | `--fuzz-fina` | 0x96 |
-  | `--carga` | 0xB3 |
+  | `--fuzz-fine` | 0x96 |
+  | `--load` | 0xB3 |
   | `--bazz` | 0x32 |
 
-- **`--fuzz-fina`:** can also be combined. That variant also takes Sound
+- **`--fuzz-fine`:** can also be combined. That variant also takes Sound
   Clone 3's space, which then uses the bytes of another identical Sound
   Clone module. It used to always take Sound Clone 2's, which with the Bazz
   is no longer stock. Now `sharc_patch.merge_slots` takes the previous one
   if it is still identical and, if not, the first identical one in the
-  table: Sound Clone 1. The ARM of `--bazz --fuzz-fina` is the same as that
+  table: Sound Clone 1. The ARM of `--bazz --fuzz-fine` is the same as that
   of `--bazz --fuzz`, so the emulation is valid for both. Firmware:
   `work/patched/ampero_cfw_bazz_fuzzfina.bin` (checksum 0xFF).
 - **Verification:** `tools/ghidra/EmuNames.java` with the combined firmware

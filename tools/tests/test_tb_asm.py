@@ -1,8 +1,8 @@
-"""Pruebas del Tone Bender MK III ensamblado (effects/tone-bender/) en el
-simulador: coincide bit a bit con tb_sharc_model.SharcToneBender (la
-especificación), recorre todas las ramas de pnj y el costo por muestra.
+"""Tests of the assembled Tone Bender MK III (effects/tone-bender/) in the
+simulator: it matches tb_sharc_model.SharcToneBender (the specification)
+bit for bit, covers every pnj branch, and the cost per sample.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest tools.tests.test_tb_asm -v
 """
 
@@ -23,8 +23,8 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 TB_DIR = os.path.join(ROOT, "effects", "tone-bender")
 DATA = os.path.join(TB_DIR, "tb_data.inc")
 BUF, PARAMS, FLAG = 0xD0000, 0xD1000, 0xD2000
-CYCLES_MAX = 4700              # ciclos por muestra (estimados)
-JUMP_CYCLES = 2                # ciclos extra de un salto sin (DB)
+CYCLES_MAX = 4700              # cycles per sample (estimated)
+JUMP_CYCLES = 2                # extra cycles of a jump without (DB)
 f32 = sm.f32
 
 _CACHE = {}
@@ -39,7 +39,7 @@ def program(slot=1):
 
 
 class Module:
-    """El módulo en el simulador, con el contrato del programa base."""
+    """The module in the simulator, with the base program's contract."""
 
     def __init__(self, slot=1):
         self.prog = program(slot)
@@ -70,8 +70,8 @@ def note(n, amp, f0=330.0, start=0):
 
 
 def run_blocks(mod, ref, x, params, block=16):
-    """Procesa x de a bloques en el módulo y en la especificación; devuelve
-    el primer bloque distinto (o None)."""
+    """Processes x block by block in the module and in the specification;
+    returns the first differing block (or None)."""
     for b in range(0, len(x), block):
         xs = x[b:b + block]
         if mod.process(xs, params)[0] != ref.process(xs, params):
@@ -83,18 +83,18 @@ class Data(unittest.TestCase):
     def test_data_file_is_current(self):
         with open(DATA, encoding="utf-8") as f:
             self.assertEqual(f.read(), sm.asm_data(),
-                             "regenerar con tb_sharc_model.py --data")
+                             "regenerate with tb_sharc_model.py --data")
 
     def test_filter_assumptions(self):
-        """tb_core.inc supone 29, 6 y 4 pares (etapas 0 a 2) y retardo
-        central = pares − 1 en las etapas 1 y 2."""
+        """tb_core.inc assumes 29, 6 and 4 pairs (stages 0 to 2) and center
+        delay = pairs − 1 in stages 1 and 2."""
         phases = [hb.halfband_phases(t, 1.0) for t in sm.STAGES]
         self.assertEqual([len(c) for c, _, _ in phases], [29, 6, 4])
         self.assertEqual([lag for _, _, lag in phases[1:]], [5, 3])
 
     def test_step_assumptions(self):
-        """El paso hace una iteración de Q3 (sin bucle) y los temporales
-        quedan a −32..31 de vb0 (DM(x-vb0,I5))."""
+        """The step does one Q3 iteration (no loop) and the temporaries
+        stay within −32..31 of vb0 (DM(x-vb0,I5))."""
         self.assertEqual(sm.Q3_ITERS, 1)
         sym = program().symbols
         names = [k for k in sym if k.startswith(("ST_D", "ST_I", "ST_V",
@@ -104,11 +104,11 @@ class Data(unittest.TestCase):
 
 
 class ModuleExact(unittest.TestCase):
-    """El módulo ensamblado da exactamente lo que SharcToneBender.process."""
+    """The assembled module gives exactly what SharcToneBender.process gives."""
 
     def test_sequence(self):
-        """Bloques de distinto largo (también vacío e impar) y perillas que
-        cambian entre bloques; las dos posiciones del par."""
+        """Blocks of different lengths (also empty and odd) and knobs that
+        change between blocks; both positions of the pair."""
         mod, ref = Module(), sm.SharcToneBender()
         plan = [(9, [255, 255, 255], 0.9), (4, [0, 200, 0], 0.05),
                 (1, [77, 255, 128], 0.5), (0, [3, 0, 10], 0.1),
@@ -141,8 +141,8 @@ class ModuleExact(unittest.TestCase):
 
 
 class Branches(unittest.TestCase):
-    """Todas las ramas del paso: etapa 1 saturada y pnj (sin limitar,
-    con vo > 0 y log2, con arg ≤ 0 y con vo ≤ 0)."""
+    """Every branch of the step: stage 1 saturated and pnj (unlimited,
+    with vo > 0 and log2, with arg ≤ 0 and with vo ≤ 0)."""
 
     def _run(self, x, params):
         mod, ref = Module(), sm.SharcToneBender()
@@ -160,21 +160,21 @@ class Branches(unittest.TestCase):
                                           "PNJ_CRIT", "LOG2F")}
 
     def test_step_input(self):
-        """Escalón de 1.0 con Fuzz al máximo: saturación y pnj con log2."""
+        """1.0 step with Fuzz at maximum: saturation and pnj with log2."""
         h = self._run([0.0] * 20 + [1.0] * 44, (255, 255, 255))
         for k in ("ST_SAT", "PNJ", "PNJ_NEG", "LOG2F"):
             self.assertGreater(h[k], 0, k)
-        self.assertGreater(h["LOG2F"], h["PNJ_NEG"])   # también vo > 0
+        self.assertGreater(h["LOG2F"], h["PNJ_NEG"])   # also vo > 0
 
     def test_arg_limit(self):
-        """Cuadrada de 196 Hz: pnj con arg ≤ 0 (devuelve vcrit)."""
+        """196 Hz square: pnj with arg ≤ 0 (returns vcrit)."""
         x = [0.3 if (k * 392 // sm.FS) % 2 else -0.3 for k in range(288)]
         self.assertGreater(self._run(x, (255, 255, 255))["PNJ_CRIT"], 0)
 
 
 class Cost(unittest.TestCase):
-    """Ciclos por muestra estimados (instrucciones más saltos sin (DB)) en
-    régimen."""
+    """Estimated cycles per sample (instructions plus jumps without (DB))
+    in steady state."""
 
     def test_cycles(self):
         mod = Module()
@@ -193,7 +193,7 @@ class Cost(unittest.TestCase):
         before = m.steps
         mod.process(note(n, 0.5, start=16), [128, 255, 200])
         cycles = (m.steps - before + JUMP_CYCLES * stats["jumps"]) / n
-        print(f"\nTone Bender: {cycles:.0f} ciclos por muestra (estimados)")
+        print(f"\nTone Bender: {cycles:.0f} cycles per sample (estimated)")
         self.assertLessEqual(cycles, CYCLES_MAX)
 
 

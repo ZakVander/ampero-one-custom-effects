@@ -1,12 +1,12 @@
-"""Pruebas de las tablas de parámetros del ARM (arm_params): valores por
-defecto y la ranura Sound Clone 5 con 7 parámetros. Necesitan el firmware
+"""Tests of the ARM parameter tables (arm_params): default values and the
+Sound Clone 5 slot with 7 parameters. They need the firmware
 (AMPERO_FW).
 
-Verificado además en el emulador de Ghidra (tools/ghidra/EmuNames.java,
-que también lee valores por defecto y máximos): de todos los parámetros de
-todos los bloques solo cambian los de FX1 90 y FX2 90 (y los del gate).
+Also verified in the Ghidra emulator (tools/ghidra/EmuNames.java, which
+also reads default values and maxima): of all the parameters of all the
+blocks only those of FX1 90 and FX2 90 (and the gate's) change.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -24,18 +24,18 @@ import sharc_patch as patch  # noqa: E402
 from sharc_encode import AsmError  # noqa: E402
 
 FW = os.environ.get("AMPERO_FW", os.path.expanduser(
-    "~/Documentos/Ampero One_firmware_V3.1.bin"))
+    "~/Documents/Ampero One_firmware_V3.1.bin"))
 NAMES = ["Tap -1", "Tap -0.5", "Tap 0", "Tap +0.5", "Tap +1", "Gain",
          "Pre-LP"]
 VALUES = [0, 25, 50, 75, 100, 0, 100]
 
 
-SYNC_TABLES = {ap.FX1: 0x200080D8, ap.FX2: 0x200083B0}   # en la DTCM
+SYNC_TABLES = {ap.FX1: 0x200080D8, ap.FX2: 0x200083B0}   # in the DTCM
 SYNC_VALUES = {ap.FX1: 0x20008244, ap.FX2: 0x2000851C}
 
 
 def _dtcm(fw, addr):
-    """(base, datos) de la región de la DTCM, descomprimida, que contiene
+    """(base, data) of the DTCM region, decompressed, that contains
     addr."""
     _, off, size = fwtool.sections(fw)[0]
     sec = fw[off:off + size]
@@ -46,7 +46,7 @@ def _dtcm(fw, addr):
             data, _ = fwtool.armlink_decompress(blob2,
                                                 src - fwtool.BLOB2_BASE, n)
             return dst, data
-    raise AssertionError(f"no se encontró la región de 0x{addr:X}")
+    raise AssertionError(f"region of 0x{addr:X} not found")
 
 
 def _diff(a, b):
@@ -58,7 +58,7 @@ def _span(fw, addr, n):
     return set(range(o, o + n))
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class Defaults(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -66,7 +66,7 @@ class Defaults(unittest.TestCase):
             cls.fw = f.read()
 
     def test_known_values(self):
-        # Los de la emulación de FUN_00016790.
+        # The ones from the emulation of FUN_00016790.
         self.assertEqual(ap.defaults(self.fw, ap.FX1, 33), [40, 80, 50, 0, 1])
         self.assertEqual(ap.defaults(self.fw, ap.FX2, 4), [40, 80, 50, 0, 1])
         self.assertEqual(ap.defaults(self.fw, ap.FX1, 0), [25, 50])
@@ -85,14 +85,14 @@ class Defaults(unittest.TestCase):
         self.assertEqual(patch.check_firmware(new), [])
 
     def test_set_default_rejects(self):
-        with self.assertRaisesRegex(AsmError, "no es 40"):
+        with self.assertRaisesRegex(AsmError, "is not 40"):
             ap.set_default(self.fw, ap.FX1, 33, 2, 100, 40)
         for v in (-1, 101):
             with self.assertRaises(AsmError):
                 ap.set_default(self.fw, ap.FX1, 33, 2, v, 50)
 
 
-@unittest.skipUnless(os.path.exists(FW), "firmware no disponible")
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class InstallSlot(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -150,8 +150,8 @@ class InstallSlot(unittest.TestCase):
         self.assertLessEqual(_diff(self.fw, self.new), allowed)
 
     def test_no_linked_parameters(self):
-        # Lo que hace FUN_0001B3F8: un byte por parámetro, por el puntero
-        # de la DTCM. En la ranura 90, los 7 en 0 (antes el 7.º era 0x64).
+        # What FUN_0001B3F8 does: one byte per parameter, through the DTCM
+        # pointer. In slot 90, all 7 at 0 (the 7th used to be 0x64).
         for block, table in SYNC_TABLES.items():
             base, dtcm = _dtcm(self.fw, table)
             ptr = fwtool.u32(dtcm, table - base + 4 * 90)
@@ -162,8 +162,8 @@ class InstallSlot(unittest.TestCase):
             self.assertEqual(self.fw[o + 6], 0x64)
 
     def test_changed_link_value_is_never_read(self):
-        # El byte que se pone en 0 es el primero de los valores de vínculo
-        # del algoritmo 0, que no tiene parámetros vinculados.
+        # The byte set to 0 is the first of the link values of algorithm
+        # 0, which has no linked parameters.
         for block, table in SYNC_TABLES.items():
             base, dtcm = _dtcm(self.fw, table)
             self.assertEqual(fwtool.u32(dtcm, SYNC_VALUES[block] - base),
@@ -192,11 +192,11 @@ class InstallSlot(unittest.TestCase):
 
 
 
-@unittest.skipUnless(os.path.exists(FW), "falta el firmware (AMPERO_FW)")
+@unittest.skipUnless(os.path.exists(FW), "firmware missing (AMPERO_FW)")
 class NameCloneTest(unittest.TestCase):
-    """Sound Clone 4 con nombres propios (el fuzz), después del wave
-    shaper. Verificado en el emulador de Ghidra: solo cambian FX1 89 y FX2
-    89 (con arm_names.rename(..., fx2_also=(89, 90)))."""
+    """Sound Clone 4 with custom names (the fuzz), after the Wave Shaper.
+    Verified in the Ghidra emulator: only FX1 89 and FX2 89 change (with
+    arm_names.rename(..., fx2_also=(89, 90)))."""
 
     FF = ["Drive", "Volume", "Gate", "Comp", "Stab"]
 
@@ -239,9 +239,9 @@ class NameCloneTest(unittest.TestCase):
         with self.assertRaises(AsmError):
             ap.name_clone(self.fw, self.FF, [50] * 5, "Fuzz")   # sin slot
         with self.assertRaises(AsmError):
-            ap.name_clone(self.new, self.FF, [50] * 5, "Fuzz")  # dos veces
-        # 1 a 5 nombres (con menos se reduce la cantidad visible), con
-        # otros tantos valores.
+            ap.name_clone(self.new, self.FF, [50] * 5, "Fuzz")  # twice
+        # 1 to 5 names (with fewer the visible count is reduced), with as
+        # many values.
         for names, values in (([], []), (self.FF + ["X"], [50] * 6),
                               (self.FF[:4], [50] * 5)):
             with self.assertRaises(AsmError):
@@ -250,8 +250,8 @@ class NameCloneTest(unittest.TestCase):
             ap.name_clone(self.ws, self.FF, [50] * 5, "Fuzz", 87)
 
     def test_clone3_with_three_knobs(self):
-        """Sound Clone 3 con 3 perillas junto con Sound Clone 4, en una
-        sola llamada (comparten el espacio libre)."""
+        """Sound Clone 3 with 3 knobs together with Sound Clone 4, in a
+        single call (they share the free space)."""
         tb = ["Tone", "Volume", "Fuzz"]
         new = ap.name_clones(self.ws, [
             (an.SOUND_CLONE3, tb, [70, 50, 50], "Tone Bender"),
@@ -270,8 +270,8 @@ class NameCloneTest(unittest.TestCase):
 
 
     def test_with_bazz_defaults_uses_spare_cave(self):
-        # Con los valores de Sound Clone 2 (Bazz Fuss) en el espacio libre,
-        # los punteros van al mensaje de reserva y el resto se reparte.
+        # With Sound Clone 2's values (Bazz Fuss) in the free space, the
+        # pointers go to the reserve message and the rest is shared out.
         bz = ap.set_clone2_defaults(self.ws, [50, 50, 0, 0, 50])
         new = ap.name_clone(bz, self.FF, [50, 50, 50, 50, 100],
                             "Fuzz Factory")
@@ -298,7 +298,7 @@ class NameCloneTest(unittest.TestCase):
         self.assertLessEqual(_diff(bz, new), allowed)
 
 
-@unittest.skipUnless(os.path.exists(FW), "falta el firmware (AMPERO_FW)")
+@unittest.skipUnless(os.path.exists(FW), "firmware missing (AMPERO_FW)")
 class Clone2Names(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -335,15 +335,15 @@ class Clone2Names(unittest.TestCase):
         self.assertLessEqual(_diff(self.sw, self.new), allowed)
 
     def test_rejects(self):
-        with self.assertRaises(AsmError):           # sin los interruptores
+        with self.assertRaises(AsmError):           # without the switches
             ap.set_clone2_names(ap.set_count(self.fw, ap.FX1, 87, 4, 5),
                                 ["Gain", "Volume", "R1", "Transistor"])
-        with self.assertRaises(AsmError):           # cantidad
+        with self.assertRaises(AsmError):           # count
             ap.set_clone2_names(self.sw, ["Gain", "Volume", "R1"])
-        with self.assertRaises(AsmError):           # ya aplicado
+        with self.assertRaises(AsmError):           # already applied
             ap.set_clone2_names(self.new, ["Gain", "Volume", "R1",
                                            "Transistor"])
-        with self.assertRaises(AsmError):           # no caben las cadenas
+        with self.assertRaises(AsmError):           # the strings do not fit
             ap.set_clone2_names(self.sw, ["Aaaaaaaaaa", "Bbbbbbbb",
                                           "R1", "Transistor"])
 

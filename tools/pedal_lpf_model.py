@@ -1,58 +1,58 @@
 #!/usr/bin/env python3
-"""Modelo de referencia del filtro del pedal interno (canal 1 del ADC).
+"""Reference model of the internal pedal filter (ADC channel 1).
 
-Reemplaza la histéresis original (zona muerta de 16 cuentas + contador de
-confirmación de 256 llamadas) de FUN_00002754 por:
+Replaces the original hysteresis (16-count dead zone + 256-call
+confirmation counter) of FUN_00002754 with:
 
-1. Pasa-bajos: polos reales en cascada, en punto fijo. Por defecto, dos
-   secciones de segundo orden en cascada (cuarto orden, -3 dB en ~3.5 Hz):
-   la primera con a = 1/128 (~8 Hz) y la segunda con a = 1/256 (~4 Hz).
-   Cada polo es una etapa
+1. Low-pass: real poles in cascade, in fixed point. By default, two
+   second-order sections in cascade (fourth order, -3 dB at ~3.5 Hz): the
+   first with a = 1/128 (~8 Hz) and the second with a = 1/256 (~4 Hz).
+   Each pole is a stage
 
-     A (etapas pares):   acc += (entrada - acc) >> k
-     B (etapas impares): acc -= (acc - entrada) >> k
+     A (even stages):   acc += (input - acc) >> k
+     B (odd stages):    acc -= (acc - input) >> k
 
-   con entrada = x·2^F + BIAS en la primera y la etapa anterior en las
-   demás; y = acc_última >> F.
+   with input = x·2^F + BIAS in the first one and the previous stage in
+   the others; y = acc_last >> F.
 
-2. Zona muerta de D cuentas SIN contador (deadband): la salida retenida
-   solo cambia cuando y se aleja D cuentas o más, y entonces salta a y.
-   Con el pedal quieto, el ruido lento que pasa el filtro (probablemente
-   aliasing de interferencias cerca de múltiplos de 10 kHz) no mueve
-   Position, si su valor pico a pico es menor que D. Al barrer, avanza de a
-   D cuentas sin congelarse.
+2. Dead zone of D counts WITHOUT a counter (deadband): the held output
+   only changes when y moves D counts or more away, and then it jumps to
+   y. With the pedal at rest, the slow noise the filter lets through
+   (probably aliasing of interference near multiples of 10 kHz) does not
+   move Position, if its peak-to-peak value is smaller than D. When
+   sweeping, it advances D counts at a time without freezing.
 
-Historia (docs/pedal-lpf.md): solo pasa-bajos de 2.º orden a 10 Hz y a
-2 Hz: oscilaba. 2.º orden a 4 Hz + D = 4: no oscila. 2.º orden a 2 Hz +
-D = 2: oscila.
+History (docs/pedal-lpf.md): low-pass only, 2nd order at 10 Hz and at
+2 Hz: it oscillated. 2nd order at 4 Hz + D = 4: it does not oscillate.
+2nd order at 2 Hz + D = 2: it oscillates.
 
-- x: promedio de 32 lecturas del ADC (12 bits, 0..4095) que ya calcula
+- x: average of 32 ADC readings (12 bits, 0..4095) already computed by
   FUN_00002754.
-- La rutina corre a FS_HZ: PIT canal 0 con LDVAL = reloj·100/1e6 (100 µs)
-  dispara la cadena ADC_ETC -> DMA, y la interrupción del DMA
-  (FUN_0000a96c) llama a FUN_00002754 (FUN_0001acd8, análisis estático).
-- Estado: acc1 y acc2 en las casillas de 32 bits que usaban el contador
-  del canal 1 (0x20004C40, r3) y su último valor crudo (0x20004C4C, r2);
-  acc3 y acc4 en la ITCM, junto al código (arm_pedal.STATE). El valor
-  retenido es la salida que guarda el firmware (0x20004C7E), ya con el
-  recorte "< 3 -> 0" de 0x4616.
-- ">>" es desplazamiento aritmético (redondea hacia -inf). Una etapa A
-  llega exacta bajando y se detiene hasta 2^k - 1 unidades por debajo
-  subiendo; una B, al revés. Con A y B alternadas, la última etapa termina
-  en x·2^F + BIAS ± sum(2^k - 1), y con esa suma <= BIAS < 2^F - suma, y
-  es x exacta en ambos sentidos, también 0 y 4095. BIAS = media cuenta.
+- The routine runs at FS_HZ: PIT channel 0 with LDVAL = clock·100/1e6
+  (100 µs) triggers the ADC_ETC -> DMA chain, and the DMA interrupt
+  (FUN_0000a96c) calls FUN_00002754 (FUN_0001acd8, static analysis).
+- State: acc1 and acc2 in the 32-bit slots that held the channel 1
+  counter (0x20004C40, r3) and its last raw value (0x20004C4C, r2); acc3
+  and acc4 in the ITCM, next to the code (arm_pedal.STATE). The held
+  value is the output the firmware stores (0x20004C7E), already with the
+  "< 3 -> 0" clamp of 0x4616.
+- ">>" is an arithmetic shift (rounds toward -inf). An A stage arrives
+  exactly when going down and stops up to 2^k - 1 units below when going
+  up; a B stage, the other way around. With A and B alternating, the last
+  stage ends at x·2^F + BIAS ± sum(2^k - 1), and with that sum <= BIAS <
+  2^F - sum, y is exactly x in both directions, also 0 and 4095.
+  BIAS = half a count.
 
-El modelo sigue instrucción por instrucción el código Thumb de
-arm_pedal (lowpass_code, stages_code, deadband_code), con aritmética de 32
-bits.
+The model follows the Thumb code of arm_pedal (lowpass_code, stages_code,
+deadband_code) instruction by instruction, with 32-bit arithmetic.
 
-Uso:
-  pedal_lpf_model.py [--filtro N]            respuesta en frecuencia
-  pedal_lpf_model.py --vectores V [--zona D] [--filtro N]
-                                             vectores "x acc1..accN ret"
-                                             para tools/ghidra/EmuPedal.java
-  pedal_lpf_model.py --comparar V SALIDA [--zona D] [--filtro N]
-                                             compara la emulación con step
+Usage:
+  pedal_lpf_model.py [--filter N]            frequency response
+  pedal_lpf_model.py --vectors V [--zone D] [--filter N]
+                                             "x acc1..accN held" vectors
+                                             for tools/ghidra/EmuPedal.java
+  pedal_lpf_model.py --compare V OUTPUT [--zone D] [--filter N]
+                                             compares the emulation with step
 """
 
 import argparse
@@ -61,40 +61,40 @@ import math
 import random
 import sys
 
-FS_HZ = 10_000          # frecuencia de FUN_00002754
-# Filtros disponibles: nombre -> k de cada etapa (a = 2^-k). Dos etapas =
-# una sección de 2.º orden; cuatro = dos secciones en cascada.
+FS_HZ = 10_000          # rate of FUN_00002754
+# Available filters: name -> k of each stage (a = 2^-k). Two stages = one
+# 2nd-order section; four = two sections in cascade.
 FILTERS = {
-    "2o-8hz": (7, 7),
-    "2o-4hz": (8, 8),           # probado: con D = 4 no oscila
-    "2o-2hz": (9, 9),           # probado: con D = 2 oscila
-    "4o-3.5hz": (7, 7, 8, 8),   # lineal: no oscila; exponencial: un poco
-    "4o-3hz": (7, 8, 8, 8),     # primera sección con polos ~8 y ~4 Hz
+    "2nd-8hz": (7, 7),
+    "2nd-4hz": (8, 8),          # tested: with D = 4 it does not oscillate
+    "2nd-2hz": (9, 9),          # tested: with D = 2 it oscillates
+    "4th-3.5hz": (7, 7, 8, 8),  # linear: does not oscillate; exponential: a bit
+    "4th-3hz": (7, 8, 8, 8),    # first section with poles at ~8 and ~4 Hz
 }
-FILTER = "4o-3.5hz"
+FILTER = "4th-3.5hz"
 STAGES = FILTERS[FILTER]
 K_RANGE = range(1, 12)
-F = 12                  # bits fraccionarios del acumulador
-BIAS = 1 << (F - 1)     # media cuenta: (x·16 + 8) << 8
+F = 12                  # fractional bits of the accumulator
+BIAS = 1 << (F - 1)     # half a count: (x·16 + 8) << 8
 X_MAX = 4095
-DEADBAND = 3            # D por defecto
-DEADBAND_MAX = 128      # 2·D - 2 tiene que entrar en un imm8 de cmp.w
+DEADBAND = 3            # default D
+DEADBAND_MAX = 128      # 2·D - 2 has to fit in a cmp.w imm8
 
 
 def stall(ks):
-    """Error máximo en reposo de la última etapa: suma de 2^k - 1."""
+    """Maximum error at rest of the last stage: sum of 2^k - 1."""
     return sum((1 << k) - 1 for k in ks)
 
 
 def wrap32(v):
-    """Entero con signo de 32 bits (lo que deja add.w/sub.w en un
-    registro)."""
+    """Signed 32-bit integer (what add.w/sub.w leave in a
+    register)."""
     v &= 0xFFFFFFFF
     return v - (1 << 32) if v & 0x80000000 else v
 
 
 def lowpass(accs, x, ks=STAGES):
-    """Pasa-bajos. accs = (acc1, ..., accN). Devuelve (accs nuevos, y)."""
+    """Low-pass. accs = (acc1, ..., accN). Returns (new accs, y)."""
     inp = wrap32(((x << (F - 8)) + (BIAS >> 8)) << 8)   # lsl.w; adds; lsls
     out = []
     for i, (acc, k) in enumerate(zip(accs, ks)):
@@ -108,33 +108,33 @@ def lowpass(accs, x, ks=STAGES):
 
 
 def deadband(y, held, d=DEADBAND):
-    """Zona muerta: el retenido si |y - retenido| < d, y si no.
-    Comparación sin signo de (y - retenido) + (d - 1) con 2·d - 2."""
+    """Dead zone: the held value if |y - held| < d, otherwise y.
+    Unsigned comparison of (y - held) + (d - 1) with 2·d - 2."""
     u = wrap32(y - held + (d - 1)) & 0xFFFFFFFF   # sub.w; add.w
     return y if u > 2 * d - 2 else held           # cmp.w; bhi; ldrh.w
 
 
 def firmware_output(out):
-    """Lo que hace el firmware después (0x4616): valores < 3 valen 0."""
+    """What the firmware does afterwards (0x4616): values < 3 become 0."""
     return 0 if out < 3 else out
 
 
 def initial(ks=STAGES):
-    """Estado al encender: acumuladores y retenido en 0."""
+    """State at power-on: accumulators and held value at 0."""
     return (0,) * (len(ks) + 1)
 
 
 def step(state, x, d=DEADBAND, ks=STAGES):
-    """Una llamada de FUN_00002754 para el canal 1.
-    state = (acc1, ..., accN, retenido). Devuelve (state nuevo, r1 en
-    0x4616); el retenido nuevo es firmware_output(r1)."""
+    """One call of FUN_00002754 for channel 1.
+    state = (acc1, ..., accN, held). Returns (new state, r1 at 0x4616);
+    the new held value is firmware_output(r1)."""
     accs, y = lowpass(state[:-1], x, ks)
     out = deadband(y, state[-1], d)
     return (*accs, firmware_output(out)), out
 
 
 def run(xs, state=None, d=DEADBAND, ks=STAGES):
-    """Filtra una secuencia; devuelve (estado final, valores guardados)."""
+    """Filters a sequence; returns (final state, stored values)."""
     state = initial(ks) if state is None else state
     outs = []
     for x in xs:
@@ -144,7 +144,7 @@ def run(xs, state=None, d=DEADBAND, ks=STAGES):
 
 
 def run_lowpass(xs, accs=None, ks=STAGES):
-    """Solo el pasa-bajos; devuelve (acumuladores finales, salidas y)."""
+    """Only the low-pass; returns (final accumulators, outputs y)."""
     accs = (0,) * len(ks) if accs is None else accs
     outs = []
     for x in xs:
@@ -154,7 +154,7 @@ def run_lowpass(xs, accs=None, ks=STAGES):
 
 
 def response(f_hz, ks=STAGES, fs=FS_HZ):
-    """Respuesta compleja de los polos en cascada."""
+    """Complex response of the cascaded poles."""
     z = cmath.exp(2j * math.pi * f_hz / fs)
     h = 1
     for k in ks:
@@ -174,7 +174,7 @@ def group_delay_ms(f_hz, ks=STAGES, fs=FS_HZ, df=1e-3):
 
 
 def cutoff(ks=STAGES, fs=FS_HZ):
-    """Frecuencia de -3 dB, por bisección."""
+    """-3 dB frequency, by bisection."""
     lo, hi = 0.0, fs / 2
     for _ in range(200):
         f = (lo + hi) / 2
@@ -186,9 +186,9 @@ def cutoff(ks=STAGES, fs=FS_HZ):
 
 
 def vectors(d=DEADBAND, ks=STAGES, seed=1):
-    """Entradas (x, acc1..accN, retenido) de un paso: escalones entre los
-    topes, saltos al azar, una rampa, ruido alrededor de un punto fijo,
-    estados extremos y los bordes de la zona muerta."""
+    """Inputs (x, acc1..accN, held) of a step: steps between the limits,
+    random jumps, a ramp, noise around a fixed point, extreme states and
+    the edges of the dead zone."""
     rng = random.Random(seed)
     n = len(ks)
     xs = ([X_MAX] * 600 + [0] * 600
@@ -224,43 +224,43 @@ def _compare(vs, res, d, ks):
         if tuple(r) != (out, *new[:n]):
             bad += 1
             if bad <= 5:
-                print(f"distinto: x={x} estado={state} emulado={r} "
-                      f"modelo={(out, *new[:n])}")
+                print(f"different: x={x} state={state} emulated={r} "
+                      f"model={(out, *new[:n])}")
     return bad
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--vectores", metavar="V")
-    ap.add_argument("--comparar", nargs=2, metavar=("V", "SALIDA"))
-    ap.add_argument("--zona", type=int, default=DEADBAND, metavar="D")
-    ap.add_argument("--filtro", choices=sorted(FILTERS), default=FILTER)
+    ap.add_argument("--vectors", metavar="V")
+    ap.add_argument("--compare", nargs=2, metavar=("V", "OUTPUT"))
+    ap.add_argument("--zone", type=int, default=DEADBAND, metavar="D")
+    ap.add_argument("--filter", choices=sorted(FILTERS), default=FILTER)
     a = ap.parse_args()
-    ks = FILTERS[a.filtro]
-    if a.vectores:
-        with open(a.vectores, "w", encoding="utf-8") as f:
+    ks = FILTERS[a.filter]
+    if a.vectors:
+        with open(a.vectors, "w", encoding="utf-8") as f:
             f.writelines(" ".join(map(str, v)) + "\n"
-                         for v in vectors(a.zona, ks))
-    elif a.comparar:
-        with open(a.comparar[0], encoding="utf-8") as f:
+                         for v in vectors(a.zone, ks))
+    elif a.compare:
+        with open(a.compare[0], encoding="utf-8") as f:
             vs = [tuple(map(int, l.split())) for l in f if l.strip()]
-        with open(a.comparar[1], encoding="utf-8") as f:
+        with open(a.compare[1], encoding="utf-8") as f:
             lines = [l.split() for l in f if l.strip()]
         print("\n".join(" ".join(l[1:]) for l in lines if l[0] == "#"))
         res = [tuple(map(int, l)) for l in lines if l[0] != "#"]
         if len(res) != len(vs):
-            sys.exit(f"error: {len(res)} resultados para {len(vs)} vectores")
-        bad = _compare(vs, res, a.zona, ks)
-        print(f"{len(vs)} vectores, {bad} diferencias")
+            sys.exit(f"error: {len(res)} results for {len(vs)} vectors")
+        bad = _compare(vs, res, a.zone, ks)
+        print(f"{len(vs)} vectors, {bad} differences")
         sys.exit(1 if bad else 0)
     else:
         fc = cutoff(ks)
-        print(f"{a.filtro}: k = {ks}, fc = {fc:.2f} Hz, zona muerta "
-              f"{a.zona} cuentas")
+        print(f"{a.filter}: k = {ks}, fc = {fc:.2f} Hz, dead zone "
+              f"{a.zone} counts")
         for f in (1, fc, 50, 60):
-            print(f"  {f:6.2f} Hz: {response_db(f, ks):7.2f} dB, retardo "
-                  f"de grupo {group_delay_ms(f, ks):6.1f} ms")
+            print(f"  {f:6.2f} Hz: {response_db(f, ks):7.2f} dB, delay "
+                  f"group {group_delay_ms(f, ks):6.1f} ms")
 
 
 if __name__ == "__main__":

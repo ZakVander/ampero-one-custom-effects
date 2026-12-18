@@ -1,5 +1,5 @@
-; Fuzz Factory (modelo híbrido) en la casilla FX2: Sound Clone 4 (alg. 89).
-; Mismo código que ff_fx1.asm con las zonas de FX2 (docs/custom-effects.md).
+; Fuzz Factory (hybrid model) in the FX2 block.
+; Same code as ff_fx1.asm with the FX2 areas (docs/custom-effects.md).
 
         .equ CODE_BASE, 0xAD7B7
         .equ PTRS_BASE, 0xB4000

@@ -1,10 +1,9 @@
-"""Pruebas del modelo de tiempo real del Tone Bender MK III
-(tb_sharc_model): filtros, tablas de las perillas, reformulación en
-desviaciones (exacta contra tb_model), arranque, robustez y nivel contra la
-referencia float64. El aliasing necesita numpy: tools/tb_rt_study.py
-semibanda.
+"""Tests of the Tone Bender MK III real-time model (tb_sharc_model):
+filters, knob tables, reformulation in deviations (exact against
+tb_model), start-up, robustness and level against the float64 reference.
+Aliasing needs numpy: tools/tb_rt_study.py halfband.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest tools.tests.test_tb_sharc_model -v
 """
 
@@ -48,13 +47,13 @@ def _rms(x):
 class TestTables(unittest.TestCase):
 
     def test_stages_are_the_bazz_ones(self):
-        """Las tres medias bandas son las primeras del Bazz Fuss (mismo
-        código de filtros en el módulo)."""
+        """The three half-band filters are the first ones of the Bazz Fuss
+        (same filter code in the module)."""
         self.assertEqual(sm.STAGES, bz.STAGES[:3])
 
     def test_fuzz(self):
-        """Fuzz 0 = 100 kΩ en serie, 255 = 0 Ω (RMIN); rf3 baja de forma
-        monótona y gs = 1/rf3."""
+        """Fuzz 0 = 100 kΩ in series, 255 = 0 Ω (RMIN); rf3 decreases
+        monotonically and gs = 1/rf3."""
         t = CONSTS.tables.fuzz if hasattr(CONSTS, "tables") else \
             sm.Tables(CONSTS).fuzz
         g2 = 1.0 / CONSTS.ref.G2
@@ -65,16 +64,16 @@ class TestTables(unittest.TestCase):
         self.assertTrue(all(abs(rf * gs - 1.0) < 1e-12 for rf, gs in t))
 
     def test_volume(self):
-        """Volume 0 es silencio exacto, sube de forma monótona y al máximo
-        da la ganancia física del divisor (pico de ~1)."""
+        """Volume 0 is exact silence, it rises monotonically and at maximum
+        gives the physical gain of the divider (peak of ~1)."""
         v = sm.Tables(CONSTS).volume
         self.assertEqual(v[0], 0.0)
         self.assertTrue(all(a < b for a, b in zip(v, v[1:])))
         self.assertAlmostEqual(v[255], sm.volume_gain(1.0), places=12)
 
     def test_tone_rows(self):
-        """65 filas de 13 palabras; la interpolación por bloque da la fila
-        exacta en las posiciones de la tabla."""
+        """65 rows of 13 words; the per-block interpolation gives the exact
+        row at the table positions."""
         fx = sm.SharcToneBender(exact=True)
         self.assertEqual(len(fx.t_tone), sm.TONE_SEGMENTS + 1)
         self.assertTrue(all(len(r) == sm.TONE_WORDS for r in fx.t_tone))
@@ -82,8 +81,8 @@ class TestTables(unittest.TestCase):
         self.assertEqual(fx.tw, fx.t_tone[0])
 
     def test_tone_interpolation(self):
-        """Interpolar los coeficientes cambia la respuesta de la red de tono
-        en menos de 0.01 dB (50 Hz a 12.8 kHz) en posiciones entre filas."""
+        """Interpolating the coefficients changes the tone network's
+        response by less than 0.01 dB (50 Hz to 12.8 kHz) between rows."""
         def resp(t, f):
             z = complex(math.cos(2 * math.pi * f / sm.FSI),
                         math.sin(2 * math.pi * f / sm.FSI))
@@ -102,8 +101,8 @@ class TestTables(unittest.TestCase):
                 self.assertLess(abs(err), 0.01, f"Tone {p}, {f} Hz")
 
     def test_constants_fit_the_window(self):
-        """Las constantes que el módulo lee con DM(K_x,I1) quedan a −32..31
-        de kconst + KBIAS (los bloques de pnj se leen por I2)."""
+        """The constants the module reads with DM(K_x,I1) stay within
+        −32..31 of kconst + KBIAS (the pnj blocks are read through I2)."""
         n = len(sm.KCONST) - 4 * len(sm.PNJ_BLOCKS)
         self.assertLessEqual(n - sm.KBIAS, 32)
 
@@ -111,11 +110,11 @@ class TestTables(unittest.TestCase):
 class TestReformulation(unittest.TestCase):
 
     def test_exact_matches_tb_model(self):
-        """Con exact=True la reformulación en desviaciones da lo mismo que
-        tb_model con las mismas iteraciones (2 en la etapa 1, Q3_ITERS en
-        Q3) y la carga fija del Volume sobre el tono. (Con Fuzz al máximo
-        y 0.6 a 1 kHz el circuito pasa por un umbral y la diferencia de
-        redondeo de float64 crece hasta ~1e-6: ver model.md.)"""
+        """With exact=True the reformulation in deviations gives the same
+        as tb_model with the same iterations (2 in stage 1, Q3_ITERS in
+        Q3) and the fixed Volume load on the tone. (With Fuzz at maximum
+        and 0.6 at 1 kHz the circuit crosses a threshold and the float64
+        rounding difference grows to ~1e-6: see model.md.)"""
         for fuzz, tone, amp, f in ((0.3, 1.0, 0.05, 1000.0),
                                    (1.0, 0.0, 0.6, 196.0),
                                    (0.5, 0.5, 0.3, 330.0)):
@@ -141,12 +140,12 @@ class TestRealtime(unittest.TestCase):
         self.assertTrue(all(v == 0.0 for v in y))
 
     def test_start_is_silent(self):
-        """50 ms de silencio con Volume al máximo quedan bajo −80 dB."""
+        """50 ms of silence with Volume at maximum stay below −80 dB."""
         y = sm.SharcToneBender().process([0.0] * (FS // 20), (255, 255, 255))
         self.assertLess(max(abs(v) for v in y), 1e-4)
 
     def test_full_scale_is_finite(self):
-        """Cuadrada de escala completa con Fuzz y Tone en los extremos."""
+        """Full-scale square with Fuzz and Tone at the extremes."""
         x = [1.0 if (k // 40) % 2 else -1.0 for k in range(400)]
         for params in ((255, 255, 255), (0, 255, 0)):
             y = sm.SharcToneBender().process(x, params)
@@ -154,10 +153,10 @@ class TestRealtime(unittest.TestCase):
             self.assertLess(max(abs(v) for v in y), 10.0)
 
     def test_matches_reference(self):
-        """Contra la referencia float64 (tb_model con la carga real del
-        Volume): notas suaves muestra a muestra (< 1 %) y, en los casos de
-        fuzz fuerte, donde un flanco corrido una muestra cambia el error
-        muestra a muestra, el nivel (±1 dB)."""
+        """Against the float64 reference (tb_model with the real Volume
+        load): soft notes sample by sample (< 1 %) and, in the heavy fuzz
+        cases, where an edge shifted by one sample changes the
+        sample-by-sample error, the level (±1 dB)."""
         n = int(0.04 * FS)
         soft = ((82.4, 0.05, (0, 255, 255)), (329.6, 0.05, (128, 255, 255)),
                 (329.6, 0.05, (0, 255, 0)), (329.6, 0.8, (128, 255, 128)))

@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Variante "de tiempo real" del modelo del Fuzz Factory (Fase 1 del paso 3).
+"""Real-time variant of the Fuzz Factory model (phase 1 of step 3).
 
-Misma física y mismas matrices que fuzz_factory_model.FuzzFactory (que se
-usa para construirlas en float64 y para el punto de operación), pero con
-las restricciones del SHARC:
+Same physics and same matrices as fuzz_factory_model.FuzzFactory (which is
+used to build them in float64 and for the operating point), but with the
+SHARC's constraints:
 
-- float32 en TODAS las operaciones (sharc_float tras cada suma, producto y
-  división, en el orden fijo del código). exp y la división todavía son
-  exactas y redondeadas (las aproximaciones baratas son de la Fase 3).
-- Newton con TOPE FIJO de iteraciones, sin búsqueda en línea ni rescate;
-  si no converge, se acepta el último valor (y se cuenta en cap_hits).
-- Predictor del arranque de Newton: "hold" (v[n−1]) o "linear"
+- float32 in ALL operations (sharc_float after each sum, product and
+  division, in the fixed order of the code). exp and division are still
+  exact and rounded (the cheap approximations belong to phase 3).
+- Newton with a FIXED iteration cap, without line search or rescue; if it
+  does not converge, the last value is accepted (and counted in cap_hits).
+- Predictor of the Newton start: "hold" (v[n−1]) or "linear"
   (2·v[n−1] − v[n−2]).
-- En lugar de pnjlim (necesita un logaritmo), el avance de una unión en
-  directa por encima de vcrit se limita a dv_max voltios por iteración.
-- La batería es constante: su aporte se pliega en vectores constantes.
+- Instead of pnjlim (which needs a logarithm), the advance of a forward
+  junction above vcrit is limited to dv_max volts per iteration.
+- The battery is constant: its contribution is folded into constant vectors.
 """
 
 import math
@@ -26,7 +26,7 @@ EXP_MAX = 80.0
 
 
 def _dot(row, vec):
-    """Producto punto en float32, sumando de izquierda a derecha."""
+    """Dot product in float32, summing left to right."""
     acc = 0.0
     for a, b in zip(row, vec):
         acc = f32(acc + f32(a * b))
@@ -34,7 +34,7 @@ def _dot(row, vec):
 
 
 def _solve32(a, b):
-    """Gauss con pivoteo parcial en float32 (a pequeña, se modifica)."""
+    """Gauss with partial pivoting in float32 (a is small and modified)."""
     n = len(b)
     m = [row + [b[i]] for i, row in enumerate(a)]
     for col in range(n):
@@ -57,7 +57,7 @@ def _solve32(a, b):
 
 
 class Bjt32:
-    """Ebers-Moll + recombinación (como ffm.Bjt) en float32."""
+    """Ebers-Moll + recombination (like ffm.Bjt) in float32."""
 
     def __init__(self, q):
         self.s = q.s
@@ -95,7 +95,7 @@ class Bjt32:
 
 
 class FuzzRT:
-    """El modelo en float32 con tope de iteraciones. fs y knobs como en
+    """The model in float32 with an iteration cap. fs and knobs as in
     ffm.FuzzFactory."""
 
     def __init__(self, fs, knobs=None, max_iter=4, predictor="hold",
@@ -111,7 +111,7 @@ class FuzzRT:
         bat = ref.u_const[:-1]
 
         def fold(mat):
-            """(constante de la batería, columna de la guitarra)."""
+            """(battery constant, guitar column)."""
             const = [f32(sum(r[k] * bat[k] for k in range(len(bat))))
                      for r in mat]
             return const, [f32(r[-1]) for r in mat]
@@ -153,7 +153,7 @@ class FuzzRT:
         return jm
 
     def _limit(self, k, v_new, v_old):
-        """Avance en directa limitado a dv_max por encima de vcrit."""
+        """Forward advance limited to dv_max above vcrit."""
         q = self.bjts[k // 2]
         fn, fo = f32(q.s * v_new), f32(q.s * v_old)
         if fn > q.vcrit and f32(fn - fo) > self.dv_max:
@@ -161,10 +161,10 @@ class FuzzRT:
         return f32(q.s * fn)
 
     def _apply(self, v, dv):
-        """Aplica el paso de Newton con el limitador elegido:
-        fwd    : avance en directa limitado a dv_max (sobre vcrit)
-        global : además, el paso entero se escala si max|dv| > step_max
-        pnjlim : el de SPICE (con logaritmo), como referencia"""
+        """Applies the Newton step with the chosen limiter:
+        fwd    : forward advance limited to dv_max (above vcrit)
+        global : also, the whole step is scaled if max|dv| > step_max
+        pnjlim : SPICE's (with a logarithm), as a reference"""
         if self.limiter == "pnjlim":
             return [f32(self._ref_bjts[k // 2].limit(v[k] + dv[k], v[k]))
                     for k in range(len(v))]
@@ -195,7 +195,7 @@ class FuzzRT:
                 return v, it, True
         return v, self.max_iter, False
 
-    # Paso ------------------------------------------------------------------
+    # Step ------------------------------------------------------------------
     def step(self, vin):
         vin = f32(vin)
         x = self.x
@@ -204,7 +204,7 @@ class FuzzRT:
         v, it, ok = self._newton(p)
         self.iterations.append(it)
         self.cap_hits += not ok
-        i, _ = self._currents(v)           # corrientes en la v final
+        i, _ = self._currents(v)           # currents at the final v
         y = f32(f32(f32(_dot(self.Do, x) + self.eo_c)
                     + f32(self.eo_g * vin)) + _dot(self.Fo, i))
         self.x = [f32(f32(f32(_dot(self.A[r], x) + self.b_c[r])

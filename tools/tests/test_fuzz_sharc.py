@@ -1,7 +1,7 @@
-"""Pruebas del Fuzz Factory en el SHARC: modelo float32 (fuzz_sharc_model,
-B2) y módulo ensamblado (effects/fuzz-factory/, B3) en el simulador.
+"""Tests of the Fuzz Factory on the SHARC: float32 model (fuzz_sharc_model,
+B2) and assembled module (effects/fuzz-factory/, B3) in the simulator.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest tools.tests.test_fuzz_sharc -v
 """
 
@@ -21,14 +21,14 @@ import sharc_sim as sim  # noqa: E402
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 FF_DIR = os.path.join(ROOT, "effects", "fuzz-factory")
 FX1 = {False: os.path.join(FF_DIR, "ff_fx1.asm"),
-       True: os.path.join(FF_DIR, "ff_fx1_fina.asm")}     # tablas finas
+       True: os.path.join(FF_DIR, "ff_fx1_fine.asm")}     # fine tables
 DATA = {False: os.path.join(FF_DIR, "ff_data.inc"),
-        True: os.path.join(FF_DIR, "ff_data_fina.inc")}
+        True: os.path.join(FF_DIR, "ff_data_fine.inc")}
 BUF, PARAMS, FLAG = 0xD0000, 0xD1000, 0xD2000
-MATH_N = 120                   # entradas al azar por subrutina
-CYCLES_MAX = 2000              # H10, ciclos por muestra (estimados)
-JUMP_CYCLES = 2                # ciclos extra de un salto sin (DB)
-SDRAM_CYCLES = 8               # ciclos extra por lectura de SDRAM (estimado)
+MATH_N = 120                   # random inputs per subroutine
+CYCLES_MAX = 2000              # H10, cycles per sample (estimated)
+JUMP_CYCLES = 2                # extra cycles of a jump without (DB)
+SDRAM_CYCLES = 8               # extra cycles per SDRAM read (estimated)
 f32 = fsm.f32
 
 _CACHE = {}
@@ -48,7 +48,7 @@ def program(fine=False):
 
 
 class Module:
-    """El módulo en el simulador, con el contrato del programa base."""
+    """The module in the simulator, with the base program's contract."""
 
     def __init__(self, fine=False):
         self.prog = program(fine)
@@ -78,7 +78,7 @@ def note(n, amp, f0=330.0, start=0):
 
 
 class MathKernels(unittest.TestCase):
-    """Precisión de las aproximaciones del modelo float32."""
+    """Accuracy of the float32 model's approximations."""
 
     def test_accuracy(self):
         r = random.Random(1)
@@ -103,7 +103,7 @@ class MathKernels(unittest.TestCase):
 
 
 class Reference(unittest.TestCase):
-    """B2 contra el modelo float64 con las mismas perillas."""
+    """B2 against the float64 model with the same knobs."""
 
     def test_close_to_float64(self):
         e = fsm.SharcFuzz()
@@ -120,8 +120,8 @@ class Reference(unittest.TestCase):
 
 
 class LockModel(unittest.TestCase):
-    """El enganche de SharcFuzz (tabla en el relleno de los registros) da
-    lo mismo que fhm.interp_lock y fhm.lock_gain."""
+    """SharcFuzz's lock (table in the record padding) gives the same as
+    fhm.interp_lock and fhm.lock_gain."""
 
     def test_table_survives_the_padding(self):
         e = engine()
@@ -150,12 +150,12 @@ class Data(unittest.TestCase):
         for fine in (False, True):
             with open(DATA[fine], encoding="utf-8") as f:
                 self.assertEqual(f.read(), fsm.asm_data(engine(fine)),
-                                 "regenerar con fuzz_sharc_model.py --data "
-                                 "(y --fina)")
+                                 "regenerate with fuzz_sharc_model.py --data "
+                                 "(y --fine)")
 
 
 class Subroutines(unittest.TestCase):
-    """Cada subrutina de ff_math.inc da lo mismo que su función, bit a bit."""
+    """Each ff_math.inc subroutine gives the same as its function, bit for bit."""
 
     CASES = {
         "LOG2F": (lambda r: 10 ** r.uniform(-12, 12), lambda x: (fsm.log2f(x),)),
@@ -186,7 +186,7 @@ class Subroutines(unittest.TestCase):
 
 
 class ModuleExact(unittest.TestCase):
-    """El módulo ensamblado da exactamente lo que SharcFuzz.process."""
+    """The assembled module gives exactly what SharcFuzz.process gives."""
 
     FINE = False
 
@@ -208,9 +208,9 @@ class ModuleExact(unittest.TestCase):
             self.assertEqual(y1, want)
 
     def test_lock(self):
-        """Nota que decae hasta la zona del enganche (Stab 0.05 → parámetro
-        242; Gate 1.0 → 0; Comp 0.5 → 128; Drive 0.6 → 153): la ganancia
-        del enganche actúa y el módulo sigue igual al modelo."""
+        """A note that decays into the lock zone (Stab 0.05 → parameter
+        242; Gate 1.0 → 0; Comp 0.5 → 128; Drive 0.6 → 153): the lock gain
+        acts and the module still matches the model."""
         mod = Module(self.FINE)
         ref = fsm.SharcFuzz(tables=engine(self.FINE).t)
         params = [153, 255, 0, 128, 242]
@@ -236,8 +236,8 @@ class ModuleExact(unittest.TestCase):
 
 
 class Cost(unittest.TestCase):
-    """H10: ciclos por muestra estimados (instrucciones, saltos sin (DB) y
-    lecturas de SDRAM) en régimen, con varios bloques."""
+    """H10: estimated cycles per sample (instructions, jumps without (DB)
+    and SDRAM reads) in steady state, over several blocks."""
 
     FINE = False
 
@@ -267,7 +267,7 @@ class Cost(unittest.TestCase):
 
 
 class ModuleExactFine(ModuleExact):
-    """Lo mismo con las tablas finas (ff_fx1_fina.asm)."""
+    """The same with the fine tables (ff_fx1_fine.asm)."""
 
     FINE = True
 

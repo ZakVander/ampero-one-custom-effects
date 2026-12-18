@@ -1,8 +1,9 @@
-"""Pruebas del Tone Bender MK III a 4x ensamblado (effects/tone-bender-4x/)
-en el simulador: coincide bit a bit con tb4_sharc_model.SharcToneBender4
-(la especificación), recorre las ramas del paso y el costo por muestra.
+"""Tests of the assembled 4x Tone Bender MK III (effects/tone-bender-4x/)
+in the simulator: it matches tb4_sharc_model.SharcToneBender4 (the
+specification) bit for bit, covers the branches of the step, and the cost
+per sample.
 
-Ejecutar desde la raíz del repo (tarda alrededor de un minuto):
+Run from the repository root (takes about a minute):
   python3 -B -m unittest tools.tests.test_tb4_asm -v
 """
 
@@ -22,9 +23,9 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 TB4_DIR = os.path.join(ROOT, "effects", "tone-bender-4x")
 DATA = os.path.join(TB4_DIR, "tb4_data.inc")
 BUF, PARAMS, FLAG = 0xD0000, 0xD1000, 0xD2000
-CYCLES_MAX = 2000              # ciclos por muestra (estimados), peor caso
-JUMP_CYCLES = 2                # ciclos extra de un salto sin (DB)
-ARM = -(-t4.BUILD_STEPS // t4.BUILD_FAST)  # muestras hasta armar
+CYCLES_MAX = 2000              # cycles per sample (estimated), worst case
+JUMP_CYCLES = 2                # extra cycles of a jump without (DB)
+ARM = -(-t4.BUILD_STEPS // t4.BUILD_FAST)  # samples until built
 f32 = sim.sharc_float
 
 _CACHE = {}
@@ -39,7 +40,7 @@ def program(slot=1):
 
 
 class Module:
-    """El módulo en el simulador, con el contrato del programa base."""
+    """The module in the simulator, with the base program's contract."""
 
     def __init__(self, slot=1):
         self.prog = program(slot)
@@ -73,11 +74,11 @@ class Data(unittest.TestCase):
     def test_data_file_is_current(self):
         with open(DATA, encoding="utf-8") as f:
             self.assertEqual(f.read(), t4.asm_data(),
-                             "regenerar con tb4_sharc_model.py --data")
+                             "regenerate with tb4_sharc_model.py --data")
 
     def test_layout(self):
-        """Los temporales del paso quedan a −32..31 de vb0 (DM(x-vb0,I5))
-        y las dos tablas de la base caben en la zona interna."""
+        """The step temporaries stay within −32..31 of vb0 (DM(x-vb0,I5))
+        and the two base tables fit in the internal area."""
         sym = program().symbols
         names = [k for k in sym if k.startswith(("ST_D", "ST_I", "ST_V",
                                                   "ST_U", "S_", "Q_", "C_",
@@ -89,8 +90,8 @@ class Data(unittest.TestCase):
 
 
 class ModuleExact(unittest.TestCase):
-    """El módulo ensamblado da exactamente lo que SharcToneBender4.process,
-    también durante el armado (en silencio) y el rearmado al mover Fuzz."""
+    """The assembled module gives exactly what SharcToneBender4.process
+    gives, also while building (in silence) and rebuilding when Fuzz moves."""
 
     def _plan(self, plan, slot=1):
         mod, ref = Module(slot), t4.SharcToneBender4()
@@ -112,18 +113,18 @@ class ModuleExact(unittest.TestCase):
                                      words=2 * len(xs) - (len(xs) % 2))
                 if on:
                     want = ref.process(xs, params)
-                else:              # apagado: el buffer queda igual
+                else:              # off: the buffer stays the same
                     want = xs
                     ref.reset()
-                self.assertEqual(y0, want, f"muestra {k0 - n + b}")
+                self.assertEqual(y0, want, f"sample {k0 - n + b}")
                 self.assertEqual(y1, want if on else [0.0] * len(xs))
         return {k: hits[mod.sym[k]] for k in ("ST_SAT", "COL_SAT", "W0LOOK",
                                               "SMP_FAST", "BP_IT")}
 
     def test_sequence(self):
-        """Bloques de distinto largo (1, impares) y perillas que cambian:
-        Tone y Volume en el acto, Fuzz rearma las tablas; fuzz fuerte con
-        la etapa 1 saturada, Q3 saturado y el lazo del emisor por tabla."""
+        """Blocks of different lengths (1, odd) and changing knobs: Tone
+        and Volume immediately, Fuzz rebuilds the tables; heavy fuzz with
+        stage 1 saturated, Q3 saturated and the emitter loop by table."""
         h = self._plan([(ARM + 60, (128, 200, 255), 0.5, 330.0, True, 16),
                         (90, (10, 255, 100), 1.0, 196.0, True, 7),
                         (40, (250, 255, 30), 0.9, 330.0, True, 1),
@@ -143,8 +144,8 @@ class ModuleExact(unittest.TestCase):
 
 
 class Cost(unittest.TestCase):
-    """Ciclos por muestra estimados (instrucciones más saltos sin (DB)),
-    con las tablas armadas y con el rearmado de un cambio de Fuzz."""
+    """Estimated cycles per sample (instructions plus jumps without (DB)),
+    with the tables built and with the rebuild of a Fuzz change."""
 
     def _cycles(self, params, amp, f0, rebuild=False):
         mod = Module()
@@ -169,8 +170,8 @@ class Cost(unittest.TestCase):
     def test_cycles(self):
         quiet = self._cycles((128, 200, 128), 0.0, 330.0)
         loud = self._cycles((128, 255, 255), 1.0, 196.0, rebuild=True)
-        print(f"\nTone Bender 4x: {quiet:.0f} ciclos por muestra en reposo, "
-              f"{loud:.0f} con fuzz fuerte y rearmado (estimados)")
+        print(f"\nTone Bender 4x: {quiet:.0f} cycles per sample at rest, "
+              f"{loud:.0f} with heavy fuzz and rebuild (estimated)")
         self.assertLessEqual(loud, CYCLES_MAX)
 
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Compara tools/tb_model.py con la caracterización de ngspice
-(effects/tone-bender/spice/ref/): forma de onda, armónicos y nivel.
+"""Compares tools/tb_model.py with the ngspice characterization
+(effects/tone-bender/spice/ref/): waveform, harmonics and level.
 
-Las ondas de ngspice están muestreadas a 44.1 kHz tomando una de cada OS
-muestras del transitorio a 8x; el modelo corre a 44.1 kHz · TB_OS (por
-defecto el mismo OS) y se toma igual, así que se comparan muestra a
-muestra en los mismos instantes.
+The ngspice waves are sampled at 44.1 kHz by taking one of every OS
+samples of the 8x transient; the model runs at 44.1 kHz · TB_OS (by
+default the same OS) and is decimated the same way, so they are compared
+sample by sample at the same instants.
 
-Necesita numpy (contenedor dsp_ubuntu). Uso:
-  [TB_ITERS=n] [TB_ITERS1=n] [TB_OS=n] tb_compare.py [--casos]
+Needs numpy (dsp_ubuntu container). Usage:
+  [TB_ITERS=n] [TB_ITERS1=n] [TB_OS=n] tb_compare.py [--cases]
 """
 
 import json
@@ -25,9 +25,9 @@ import tb_ref  # noqa: E402
 
 FS, OS = tb_ref.FS, tb_ref.OS
 REF = tb_ref.REF_DIR
-ITERS = int(os.environ.get("TB_ITERS", "0")) or None   # 2: tiempo real
-ITERS1 = int(os.environ.get("TB_ITERS1", "0")) or None  # etapa 1 aparte
-OS_MODEL = int(os.environ.get("TB_OS", "0")) or OS     # sobremuestreo
+ITERS = int(os.environ.get("TB_ITERS", "0")) or None   # 2: real time
+ITERS1 = int(os.environ.get("TB_ITERS1", "0")) or None  # stage 1 separately
+OS_MODEL = int(os.environ.get("TB_OS", "0")) or OS     # oversampling
 
 
 def _run(job):
@@ -65,8 +65,8 @@ def _err_db(y, ref):
 
 
 def main():
-    c = json.load(open(os.path.join(REF, "caracterizacion.json")))
-    w = np.load(os.path.join(REF, "ondas.npz"))
+    c = json.load(open(os.path.join(REF, "characterization.json")))
+    w = np.load(os.path.join(REF, "waves.npz"))
     jobs, refs, names = [], [], []
     for s in c["sines"]:
         key = (f"sine_{s['freq']:g}_{s['amp']:g}_{s['rf']:g}_{s['tn']:g}"
@@ -93,7 +93,7 @@ def main():
         lvl = 20 * np.log10(np.sqrt(np.mean(y[tail] ** 2)) /
                             np.sqrt(np.mean(ref[tail] ** 2)))
         line = f"{name:24s} error {e_all:6.1f} dB (final {e_tail:6.1f})" \
-            f"  nivel {lvl:+5.2f} dB"
+            f"  level {lvl:+5.2f} dB"
         if job[0] == "sine":
             f = job[1][0]
             hy = tb_ref._harmonics(y[tail], f, FS, 5)
@@ -103,8 +103,8 @@ def main():
         worst = max(worst, e_all)
         worst_lvl = max(worst_lvl, abs(lvl))
         print(line)
-    print(f"peor error de forma de onda: {worst:.1f} dB; "
-          f"peor nivel: ±{worst_lvl:.2f} dB")
+    print(f"worst waveform error: {worst:.1f} dB; "
+          f"worst level: ±{worst_lvl:.2f} dB")
 
 
 if __name__ == "__main__":

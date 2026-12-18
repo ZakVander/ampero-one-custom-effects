@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Estudio de la fase 3 del Bazz Fuss (exploratorio): qué sobremuestreo y qué
-solucionador caben en la pedalera.
+"""Bazz Fuss phase 3 study (exploratory): which oversampling and which
+solver fit in the pedal.
 
-  rangos : rango de (u = s/g1, t) y de (V_B, V_C) con señales realistas
-  alias  : aliasing tras bajar a 44.1 kHz según el sobremuestreo
-  tabla  : solucionador por tabla 2D g(u, t) -> (V_B, V_C) con tramos de
-           paso distinto en u; error en lazo cerrado y tamaño
+  ranges : range of (u = s/g1, t) and of (V_B, V_C) with realistic signals
+  alias  : aliasing after going down to 44.1 kHz depending on the
+           oversampling
+  table  : 2D table solver g(u, t) -> (V_B, V_C) with stretches of
+           different step in u; closed-loop error and size
 
-Usa el modelo float64 (bazz_fuss_model) como solucionador exacto y filtros
-de Kaiser polifásicos para subir y bajar. Casos en paralelo.
+Uses the float64 model (bazz_fuss_model) as the exact solver and polyphase
+Kaiser filters to go up and down. Cases in parallel.
 
-Necesita numpy y scipy (correr dentro del contenedor dsp_ubuntu).
-Uso:
-  bazz_rt_study.py rangos|alias|alias_notas|tabla|m10
+Needs numpy and scipy (run inside the dsp_ubuntu container).
+Usage:
+  bazz_rt_study.py ranges|alias|alias_notes|table|m10
 """
 
 import math
@@ -26,13 +27,13 @@ from scipy import signal
 import bazz_fuss_model as bm
 
 FS = 44100
-VMAX = bm.VOLTS_PER_UNIT          # escala completa de la Ampero
-KAISER_BETA = 8.0                  # ~80 dB de rechazo
+VMAX = bm.VOLTS_PER_UNIT          # Ampero full scale
+KAISER_BETA = 8.0                  # ~80 dB of rejection
 TAPS_PER_PHASE = 16
 
 
 def resampling_filter(os_):
-    """FIR de Kaiser para subir/bajar por os_ (corte en 20 kHz)."""
+    """Kaiser FIR to go up/down by os_ (cutoff at 20 kHz)."""
     n = TAPS_PER_PHASE * os_
     return signal.firwin(n, 20000.0, window=("kaiser", KAISER_BETA),
                          fs=FS * os_)
@@ -49,7 +50,7 @@ def downsample(y, os_, h):
 
 
 def pluck(freq, dur, peak=VMAX, seed=1):
-    """Nota pulsada sintética (Karplus-Strong) con pico `peak`."""
+    """Synthetic plucked note (Karplus-Strong) with peak `peak`."""
     rng = np.random.default_rng(seed)
     n, p = int(dur * FS), int(round(FS / freq))
     buf = list(rng.uniform(-1, 1, p))
@@ -62,7 +63,7 @@ def pluck(freq, dur, peak=VMAX, seed=1):
 
 
 def run_circuit(x_os, gain, os_):
-    """Corre el modelo exacto; devuelve V_A y las trayectorias."""
+    """Runs the exact model; returns V_A and the trajectories."""
     m = bm.BazzFuss(FS * os_)
     n = len(x_os)
     va, u, t, vb, vc, it = (np.empty(n) for _ in range(6))
@@ -83,14 +84,14 @@ def case_ranges(args):
 
 
 def pluck_f0(freq):
-    """Frecuencia real de pluck(freq): período entero más media muestra del
-    promediador."""
+    """Actual frequency of pluck(freq): whole period plus half a sample
+    of the averager."""
     return FS / (round(FS / freq) + 0.5)
 
 
 def _lobe(n):
-    """Medio ancho del lóbulo principal de Blackman-Harris (4 bins) más
-    medio bin de margen, en Hz, para una ventana de n muestras."""
+    """Half width of the Blackman-Harris main lobe (4 bins) plus half a
+    bin of margin, in Hz, for a window of n samples."""
     return 4.5 * FS / n
 
 
@@ -109,7 +110,7 @@ def _power(x):
 
 
 def alias_db(y, f0):
-    """Energía fuera de los armónicos de f0 respecto de la fundamental."""
+    """Energy outside the harmonics of f0 relative to the fundamental."""
     freqs, harm = _harmonic_mask(len(y), f0)
     spec, lobe = _power(y), _lobe(len(y))
     fund = spec[np.abs(freqs - f0) < lobe].sum()
@@ -117,9 +118,9 @@ def alias_db(y, f0):
 
 
 def split_error_db(y, ref, f0):
-    """Error y − ref respecto de la fundamental de ref, separado en bandas
-    armónicas (corrimientos de flancos, inaudibles en su mayoría) y el resto
-    (aliasing: componentes inarmónicas)."""
+    """Error y − ref relative to the fundamental of ref, split into
+    harmonic bands (edge shifts, mostly inaudible) and the rest (aliasing:
+    non-harmonic components)."""
     freqs, harm = _harmonic_mask(len(y), f0)
     e, r, lobe = _power(y - ref), _power(ref), _lobe(len(y))
     fund = r[np.abs(freqs - f0) < lobe].sum()
@@ -138,9 +139,9 @@ def _decimated(f0, amp, gain, os_, dur=0.15):
 
 
 def case_alias(args):
-    """Error contra la referencia a OS_REF (aliasing + discretización), y
-    la energía no armónica de la referencia (contenido real del circuito,
-    no aliasing)."""
+    """Error against the reference at OS_REF (aliasing + discretization),
+    and the non-harmonic energy of the reference (actual content of the
+    circuit, not aliasing)."""
     f0, amp, gain, os_ = args
     tail = int(0.1 * FS)
     y = _decimated(f0, amp, gain, os_)[-tail:]
@@ -153,8 +154,8 @@ T_GRID = (0.86e-3, 0.915e-3)
 
 
 class Table:
-    """(V_B, V_C) = g(u, t) con interpolación bilineal. u en tramos
-    [(u0, u1, paso), ...] contiguos; t uniforme con nt puntos."""
+    """(V_B, V_C) = g(u, t) with bilinear interpolation. u in contiguous
+    stretches [(u0, u1, step), ...]; t uniform with nt points."""
 
     def __init__(self, fs, segments, nt):
         m = bm.BazzFuss(fs)
@@ -193,8 +194,8 @@ class Table:
 
 
 class HermiteTable(Table):
-    """Como Table, pero cúbica de Hermite en u con las derivadas exactas
-    d(V_B, V_C)/du del teorema de la función implícita (J·dv = [g1, 0])."""
+    """Like Table, but cubic Hermite in u with the exact derivatives
+    d(V_B, V_C)/du from the implicit function theorem (J·dv = [g1, 0])."""
 
     def __init__(self, fs, segments, nt):
         super().__init__(fs, segments, nt)
@@ -236,9 +237,9 @@ class HermiteTable(Table):
 
 
 class CurrentTable(Table):
-    """Método K: tabula i1 = I_B − I_D (la corriente de C1) y V_C en vez de
-    V_B. Con i1 la historia es exacta: h1 ← h1 + 2·i1. Hermite en u con
-    derivadas exactas; lineal en t."""
+    """Method K: tabulates i1 = I_B − I_D (the current of C1) and V_C
+    instead of V_B. With i1 the history is exact: h1 ← h1 + 2·i1. Hermite
+    in u with exact derivatives; linear in t."""
 
     def __init__(self, fs, segments, nt):
         super().__init__(fs, segments, nt)
@@ -281,7 +282,7 @@ class CurrentTable(Table):
 
 
 class CurrentTableCircuit(bm.BazzFuss):
-    """El circuito con la tabla de corrientes (método K)."""
+    """The circuit with the current table (method K)."""
 
     def __init__(self, fs, table):
         self.table = table
@@ -300,7 +301,7 @@ class CurrentTableCircuit(bm.BazzFuss):
 
 
 class TableCircuit(bm.BazzFuss):
-    """El mismo circuito, con la tabla en lugar de Newton."""
+    """The same circuit, with the table instead of Newton."""
 
     def __init__(self, fs, table):
         self.table = table
@@ -319,17 +320,17 @@ class TableCircuit(bm.BazzFuss):
 
 
 TABLES = {
-    # Candidata: paso de 1 mV solo en la franja de transición (u ≈ 1.0-1.08,
-    # donde V_C cruza todo el recorte en ~9 mV). Con nt = 5: < 1 %, 24 KB.
-    "núcleo 1mV": [(-12.0, 0.2, 0.2), (0.2, 0.98, 0.01), (0.98, 1.08, 0.001),
+    # Candidate: 1 mV step only in the transition band (u ≈ 1.0-1.08,
+    # where V_C crosses the whole clipping in ~9 mV). With nt = 5: < 1 %, 24 KB.
+    "core 1mV": [(-12.0, 0.2, 0.2), (0.2, 0.98, 0.01), (0.98, 1.08, 0.001),
                    (1.08, 1.6, 0.01), (1.6, 2.6, 0.05)],
     "A 2mV": [(-12.0, 0.2, 0.05), (0.2, 1.6, 0.002), (1.6, 2.6, 0.01)],
     "B 5mV": [(-12.0, 0.2, 0.1), (0.2, 1.6, 0.005), (1.6, 2.6, 0.02)],
     "C 10mV": [(-12.0, 0.2, 0.2), (0.2, 1.6, 0.01), (1.6, 2.6, 0.05)],
     "D 20mV": [(-12.0, 0.2, 0.4), (0.2, 1.6, 0.02), (1.6, 2.6, 0.1)],
 }
-KINDS = {"bilineal": Table, "hermite": HermiteTable,
-         "corriente": CurrentTable}
+KINDS = {"bilinear": Table, "hermite": HermiteTable,
+         "current": CurrentTable}
 
 
 def case_table(args):
@@ -340,7 +341,7 @@ def case_table(args):
     h = resampling_filter(os_)
     xo = upsample(x, os_, h)
     exact = bm.BazzFuss(fs)
-    approx = (CurrentTableCircuit if kind == "corriente"
+    approx = (CurrentTableCircuit if kind == "current"
               else TableCircuit)(fs, table)
     ye = downsample(np.array([exact.step(gain * v) for v in xo]), os_, h)
     ya = downsample(np.array([approx.step(gain * v) for v in xo]), os_, h)
@@ -349,9 +350,9 @@ def case_table(args):
 
 
 SIGNALS = {
-    "pluca 82": lambda: pluck(82.4, 0.5),
-    "pluca 330": lambda: pluck(329.6, 0.5, seed=2),
-    "seno 1k": lambda: VMAX * np.sin(2 * np.pi * 1000 *
+    "pluck 82": lambda: pluck(82.4, 0.5),
+    "pluck 330": lambda: pluck(329.6, 0.5, seed=2),
+    "sine 1k": lambda: VMAX * np.sin(2 * np.pi * 1000 *
                                      np.arange(FS // 8) / FS),
 }
 
@@ -361,7 +362,7 @@ def study_table(kinds=("hermite",), nts=(2, 3), oss=(8,)):
              for nt in nts for o in oss for sn in SIGNALS
              for g in (0.1, 1.0, 10.0)]
     res = _pool_map(case_table, cases)
-    print("tipo      tabla    nt  OS  entradas  error RMS [%] (señal, A)")
+    print("kind      table    nt  OS  entries   RMS error [%] (signal, A)")
     for k in kinds:
         for tn in TABLES:
             for nt in nts:
@@ -389,9 +390,9 @@ def study_alias_pluck():
     cases = [(f, g, o) for f in (82.4, 329.6, 659.3)
              for g in (0.1, 1.0, 10.0) for o in (4, 8, 16)]
     res = _pool_map(case_alias_pluck, cases)
-    print(f"Notas pulsadas: aliasing (inarmónico contra {OS_REF}x) "
+    print(f"Plucked notes: aliasing (non-harmonic against {OS_REF}x) "
           f"[dB re fundamental]")
-    print("nota     A      4x      8x     16x")
+    print("note     A      4x      8x     16x")
     for f in (82.4, 329.6, 659.3):
         for g in (0.1, 1.0, 10.0):
             v = [r[3] for r in res if r[:2] == (f, g)]
@@ -402,9 +403,9 @@ M10_MARGIN_DB = 3.0
 
 
 def case_m10(args):
-    """Aliasing del efecto real (bazz_sharc_model, 16x con medias bandas,
-    tabla y float32) contra la referencia float64 a OS_REF, y contenido
-    inarmónico propio del circuito en la referencia."""
+    """Aliasing of the real effect (bazz_sharc_model, 16x with half-band
+    filters, table and float32) against the float64 reference at OS_REF,
+    and the circuit's own non-harmonic content in the reference."""
     import bazz_sharc_model as sm
     f0, gain_p = args
     x = VMAX / bm.VOLTS_PER_UNIT * np.sin(
@@ -415,7 +416,7 @@ def case_m10(args):
     ref = downsample(run_circuit(upsample(x * bm.VOLTS_PER_UNIT, OS_REF, h),
                                  gain, OS_REF)[0], OS_REF, h)
     ref = ref / bm.VOLTS_PER_UNIT
-    # Alinear el retardo de los filtros antes de comparar.
+    # Align the filters' delay before comparing.
     tail = int(0.1 * FS)
     lag = int(np.argmax(np.correlate(y[-tail - 200:], ref[-tail:], "valid")))
     y = y[-tail - 200 + lag:][:tail]
@@ -425,15 +426,15 @@ def case_m10(args):
 
 def study_m10():
     cases = [(f0, p) for f0 in (1000.0, 2500.0) for p in (85, 170, 255)]
-    print(f"M10: aliasing del efecto a 16x <= inarmónico propio del circuito "
-          f"+ {M10_MARGIN_DB} dB")
+    print(f"M10: effect aliasing at 16x <= circuit's own non-harmonic "
+          f"content + {M10_MARGIN_DB} dB")
     ok = True
     for f0, g, alias, own in _pool_map(case_m10, cases):
         good = alias <= own + M10_MARGIN_DB
         ok &= good
-        print(f"  f0={f0:6g} A={g:6.3f}: aliasing {alias:6.1f} dB, circuito "
+        print(f"  f0={f0:6g} A={g:6.3f}: aliasing {alias:6.1f} dB, circuit "
               f"{own:6.1f} dB  {'ok' if good else 'FALLA'}")
-    print("M10", "cumple" if ok else "NO cumple")
+    print("M10", "passes" if ok else "does NOT pass")
 
 
 def _pool_map(fn, cases):
@@ -442,13 +443,13 @@ def _pool_map(fn, cases):
 
 
 def study_ranges():
-    sigs = [("pluca 82 Hz", pluck(82.4, 1.0)),
-            ("pluca 330 Hz", pluck(329.6, 1.0, seed=2)),
-            ("seno 1 kHz", VMAX * np.sin(2 * np.pi * 1000 *
+    sigs = [("pluck 82 Hz", pluck(82.4, 1.0)),
+            ("pluck 330 Hz", pluck(329.6, 1.0, seed=2)),
+            ("sine 1 kHz", VMAX * np.sin(2 * np.pi * 1000 *
                                          np.arange(FS // 4) / FS))]
     cases = [(n, x, g, 8) for n, x in sigs for g in (0.01, 0.1, 1.0, 10.0)]
-    print("señal          A      u [V]            t [mA]         "
-          "V_B [V]          V_C [V]          iter (media/máx)")
+    print("signal         A      u [V]            t [mA]         "
+          "V_B [V]          V_C [V]          iter (mean/max)")
     for r in _pool_map(case_ranges, cases):
         print(f"{r[0]:13s} {r[1]:5g}  [{r[3]:6.2f},{r[4]:6.2f}]  "
               f"[{r[5]*1e3:5.3f},{r[6]*1e3:5.3f}]  [{r[7]:6.2f},{r[8]:6.2f}]"
@@ -458,14 +459,14 @@ def study_ranges():
 def study_alias():
     cases = [(f0, VMAX, g, o) for f0 in (1000.0, 2500.0)
              for g in (0.1, 1.0, 10.0) for o in (2, 4, 8, 16)]
-    print(f"dB re fundamental. Error contra {OS_REF}x en armónicos / fuera "
-          f"de ellos (aliasing); contenido inarmónico propio del circuito")
-    print("f0      A     OS   armónicos  aliasing   circuito")
+    print(f"dB re fundamental. Error against {OS_REF}x in harmonics / "
+          f"outside them (aliasing); circuit's own non-harmonic content")
+    print("f0      A     OS   harmonics  aliasing   circuit")
     for f0, _, g, o, eh, enh, nh in _pool_map(case_alias, cases):
         print(f"{f0:6g} {g:5g} {o:4d}   {eh:7.1f}   {enh:7.1f}   {nh:7.1f}")
 
 
 if __name__ == "__main__":
-    {"rangos": study_ranges, "alias": study_alias,
-     "alias_notas": study_alias_pluck, "m10": study_m10,
-     "tabla": study_table}[sys.argv[1]]()
+    {"ranges": study_ranges, "alias": study_alias,
+     "alias_notes": study_alias_pluck, "m10": study_m10,
+     "table": study_table}[sys.argv[1]]()

@@ -1,9 +1,9 @@
-* Bazz Fuss (referencia para ngspice)
-* Nodos: in = A*Vi (fuente ideal), b = base, c = colector, a = salida antes
-* del volumen. V_o = alpha*v(a) se calcula fuera del simulador.
-* Lo incluye tools/bazz_ref.py, que agrega la fuente VIN y el análisis.
+* Bazz Fuss (reference for ngspice)
+* Nodes: in = A*Vi (ideal source), b = base, c = collector, a = output before
+* the volume. V_o = alpha*v(a) is computed outside the simulator.
+* Included by tools/bazz_ref.py, which adds the VIN source and the analysis.
 .include mpsa13.sub
-.include diodos.lib
+.include diodes.lib
 VCC vcc 0 9
 C1 in b 2.2u
 D1 c b D1N914

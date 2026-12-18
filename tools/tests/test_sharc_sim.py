@@ -1,7 +1,7 @@
-"""Pruebas del mini simulador de SHARC (sharc_sim). No necesitan el
+"""Tests of the mini SHARC simulator (sharc_sim). They do not need the
 firmware.
 
-Ejecutar desde la raíz del repo:
+Run from the repository root:
   python3 -B -m unittest discover -s tools/tests -v
 """
 
@@ -22,10 +22,10 @@ f32 = sim.sharc_float
 
 
 def _run(body, setup=None):
-    """Ensambla body entre 'start' y 'end' y lo ejecuta."""
+    """Assembles body between 'start' and 'end' and runs it."""
     src = f"        .code 0xAC100\nstart:\n{body}\nend:    NOP\n" \
           "        .data 0xC0000\nmem:    .zero 16\n"
-    prog = asm.assemble(src, "prueba")
+    prog = asm.assemble(src, "test")
     m = sim.Machine(prog)
     if setup:
         setup(m)
@@ -48,7 +48,7 @@ def _load_module(path):
 
 
 def _process(path, x0, x1, params, enabled):
-    """Ejecuta process del módulo como el programa base."""
+    """Runs the module's process like the base program does."""
     prog, m = _load_module(path)
     buf = [v for pair in zip(x0, x1) for v in pair]
     m.write_floats(BUF, buf)
@@ -84,7 +84,7 @@ class FloatArithmetic(unittest.TestCase):
                  "        R2 = 2.5\n        R3 = FIX F2\n"
                  "        R4 = -7\n        F5 = FLOAT R4")
         self.assertEqual(_f(m, 1), 200.0)
-        self.assertEqual(_r(m, 3), 2)          # al par más cercano
+        self.assertEqual(_r(m, 3), 2)          # to the nearest even
         self.assertEqual(_f(m, 5), -7.0)
 
     def test_trunc_rounds_toward_zero(self):
@@ -160,13 +160,13 @@ class Parallel(unittest.TestCase):
         m = _run("        I4 = 0xC0000\n        R1 = 2.0\n        R0 = 0.5\n"
                  "        NOP\n"
                  "        F2 = F1 * F0, R1 = DM(I4,M5)", setup)
-        self.assertEqual(_f(m, 2), 1.0)     # usa el F1 viejo (2.0)
+        self.assertEqual(_f(m, 2), 1.0)     # uses the old F1 (2.0)
         self.assertEqual(_f(m, 1), 3.0)
         m = _run("        R0 = 2.0\n        R4 = 3.0\n        R8 = 10.0\n"
                  "        R12 = 1.0\n"
                  "        F8 = F0 * F4, F12 = F8 + F12")
         self.assertEqual(_f(m, 8), 6.0)
-        self.assertEqual(_f(m, 12), 11.0)   # usa el F8 viejo (10)
+        self.assertEqual(_f(m, 12), 11.0)   # uses the old F8 (10)
 
 
     def test_two_writes_to_one_register_is_an_error(self):
@@ -181,9 +181,9 @@ class Memory(unittest.TestCase):
             for k in range(6):
                 m.write(0xC0000 + k, 100 + k)
         m = _run("        I4 = 0xC0000\n        NOP\n        NOP\n"
-                 "        R0 = DM(I4,M6)\n"        # post: lee 0, I4 = 1
-                 "        R1 = DM(2,I4)\n"         # pre: lee 3, I4 = 1
-                 "        R2 = DM(I4,2)\n"         # post: lee 1, I4 = 3
+                 "        R0 = DM(I4,M6)\n"        # post: reads 0, I4 = 1
+                 "        R1 = DM(2,I4)\n"         # pre: reads 3, I4 = 1
+                 "        R2 = DM(I4,2)\n"         # post: reads 1, I4 = 3
                  "        R3 = DM(0xC0005)\n"
                  "        DM(0xC0006) = R3\n"
                  "        DM(I4,M5) = R0\n", setup)
@@ -234,15 +234,15 @@ class ControlFlow(unittest.TestCase):
         self.assertEqual(_r(m, 0), 32)
 
     def test_rts_without_call_is_an_error(self):
-        with self.assertRaisesRegex(sim.SimError, "pila de PC"):
+        with self.assertRaisesRegex(sim.SimError, "PC stack"):
             _run("        RTS")
 
     def test_unsupported_instruction_is_an_error(self):
-        with self.assertRaisesRegex(sim.SimError, "no soportad"):
+        with self.assertRaisesRegex(sim.SimError, "unsupported"):
             _run("        R2 = R2 * R3 (SSI)")
 
     def test_infinite_loop_is_caught(self):
-        with self.assertRaisesRegex(sim.SimError, "pasos"):
+        with self.assertRaisesRegex(sim.SimError, "too many steps"):
             _run("again:  JUMP again")
 
 
@@ -270,7 +270,7 @@ class Call(unittest.TestCase):
 
 
 class KnownModules(unittest.TestCase):
-    """Validación cruzada con lo que ya se probó en la pedalera."""
+    """Cross-validation with what was already tested on the pedal."""
 
     X0 = [0.5, -0.25, 0.125, -1.0]
     X1 = [0.1, 0.2, 0.3, 0.4]

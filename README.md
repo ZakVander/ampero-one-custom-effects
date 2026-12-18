@@ -48,6 +48,11 @@ Clone slots, is left as shipped.
 | **Tone Bender** | Circuit model of the three-knob Tone Bender MK III germanium fuzz | Basshammer 2 | `--tone-bender` | `effects/tone-bender-4x/model.md` |
 | Pedal (whammy) | The internal expression pedal reports changes of 4 counts instead of 16 and confirms them 4 times faster: Classic PS (the whammy-type effect) moves more smoothly and with less latency, without jitter when the pedal is still | — | default | `docs/arm-analysis.md`, `docs/pedal-confirm-counter.md` |
 
+**The noise gates are still available.** Asym Gate and Bazz Fuss replace
+Custom Gate and Smart Gate only in the FX1 and FX2 blocks. The NR (noise
+reduction) block is not touched: Custom Gate and Smart Gate are still there,
+with their stock names and behavior, on the pedal and in the editor.
+
 The heavier effects (Bazz Fuss, Fuzz Factory, Tone Bender) cost about
 1800-2000 DSP cycles per sample each. With a typical chain (amp, cabinet,
 reverb) about 5900 cycles per sample are free, so two of them plus other

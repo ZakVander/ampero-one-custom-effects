@@ -51,6 +51,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import os
 import sys
 
@@ -184,6 +185,28 @@ def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
     return fw
 
 
+# SHA-256 of the official Ampero One V3.1 firmware (firmware/LATEST_VERSION.md).
+OFFICIAL_SHA256 = ("75b8d19728dcd89e506bef6080edd6f6"
+                   "17028e9d5478ad98099e5c08de26aea3")
+
+
+def read_official(path):
+    """Contents of the official V3.1 firmware at path; exits with a clear
+    message if the file is missing or is not that exact firmware."""
+    try:
+        with open(path, "rb") as f:
+            fw = f.read()
+    except OSError as e:
+        sys.exit(f"error: cannot read the firmware: {e}")
+    digest = hashlib.sha256(fw).hexdigest()
+    if digest != OFFICIAL_SHA256:
+        sys.exit(f"error: {path} is not the official Ampero One V3.1 "
+                 f"firmware\n  SHA-256 {digest}\n  expected "
+                 f"{OFFICIAL_SHA256}\n(download it again from Hotone; "
+                 "other versions are not supported)")
+    return fw
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
@@ -219,8 +242,7 @@ def main():
     ap.add_argument("--tone-bender", action="store_true",
                     help=f"install the Tone Bender (instead of {TB_REPLACES})")
     a = ap.parse_args()
-    with open(a.firmware, "rb") as f:
-        fw = f.read()
+    fw = read_official(a.firmware)
     try:
         new = build(fw, pedal=not a.no_pedal, gate=not a.no_gate,
                     wave_shaper=not a.no_wave_shaper,
@@ -230,6 +252,7 @@ def main():
                     fuzz=a.fuzz, bazz=a.bazz, tone_bender=a.tone_bender)
     except AsmError as e:
         sys.exit(f"error: {e}")
+    os.makedirs(os.path.dirname(a.output) or ".", exist_ok=True)
     with open(a.output, "wb") as f:
         f.write(new)
     mods = [m for m, on in (("pedal", not a.no_pedal),

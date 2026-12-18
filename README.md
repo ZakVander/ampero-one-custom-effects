@@ -104,8 +104,8 @@ documented in `docs/custom-effects.md`.
 
 ### Requirements
 
-- **Python 3** (standard library only) for building the firmware, the
-  editor files and running most tests.
+- **Python 3.9 or newer** (standard library only, nothing to install with
+  pip) for building the firmware, the editor files and running most tests.
 - Optional: **numpy** and **ngspice** to regenerate the circuit references
   and fits; **Ghidra** to run the ARM emulation scripts; **GNU Octave** for
   the original prototypes (`.m` files).
@@ -115,19 +115,47 @@ documented in `docs/custom-effects.md`.
   from Wine or from a virtual machine with USB redirection hangs (see
   `docs/recovery.md`).
 
-### Build the firmware
+### Build the firmware, step by step
 
-```bash
-python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
-    -o work/patched/ampero_cfw.bin --bazz --fuzz --tone-bender
-sha256sum work/patched/ampero_cfw.bin   # compare with firmware/LATEST_VERSION.md
-```
+No programming knowledge is needed; it takes a few minutes.
+
+1. **Install Python** 3.9 or newer from <https://www.python.org/downloads/>.
+   On Windows, tick *Add python.exe to PATH* in the installer.
+2. **Download this repository**: on GitHub, *Code* > *Download ZIP*, and
+   unzip it (or `git clone` it).
+3. **Get the official firmware** `Ampero One_firmware_V3.1.bin` from
+   Hotone's Ampero One download page. Only V3.1 is supported. Copy it
+   into the repository folder (the one with this README).
+4. **Open a terminal in that folder**: on Windows, open the folder in
+   Explorer, type `cmd` in the address bar and press Enter; on macOS or
+   Linux, open a terminal and `cd` into it.
+5. **Run the build** (all five effects):
+
+   Windows:
+   ```bat
+   py -B tools\build_firmware.py "Ampero One_firmware_V3.1.bin" -o work\patched\ampero_cfw.bin --bazz --fuzz --tone-bender
+   ```
+   macOS / Linux:
+   ```bash
+   python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
+       -o work/patched/ampero_cfw.bin --bazz --fuzz --tone-bender
+   ```
+
+   The script first checks that the input is exactly the official V3.1
+   file (by its SHA-256) and stops with a clear message if it is not. The
+   result is `work/patched/ampero_cfw.bin`.
+6. **Optional: check the result.** Its SHA-256 must be the *Firmware
+   SHA-256* in `firmware/LATEST_VERSION.md`:
+   `certutil -hashfile work\patched\ampero_cfw.bin SHA256` on Windows,
+   `sha256sum work/patched/ampero_cfw.bin` on Linux,
+   `shasum -a 256 work/patched/ampero_cfw.bin` on macOS.
 
 Without options you get the pedal change, the Asym Gate and the Wave
 Shaper; `--bazz`, `--fuzz` and `--tone-bender` add the other three effects.
 `--no-pedal`, `--no-gate` and `--no-wave-shaper` leave out the default
 modifications. `python3 -B tools/build_firmware.py -h` lists the rest,
-including experimental pedal variants.
+including experimental pedal variants. Only the combination above (all
+five effects) is the one tested on the pedal.
 
 ### Adapt the Ampero Editor
 
@@ -135,10 +163,12 @@ The editor's resource files belong to Hotone and are not included. Point
 the tool at the `Resource/Ampero` folder of an installed (or extracted)
 Ampero Editor V1.6.0, with the same effect options as the firmware:
 
-```bash
-python3 -B tools/editor_xml.py "<path to Resource/Ampero>" \
-    -o work/editor --bazz --fuzz --tone-bender
+```bat
+py -B tools\editor_xml.py "<path to Resource\Ampero>" -o work\editor --bazz --fuzz --tone-bender
 ```
+(`python3 -B tools/editor_xml.py ...` on macOS or Linux.) This step is only
+for the editor: the pedal works without it, but the editor keeps showing
+the original effects in the replaced slots.
 
 On Windows, back up `File\algorithm.xml` and `File\description_en.xml` and
 copy the contents of `work/editor` over the editor's `Resource\Ampero`

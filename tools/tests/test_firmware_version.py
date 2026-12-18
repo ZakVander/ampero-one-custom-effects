@@ -59,6 +59,9 @@ class Recorded(unittest.TestCase):
         self.assertRegex(r["sha256"], r"^[0-9a-f]{64}$")
         self.assertRegex(r["base"], r"^[0-9a-f]{64}$")
 
+    def test_build_checks_the_same_base(self):
+        self.assertEqual(recorded()["base"], bf.OFFICIAL_SHA256)
+
 
 @unittest.skipUnless(os.path.exists(FW), "firmware not available")
 class LatestVersion(unittest.TestCase):

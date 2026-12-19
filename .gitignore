@@ -2,6 +2,7 @@
 firmware/original/
 *.zip
 *.bin
+!arm/scenes/scenes.bin
 *.hfw
 *.dxe
 

@@ -1,0 +1,1410 @@
+/* Scene mode (docs/scenes.md): up to 16 scenes per user patch, each with
+ * its own state of the modules and an audio file that plays once, all
+ * stored in free gaps of the flash.
+ *
+ * Runs on the Ampero One's ARM (firmware V3.1), in the space of the first
+ * sound of the ARM voice. tools/arm_scenes.py installs it: entry.s has the
+ * jumps from the firmware. Build with tools/arm_scenes.py --compile.
+ *
+ * Main loop: everything except scenes_audio, which runs in the audio
+ * interrupt. The decoder (libopus) runs in scenes_tick, on its own stack. */
+
+#include <stdint.h>
+#include <string.h>
+#include "opus.h"
+
+#define VERSION 19
+
+/* --- Firmware functions and data (docs/scenes.md) --- */
+#define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
+#define set_module  FN(0x00004b54, void, uint32_t, uint32_t, uint32_t)
+#define set_param   FN(0x0002aeec, void, uint32_t, uint32_t, uint32_t, uint32_t)
+#define param_count FN(0x00018954, uint32_t, uint32_t, uint32_t)
+#define param_max   FN(0x000168cc, uint32_t, uint32_t, uint32_t, uint32_t)
+#define set_ctrl    FN(0x00029bd8, void, uint32_t, uint32_t)
+/* 0 if they go well. The read needs a destination aligned to 4 bytes (it
+ * hangs the pedal otherwise); the write keeps the rest of the sector. */
+#define load_patch  FN(0x00025878, uint32_t, uint32_t, uint32_t, void *)
+#define patch_name  FN(0x00015ec8, const char *, uint32_t)
+#define draw_name   FN(0x000224dc, void, uint32_t, uint32_t)
+#define send_sysex  FN(0x0002c0fc, uint32_t, uint32_t, const void *, uint32_t)
+
+/* Notices for the editor: patch loaded; effect and on/off; a parameter. */
+#define tempo_params FN(0x0001b3f8, uint32_t, uint32_t, uint32_t, void *)
+#define send_loaded FN(0x00025e80, void, uint32_t)
+#define send_effect FN(0x00025d7c, void, uint32_t, uint32_t, uint32_t)
+#define send_value  FN(0x00026184, void, uint32_t, uint32_t, uint32_t, uint32_t)
+
+#define STATE       0x200091a0u
+#define EFFECT(m)   (*(volatile uint16_t *)(STATE + 0x30e + 2 * (m)))
+#define IS_ON(m)    (*(volatile uint8_t *)(STATE + 0x48e + (m)))
+#define PARAM(m, p) (*(volatile uint16_t *)(STATE + 0x326 + 0x1e * (m) + 2 * (p)))
+/* While it attends a message of the PC, the firmware does not tell the
+ * editor what changes. When a scene changes, the editor has to know. */
+#define MUTED       (*(volatile uint32_t *)0x2000621cu)
+#define SLOT        (*(volatile uint16_t *)(STATE + 0x1e6))   /* loaded patch */
+#define MILLIS      (*(volatile uint32_t *)(STATE + 0x5a4))
+#define HOME_EDIT   (*(volatile uint8_t *)(0x200053fc + 3))   /* home screen: value being edited */
+/* Number of effects of a module; a larger one stops the pedal. */
+#define EFFECTS(m)  (*(const volatile uint16_t *)(0x803655c0 + 2 * (m)))
+#define USB_BLOCK   ((int32_t *)0x20016ca0)     /* 64 pairs, 24 bits */
+#define CYCLES      (*(volatile uint32_t *)0xe0001004)
+
+#define MODULES 9
+#define PARAMS  15
+#define USER_PATCHES 99
+#define FLASH_SIZE 0x800000u
+#define SECTOR  4096u
+
+static uint32_t min(uint32_t a, uint32_t b) { return a < b ? a : b; }
+
+static uint32_t crc32(uint32_t crc, const void *data, uint32_t n)
+{
+    const uint8_t *d = data;
+    crc = ~crc;
+    while (n--) {
+        crc ^= *d++;
+        for (int k = 0; k < 8; k++)
+            crc = crc >> 1 ^ (0xedb88320u & -(crc & 1));
+    }
+    return ~crc;
+}
+
+/* --- Store: the free gaps seen as one space of 4 KB sectors ---
+ * The scene mode writes nothing else. (Up to version 5 there was a third
+ * gap, after the user patches: a factory reset erases it.) */
+#define STORE_SECTORS 347
+#define DIRECTORY 25            /* the rest of the sectors are for files */
+/* In the first gap: the second one (from 241) is inside a section of the
+ * firmware file, and updating it may erase it. */
+#define COPY 188                /* see "Writes that survive a cut" */
+#define MARKS 189
+#define FAULTS 190
+#define CONFIGS 191             /* scenes, 2 patches per sector */
+#define CONFIG_SECTORS 50
+#define GAPS 2
+static const struct { uint32_t start, sectors; } gaps[GAPS] = {
+    { 0x56f000, 241 }, { 0x70e000, 106 },
+};
+#define PATCHES_START 0x778000u
+#define PATCHES_END   0x786000u
+#define OLD_GAP       0x786000u
+#define OLD_SECTORS   453
+
+static uint32_t physical(uint32_t sector)       /* 0: out of the store */
+{
+    for (uint32_t i = 0; i < GAPS; i++) {
+        if (sector < gaps[i].sectors)
+            return gaps[i].start + sector * SECTOR;
+        sector -= gaps[i].sectors;
+    }
+    return 0;
+}
+
+/* --- Writes that survive a cut ---
+ * This replaces FUN_0000f8e4, through which the whole firmware writes. The
+ * original waits for the flash for ever and, if the pedal stops between the
+ * erase and the writes, the sector is lost: 7 patches. Here what is written
+ * is read back, and it is tried again if it is wrong. Besides,
+ * the new contents of a sector of patches or scenes go first to the sector
+ * COPY, with a note in MARKS; another note tells that it is done. If it is
+ * missing at power on, the copy is written again (recover). */
+#define BIG __attribute__((section(".big"), aligned(8)))
+#define FLEXSPI(o)  (*(volatile uint32_t *)(0x402a8000u + (o)))
+#define INTR     FLEXSPI(0x14)
+#define STS0     FLEXSPI(0xe0)
+/* The firmware's own functions, 0 if they go well. Versions 6 to 9 drove
+ * the controller themselves, to have time limits, and hung the pedal. */
+#define flash_read    FN(0x00023854, uint32_t, uint32_t, uint32_t, void *)
+#define flash_erase   FN(0x00049f40, uint32_t, uint32_t, uint32_t)
+#define flash_program FN(0x00049f98, uint32_t, uint32_t, uint32_t, const void *)
+#define FLASH_BASE 0x402a8000u
+#define DWT_ON() (*(volatile uint32_t *)0xe000edfc |= 1u << 24, \
+                  *(volatile uint32_t *)0xe0001fb0 = 0xc5acce55, \
+                  *(volatile uint32_t *)0xe0001000 |= 1)
+#define TRIES 4
+#define MS 600000u              /* cycles */
+
+/* Where a write fails. */
+enum { AT_READ = 1, AT_ENABLE, AT_ERASE, AT_ERASE_WAIT, AT_PROGRAM,
+       AT_PROGRAM_WAIT, AT_CHECK, AT_CUT };
+#define FAULT_MAGIC 0x32464353u         /* "SCF2" */
+typedef struct {
+    uint32_t magic, addr;
+    uint32_t step, tries;       /* tries: 0 = it could not be written */
+    uint32_t intr, sts0, status, time;
+    uint32_t crc;
+} fault_t;
+static fault_t fault;           /* the last one, not stored yet if magic */
+static fault_t last_fault;      /* for the PC */
+static uint32_t faults;         /* since power on */
+/* --- Notices of each step ---
+ * To find where a write stops the pedal: with op 9, each step sends a
+ * message (op 10) and waits for the USB to take it, so the last one that
+ * arrives tells the step. It fits in one transfer of 64 bytes. */
+#define usb_send    FN(0x00020a78, void, void)
+#define USB_BUSY    (*(volatile uint16_t *)(STATE + 0x584))
+#define TRACE       1u          /* bits of op 9 */
+#define SMALL_READS 2u          /* no read of 4096 bytes at once */
+#define NO_STOP     4u          /* does not touch the player */
+#define OLD_CHECK   8u          /* the comparison of versions 6 to 14 */
+#define TRACE_LOOPS 30u
+static uint32_t pack7(uint8_t *out, const uint8_t *in, uint32_t n);
+static uint32_t options, tracing;
+static volatile uint32_t audio_calls, idle;
+
+static void trace(uint32_t step)
+{
+    static uint32_t v[9];
+    static uint8_t out[48];
+    if (!tracing)
+        return;
+    v[0] = step;
+    v[1] = CYCLES;
+    v[2] = audio_calls;
+    v[3] = *(volatile uint32_t *)0xe000ed04u;           /* ICSR */
+    for (uint32_t i = 0; i < 5; i++)                    /* pending ones */
+        v[4 + i] = *(volatile uint32_t *)(0xe000e200u + 4 * i);
+    send_sysex(0x7e53430au, out, pack7(out, (const uint8_t *)v, sizeof v));
+    for (uint32_t k = 0; k < 3; k++) {
+        usb_send();
+        for (uint32_t i = 0; i < 300000 && USB_BUSY; i++)
+            __asm__ volatile("nop");
+    }
+}
+
+static int started;             /* recover has been called */
+static int proven;              /* a sector has been written well */
+static int pending;             /* COPY has what could not be written */
+static int failed;              /* the last SAVE: shown on the screen */
+static uint8_t content[SECTOR] BIG;
+static uint8_t page[256] __attribute__((aligned(8)));
+
+/* 1 if n bytes are equal. Not memcmp: see same(). */
+static __attribute__((noinline)) int equal(const void *a, const void *b,
+                                           uint32_t n)
+{
+    const uint8_t *x = a, *y = b;
+    uint32_t other = 0;
+    for (uint32_t i = 0; i < n; i++)
+        other |= x[i] ^ y[i];
+    return !other;
+}
+/* 1 if the flash has this data (up to a sector). On the pedal, version 14 stopped
+ * in the old way: 16 reads of 256 bytes into page, each with a memcmp. Why is
+ * not known; one read of the sector, as here, went well. */
+static int same(uint32_t addr, const uint8_t *data, uint32_t n)
+{
+    static uint8_t again[SECTOR] BIG;
+    if (options & OLD_CHECK) {
+        for (uint32_t o = 0; o < n; o += 256)
+            if (flash_read(addr + o, 256, page) ||
+                memcmp(page, data + o, 256))
+                return 0;
+        return 1;
+    }
+    if (flash_read(addr, n, again))
+        return 0;
+    trace(5);
+    return equal(again, data, n);
+}
+
+static int program(uint32_t addr, const void *data)
+{
+    return flash_program(FLASH_BASE, addr, data) ? AT_PROGRAM : 0;
+}
+
+static int write_once(uint32_t addr, const uint8_t *data)
+{
+    int e;
+    if (flash_erase(FLASH_BASE, addr))
+        return AT_ERASE;
+    for (uint32_t o = 0; o < SECTOR; o += 256)
+        if ((e = program(addr + o, data + o)))
+            return e;
+    return same(addr, data, SECTOR) ? 0 : AT_CHECK;
+}
+
+static void note_fault(uint32_t addr, uint32_t step, uint32_t tries)
+{
+    fault = (fault_t){ FAULT_MAGIC, addr, step, tries, INTR, STS0,
+                       0, MILLIS, 0 };
+    last_fault = fault;
+    faults++;
+}
+
+/* Erases and writes a sector; data aligned to 4. Returns 0 if what is read
+ * back is right. */
+static int write_sector(uint32_t addr, const uint8_t *data)
+{
+    for (uint32_t i = 1; i <= TRIES; i++) {
+        int e = write_once(addr, data);
+        if (!e)
+            return 0;
+        note_fault(addr, e, i < TRIES ? i : 0);
+    }
+    return 1;
+}
+
+/* Adds 256 bytes to a sector of records, or starts it again. */
+static int add_record(uint32_t sector, const void *data, uint32_t n)
+{
+    static uint8_t record[256] __attribute__((aligned(8)));
+    static uint8_t blank[SECTOR] BIG;
+    uint32_t addr = physical(sector);
+    memset(record, 0xff, sizeof record);
+    for (uint32_t o = 0; o < SECTOR; o += 256)
+        if (same(addr + o, record, 256)) {
+            memcpy(record, data, n);
+            if (program(addr + o, record) == 0 && same(addr + o, record, 256))
+                return 0;
+            break;
+        }
+    memset(blank, 0xff, sizeof blank);
+    memcpy(blank, data, n);
+    return write_sector(addr, blank);
+}
+
+#define MARK_MAGIC 0x324d4353u          /* "SCM2" */
+typedef struct {
+    uint32_t magic, addr;       /* sector being written, 0 = none */
+    uint32_t content;           /* CRC-32 of COPY */
+    uint32_t crc;
+} mark_t;
+
+static int add_mark(uint32_t addr, uint32_t content_crc)
+{
+    mark_t m = { MARK_MAGIC, addr, content_crc, 0 };
+    m.crc = crc32(0, &m, sizeof m - 4);
+    return add_record(MARKS, &m, sizeof m);
+}
+
+static int precious(uint32_t addr)
+{
+    return (addr >= PATCHES_START && addr < PATCHES_END) ||
+        (addr >= physical(CONFIGS) &&
+         addr < physical(CONFIGS) + CONFIG_SECTORS * SECTOR) ||
+        addr == physical(DIRECTORY);
+}
+
+/* Ends the write that was cut, if any. Returns its sector. */
+static uint32_t recover(void)
+{
+    static uint8_t copy[SECTOR] BIG;
+    mark_t m, last = { 0 };
+    uint32_t addr = physical(MARKS);
+    for (uint32_t o = 0; o < SECTOR; o += 256) {
+        if (flash_read(addr + o, 256, page))
+            return 0;
+        memcpy(&m, page, sizeof m);
+        if (m.magic == MARK_MAGIC && m.crc == crc32(0, &m, sizeof m - 4))
+            last = m;
+    }
+    addr = last.addr;
+    if (!addr || addr % SECTOR || !precious(addr))
+        return 0;
+    if (flash_read(physical(COPY), SECTOR, copy) ||
+        crc32(0, copy, SECTOR) != last.content)
+        return 0;
+    if (same(addr, copy, SECTOR)) {
+        pending = 0;
+        add_mark(0, 0);
+        return 0;
+    }
+    note_fault(addr, AT_CUT, 1);
+    if (write_sector(addr, copy)) {
+        pending = 1;
+        return 0;
+    }
+    pending = 0;
+    add_mark(0, 0);
+    return addr;
+}
+
+/* content goes to addr. The sector is not touched if the copy fails. The
+ * first write since power on has one anyway: if these functions could not
+ * write, only the copy would be lost. */
+static int write_content(uint32_t addr)
+{
+    int e;
+    int keep = precious(addr);
+    if ((keep || !proven) && pending) {      /* not over the only good copy */
+        recover();
+        if (pending)
+            return 1;
+    }
+    trace(6);
+    if ((keep || !proven) && write_sector(physical(COPY), content))
+        return 1;
+    proven = 1;
+    trace(7);
+    if (keep && add_mark(addr, crc32(0, content, SECTOR)))
+        return 1;
+    trace(8);
+    e = write_sector(addr, content);
+    trace(9);
+    if (keep && e)
+        pending = 1;
+    else if (keep)
+        add_mark(0, 0);
+    return e;
+}
+
+/* Instead of FUN_0000f8e4: writes n bytes keeping the rest of the sector.
+ * 0 if it goes well. */
+static int write_bytes(const uint8_t *from, uint32_t addr, uint32_t n)
+{
+    while (n) {
+        uint32_t in = addr % SECTOR, k = min(n, SECTOR - in);
+        int read = 1;
+        for (uint32_t i = 0; i < TRIES && read; i++) {
+            uint32_t k = options & SMALL_READS ? 256 : SECTOR;
+            read = 0;
+            for (uint32_t o = 0; o < SECTOR && !read; o += k)
+                read = flash_read(addr - in + o, k, content + o);
+            trace(3);
+            /* Twice the same: a bad read here would be stored. */
+            if (!read && !same(addr - in, content, SECTOR))
+                read = 1;
+            trace(4);
+            if (read) {
+                note_fault(addr - in, AT_READ, i + 1 < TRIES ? i + 1 : 0);
+            }
+        }
+        if (read)
+            return 1;
+        if (!equal(content + in, from, k)) {    /* SAVE writes twice */
+            memcpy(content + in, from, k);
+            if (write_content(addr - in))
+                return 1;
+        }
+        from += k;
+        addr += k;
+        n -= k;
+    }
+    return 0;
+}
+
+/* --- Where it hangs ---
+ * When the main loop has not run for 3 s, the interrupts of the USB, which
+ * go on, send what they have interrupted (op 12), a part every 50 ms:
+ *   0: return code, pc, lr, xpsr (its low bits: the interrupt it was in,
+ *      0 = the main program), r0-r3, r12
+ *   1: sp, ICSR, the interrupts that are on, tick, BASEPRI and PRIMASK
+ *   2: return addresses found in the stack
+ *   3: state of the flash controller (last: reading it might not return) */
+#define HANG_LIMIT (3000 * 600u)        /* thousands of cycles */
+#define TICK       (*(volatile uint32_t *)0x20004c14u)
+#define REG(a)     (*(volatile uint32_t *)(a))
+extern uint8_t decoder_stack[32768];
+
+void scenes_usb(const uint32_t *frame, uint32_t code)
+{
+    static uint32_t before, gap, part, v[10];
+    static uint8_t out[48];
+    uint32_t now = CYCLES, spent = min(now - before, 600000000u) / 1000, x;
+    uint32_t top = 0x20004c00u, n = 0;
+
+    before = now;
+    if (!started)
+        return;
+    idle += spent;
+    gap += spent;
+    if (idle < HANG_LIMIT)
+        return;
+    usb_send();                 /* the rest: each part takes two transfers */
+    if (gap < 50 * 600)
+        return;
+    gap = 0;
+    memset(v, 0, sizeof v);
+    v[0] = part;
+    if (part == 0) {
+        v[1] = code;
+        v[2] = frame[6];
+        v[3] = frame[5];
+        v[4] = frame[7];
+        for (uint32_t i = 0; i < 5; i++)
+            v[5 + i] = frame[i];
+    } else if (part == 1) {
+        v[1] = (uint32_t)frame;
+        v[2] = REG(0xe000ed04);
+        for (uint32_t i = 0; i < 5; i++)
+            v[3 + i] = REG(0xe000e100 + 4 * i);
+        v[8] = TICK;
+        __asm__ volatile("mrs %0, basepri" : "=r"(x));
+        v[9] = x << 1;
+        __asm__ volatile("mrs %0, primask" : "=r"(x));
+        v[9] |= x;
+    } else if (part == 2) {
+        if (frame >= (uint32_t *)decoder_stack &&
+            frame < (uint32_t *)(decoder_stack + sizeof decoder_stack))
+            top = (uint32_t)decoder_stack + sizeof decoder_stack;
+        for (const uint32_t *s = frame + 8; (uint32_t)s < top && n < 9; s++)
+            if (*s & 1 && ((*s > 0x400 && *s < 0x50000) ||
+                           (*s > 0x80370000u && *s < 0x80390000u)))
+                v[1 + n++] = *s;
+    } else {
+        v[1] = INTR;
+        v[2] = STS0;
+        v[3] = FLEXSPI(0xf0);
+        v[4] = FLEXSPI(0xe4);
+        v[5] = FLEXSPI(0);
+    }
+    part = (part + 1) % 4;
+    send_sysex(0x7e53430cu, out, pack7(out, (const uint8_t *)v, sizeof v));
+    usb_send();
+}
+
+/* Stores the last failure, when the flash works again. */
+static void store_fault(void)
+{
+    static fault_t f;
+    if (!fault.magic)
+        return;
+    f = fault;
+    fault.magic = 0;
+    f.crc = crc32(0, &f, sizeof f - 4);
+    if (add_record(FAULTS, &f, sizeof f))
+        fault.magic = 0;                /* not again and again */
+}
+
+int flash_write(const void *src, uint32_t addr, uint32_t n)
+{
+    int e;
+    DWT_ON();
+    if (!started) {
+        started = 1;
+        recover();
+    }
+    e = write_bytes(src, addr, n);
+    trace(10);
+    if (precious(addr - addr % SECTOR))
+        failed = e;
+    return e;
+}
+
+/* Reads from a position of the store in pieces that do not cross 256
+ * bytes, through an aligned buffer. Returns 1 if it goes well. */
+static int store_read(uint32_t pos, void *out, uint32_t n)
+{
+    static uint8_t piece[256] __attribute__((aligned(8)));
+    uint8_t *o = out;
+    while (n) {
+        uint32_t sector = physical(pos / SECTOR), in = pos % 256;
+        uint32_t k = min(n, 256 - in);
+        if (!sector || flash_read(sector + (pos % SECTOR & ~255u), 256, piece))
+            return 0;
+        memcpy(o, piece + in, k);
+        o += k;
+        pos += k;
+        n -= k;
+    }
+    return 1;
+}
+
+/* Records (little endian; tools/scenes.py builds them too). */
+typedef struct {
+    uint32_t magic;             /* FILE_MAGIC */
+    uint32_t sector, bytes;     /* packets: 16-bit length and data */
+    uint32_t samples;           /* per channel, without the skipped ones */
+    uint16_t skip;              /* samples to drop at the start */
+    uint8_t channels, reserved;
+    char name[40];
+    uint32_t crc;               /* of what goes before */
+} file_t;
+#define FILE_MAGIC 0x46435341u
+#define FILES 64
+_Static_assert(sizeof(file_t) == 64, "file_t");
+
+enum { USED = 1, MONO = 2 };
+typedef struct {
+    uint8_t flags, file;        /* file: number + 1, 0 = none */
+    uint8_t volume, reserved;
+    uint16_t power_mask, power; /* modules with their own state, and it */
+    uint16_t bytes;             /* of its values */
+} scene_t;
+#define SCENES 17               /* 0 is the patch */
+#define VALUES 1876
+typedef struct {
+    uint32_t magic;             /* CONFIG_MAGIC */
+    uint8_t volume, reserved;   /* general volume */
+    uint16_t reserved2;
+    scene_t scene[SCENES - 1];
+    /* What is not as in the stored patch, scene after scene: a byte with
+     * module << 4 | parameter (or THE_EFFECT), and the value, 7 bits per
+     * byte from the lowest, with the top bit in all but the last. */
+    uint8_t value[VALUES];
+    uint32_t crc;
+} config_t;
+#define THE_EFFECT 15
+#define CONFIG_MAGIC 0x33435341u
+#define CONFIG_SIZE 2048
+_Static_assert(sizeof(config_t) == CONFIG_SIZE, "config_t");
+
+#define FULL_VOLUME 100
+#define STEP 2
+
+static config_t config;         /* as stored, of the loaded patch */
+static int enabled;             /* the loaded patch has scenes */
+static int stale = 1;           /* config is to be read again */
+static int loaded = 1;          /* and another patch has been loaded */
+static uint8_t scene;
+/* Volumes in use: general and of each scene. They last until another patch
+ * is loaded; any SAVE stores them all. */
+static uint8_t general, levels[SCENES];
+typedef struct {
+    uint16_t effect[MODULES], param[MODULES][PARAMS];
+    uint8_t on[MODULES];
+} modules_t;
+/* The scenes are relative to the stored patch, and not to scene 0 as it is
+ * now: what is changed in scene 0 does not reach them. Storing the patch
+ * rewrites them (keep_scenes). */
+static modules_t stored;        /* the patch as it was loaded */
+static modules_t zero;          /* scene 0, as it was on leaving it */
+
+static uint32_t config_pos(uint32_t slot)
+{
+    return CONFIGS * SECTOR + slot * CONFIG_SIZE;
+}
+
+static int config_ok(const config_t *c)
+{
+    return c->magic == CONFIG_MAGIC && c->crc == crc32(0, c, sizeof *c - 4);
+}
+
+static int config_write(uint32_t slot, config_t *c)
+{
+    uint32_t pos = config_pos(slot);
+    if (c->magic == CONFIG_MAGIC)
+        c->crc = crc32(0, c, sizeof *c - 4);
+    return flash_write(c, physical(pos / SECTOR) + pos % SECTOR,
+                       sizeof *c) == 0;
+}
+
+/* --- Player --- */
+#define RING 65536u             /* stereo samples: 1.5 s */
+#define FRAME 960u
+#define PRIME 4                 /* frames ready before starting */
+#define STATE_SIZE 28672
+static int16_t ring[2 * RING] BIG;
+static uint8_t decoder[STATE_SIZE] BIG;
+static int16_t pcm[2 * FRAME] BIG;
+static uint8_t packet[1280] BIG;
+
+static struct {
+    uint32_t pos, end;          /* in the store */
+    uint32_t skip, left;        /* samples to drop, and to decode */
+    uint32_t channels;
+    int decoding;
+} file;
+static uint32_t wanted;         /* file to start, + 1 */
+static int wanted_mono;
+/* Shared with the interrupt. */
+static volatile uint32_t written, read;         /* samples, not wrapped */
+static volatile uint32_t last;  /* where it ends; ~0: not known yet */
+static volatile int active, stop;
+static volatile int32_t target; /* gain, 65536 = 1 */
+static int32_t gain;
+static uint32_t slowest, gaps_heard;            /* measurements */
+
+static void set_gain(void)
+{
+    /* Squares of both volumes, up to 12 dB: 70 and 70 is about 1. */
+    uint32_t g = general * general, l = levels[scene] * levels[scene];
+    target = (int32_t)(((uint64_t)g * l * 4 * 65536) / 100000000u);
+}
+
+static void play(uint32_t f, int mono)
+{
+    file.decoding = 0;
+    wanted = f;
+    wanted_mono = mono;
+    stop = 1;
+}
+
+static void decode_frame(void)
+{
+    uint16_t n;
+    int got;
+    uint32_t from, count, start = CYCLES, spent;
+
+    if (file.pos + 2 > file.end || !store_read(file.pos, &n, 2) ||
+        n > sizeof packet || file.pos + 2 + n > file.end ||
+        !store_read(file.pos + 2, packet, n))
+        goto finish;
+    file.pos += 2 + n;
+    got = opus_decode((OpusDecoder *)decoder, packet, n, pcm, FRAME, 0);
+    if (got <= 0)
+        goto finish;
+    from = min(file.skip, got);
+    file.skip -= from;
+    count = min(got - from, file.left);
+    file.left -= count;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t w = (written + i) % RING, s = from + i;
+        int32_t l, r;
+        if (file.channels == 2) {
+            l = pcm[2 * s];
+            r = pcm[2 * s + 1];
+            if (wanted_mono)
+                l = r = (l + r) / 2;
+        } else {
+            l = r = pcm[s];
+        }
+        ring[2 * w] = l;
+        ring[2 * w + 1] = r;
+    }
+    written += count;
+    spent = CYCLES - start;
+    if (spent > slowest)
+        slowest = spent;
+    if (file.left)
+        return;
+finish:
+    file.decoding = 0;
+    last = written;
+}
+
+static void open_file(uint32_t f)
+{
+    static file_t d;
+    if (f >= FILES || !store_read(DIRECTORY * SECTOR + f * sizeof d, &d,
+                                  sizeof d) ||
+        d.magic != FILE_MAGIC || d.crc != crc32(0, &d, sizeof d - 4) ||
+        d.sector >= CONFIGS || d.bytes > (CONFIGS - d.sector) * SECTOR ||
+        d.channels < 1 || d.channels > 2 || !d.samples ||
+        opus_decoder_get_size(d.channels) > STATE_SIZE ||
+        opus_decoder_init((OpusDecoder *)decoder, 48000, d.channels))
+        return;
+    file.pos = d.sector * SECTOR;
+    file.end = file.pos + d.bytes;
+    file.skip = d.skip;
+    file.left = d.samples;
+    file.channels = d.channels;
+    file.decoding = 1;
+    written = read = 0;
+    last = ~0u;
+    for (int i = 0; i < PRIME && file.decoding; i++)
+        decode_frame();
+    gain = target;
+    if (written) {
+        stop = 0;
+        active = 1;
+    }
+}
+
+/* Audio interrupt: adds a block to the stereo USB audio, which then goes
+ * to the DSP. out is the block of the mono ARM voice. Returns 0 to let the
+ * original voice run. */
+int scenes_audio(int32_t *out, uint32_t n)
+{
+    int32_t *usb = USB_BLOCK, g = gain, goal, step;
+    uint32_t have, count;
+    int ending = stop;
+
+    audio_calls++;
+    stop = 0;
+    if (!active)
+        return 0;
+    goal = ending ? 0 : target;
+    step = (goal - g) / (int32_t)n;
+    have = min(written, last) - read;
+    count = min(have, n);
+    for (uint32_t i = 0; i < n; i++) {
+        out[i] = 0;
+        if (i >= count)
+            continue;
+        g += step;
+        for (uint32_t c = 0; c < 2; c++) {
+            int32_t v = ring[2 * ((read + i) % RING) + c];
+            int64_t sum = usb[2 * i + c] + (((int64_t)v * g) >> 8);
+            usb[2 * i + c] = sum > 0x7ffff0 ? 0x7ffff0
+                : sum < -0x7ffff0 ? -0x7ffff0 : sum;
+        }
+    }
+    gain = goal;
+    read += count;
+    if (ending || read == last)
+        active = 0;
+    else if (count < n)
+        gaps_heard++;
+    return 1;
+}
+
+/* --- Scenes --- */
+static const scene_t *current(void) { return &config.scene[scene - 1]; }
+
+static void start_audio(void)
+{
+    if (scene == 0) {
+        play(0, 0);
+        return;
+    }
+    set_gain();
+    play(current()->file, (current()->flags & MONO) != 0);
+}
+
+static void read_modules(modules_t *t)
+{
+    for (uint32_t m = 0; m < MODULES; m++) {
+        t->effect[m] = EFFECT(m);
+        t->on[m] = IS_ON(m);
+        for (uint32_t p = 0; p < PARAMS; p++)
+            t->param[m][p] = PARAM(m, p);
+    }
+}
+
+/* Reads the scenes of the loaded patch if needed. */
+/* See tell_editor. */
+#define AFTER_SCENE 100u        /* ms; several presses are told once */
+#define AFTER_SAVE  500u        /* the editor changes its copy after asking */
+static void tell_later(uint32_t wait);
+static uint32_t telling;
+static int saved;               /* SAVE loads the patch again */
+
+static void refresh(void)
+{
+    uint32_t slot = SLOT;
+    if (!stale)
+        return;
+    stale = 0;
+    scene = 0;
+    play(0, 0);
+    if (loaded)
+        read_modules(&stored);
+    loaded = 0;
+    enabled = slot < USER_PATCHES &&
+        store_read(config_pos(slot), &config, sizeof config) &&
+        config_ok(&config);
+    telling = 0;
+    if (enabled)
+        tell_later(saved ? AFTER_SAVE : AFTER_SCENE);
+    saved = 0;
+    general = enabled ? min(config.volume, FULL_VOLUME) : 0;
+    for (uint32_t s = 1; s < SCENES; s++)
+        levels[s] = min(config.scene[s - 1].volume, FULL_VOLUME);
+}
+
+static uint32_t params_of(uint32_t m, uint32_t effect)
+{
+    return min(param_count(m, effect), PARAMS);
+}
+
+/* State of the modules in scene s (1-16). */
+static void scene_modules(uint32_t s, modules_t *t)
+{
+    const scene_t *c = &config.scene[s - 1];
+    uint32_t at = 0, end;
+    *t = stored;
+    for (uint32_t m = 0; m < MODULES; m++)
+        if (c->power_mask >> m & 1)
+            t->on[m] = c->power >> m & 1;
+    for (uint32_t i = 1; i < s; i++)
+        at += config.scene[i - 1].bytes;
+    end = min(at + c->bytes, VALUES);
+    while (at < end) {
+        uint32_t where = config.value[at++], value = 0, shift = 0;
+        uint32_t m = where >> 4, p = where & 15;
+        while (at < end) {
+            uint8_t b = config.value[at++];
+            value |= (b & 0x7f) << shift;
+            shift += 7;
+            if (b < 0x80 || shift > 14)
+                break;
+        }
+        if (m >= MODULES)
+            continue;
+        if (p != THE_EFFECT)
+            t->param[m][p] = value;
+        else if (value < EFFECTS(m))
+            t->effect[m] = value;
+    }
+}
+
+/* Only sends what differs from the current state. */
+static void apply(const modules_t *t)
+{
+    for (uint32_t m = 0; m < MODULES; m++) {
+        uint32_t effect = t->effect[m], n = params_of(m, effect);
+        if (effect != EFFECT(m))        /* with its default parameters */
+            set_module(m, effect, t->on[m]);
+        /* Twice: setting a parameter can move another one linked to it. */
+        for (uint32_t i = 0; i < 2 * n; i++) {
+            uint32_t p = i % n, value = t->param[m][p];
+            if (value != PARAM(m, p) && value <= param_max(m, effect, p))
+                set_param(m, effect, p, value);
+        }
+        if (t->on[m] != IS_ON(m))
+            set_module(m, effect, t->on[m]);
+    }
+}
+
+/* --- The editor's copy of the patch ---
+ *
+ * Ampero Editor writes the values it receives in its current copy of the
+ * patch. Storing makes it a new copy, but its knobs keep looking at the old
+ * one until it is told that a patch has been loaded. And after that notice it
+ * shows its own list, without asking. So: that notice and then every value.
+ * See docs/scenes.md. */
+#define USB_READY   (*(volatile uint16_t *)0x202002eau)
+#define USB_WRITTEN (*(volatile uint16_t *)0x202002ecu)     /* output queue */
+#define USB_SENT    (*(volatile uint16_t *)0x202002eeu)
+static uint32_t tell_from, tell_wait;
+
+static void tell_later(uint32_t wait)
+{
+    telling = 1;
+    tell_from = TICK;
+    tell_wait = wait;
+}
+
+/* 1 if it is a time that follows the tempo. The firmware sends it multiplied,
+ * not as it is in the patch. */
+static int follows_tempo(uint32_t m, uint32_t effect, uint32_t p)
+{
+    uint16_t v[PARAMS][3];      /* switch, time, factor */
+    uint32_t n = tempo_params(m, effect, v);
+    for (uint32_t i = 0; i < n; i++)
+        if (v[i][1] == p && PARAM(m, v[i][0]))
+            return 1;
+    return 0;
+}
+
+/* One module each time, with the queue empty: it drops what does not fit. */
+static void tell_editor(void)
+{
+    if (!telling || TICK - tell_from < tell_wait || MUTED ||
+        USB_READY != 1 || USB_WRITTEN != USB_SENT)
+        return;
+    tell_wait = 0;
+    if (telling == 1) {
+        send_loaded(SLOT);
+    } else {
+        uint32_t m = telling - 2, effect = EFFECT(m), n = params_of(m, effect);
+        send_effect(m, effect, IS_ON(m));
+        for (uint32_t i = 0; i < n; i++)
+            if (PARAM(m, i) != stored.param[m][i] ||
+                effect != stored.effect[m] || !follows_tempo(m, effect, i))
+                send_value(m, effect, i, PARAM(m, i));
+        /* The editor has the others right: they come with the patch. */
+    }
+    telling = telling > MODULES ? 0 : telling + 1;
+}
+
+static void go_to(uint32_t s)
+{
+    static modules_t t;
+    if (scene == 0)
+        read_modules(&zero);
+    scene = s;
+    start_audio();
+    if (s)
+        scene_modules(s, &t);
+    apply(s ? &t : &zero);
+    tell_later(AFTER_SCENE);
+}
+
+/* The PC has changed the stored scenes: the pedal stays in the same one.
+ * What has been changed in it and not saved is only lost if its stored
+ * modules or parameters are others. */
+static void reread(void)
+{
+    static config_t old;
+    static modules_t before, t;
+    uint32_t s = scene;
+    old = config;
+    if (s)
+        scene_modules(s, &before);
+    stale = 1;
+    if (!enabled) {
+        refresh();
+        return;
+    }
+    enabled = store_read(config_pos(SLOT), &config, sizeof config) &&
+        config_ok(&config);
+    stale = 0;
+    if (!enabled || (s && !(config.scene[s - 1].flags & USED))) {
+        go_to(0);
+        if (!enabled)
+            return;
+    }
+    if (config.volume != old.volume)
+        general = min(config.volume, FULL_VOLUME);
+    for (uint32_t i = 1; i < SCENES; i++)
+        if (config.scene[i - 1].volume != old.scene[i - 1].volume)
+            levels[i] = min(config.scene[i - 1].volume, FULL_VOLUME);
+    if (scene) {
+        scene_modules(scene, &t);
+        if (memcmp(&t, &before, sizeof t)) {
+            apply(&t);
+            tell_later(AFTER_SCENE);
+        }
+        set_gain();
+    }
+}
+
+static void next_scene(void)
+{
+    uint32_t s = scene;
+    while (++s < SCENES)
+        if (config.scene[s - 1].flags & USED)
+            break;
+    go_to(s < SCENES ? s : 0);
+}
+
+/* Scenes being written, in order, and the bytes of values so far. */
+static config_t next;
+static uint32_t used;
+
+/* Returns 0 if it does not fit. */
+static int add_value(uint32_t where, uint32_t value)
+{
+    uint32_t n = value < 0x80 ? 2 : value < 0x4000 ? 3 : 4;
+    if (used + n > VALUES)
+        return 0;
+    next.value[used++] = where;
+    for (; value >= 0x80; value >>= 7)
+        next.value[used++] = value | 0x80;
+    next.value[used++] = value;
+    return 1;
+}
+
+/* Makes scene s of next be t, with the given stored patch. */
+static int put_scene(uint32_t s, const modules_t *t, const modules_t *patch)
+{
+    scene_t *d = &next.scene[s - 1];
+    uint32_t start = used;
+    int fits = 1;
+    d->power_mask = (1 << MODULES) - 1;
+    d->power = 0;
+    for (uint32_t m = 0; m < MODULES; m++) {
+        uint32_t effect = t->effect[m], n = params_of(m, effect);
+        int other = effect != patch->effect[m];
+        d->power |= (t->on[m] != 0) << m;
+        if (other)
+            fits &= add_value(m << 4 | THE_EFFECT, effect);
+        /* All of them with another effect: they do not mean the same. */
+        for (uint32_t p = 0; p < n && p != THE_EFFECT; p++)
+            if (other || t->param[m][p] != patch->param[m][p])
+                fits &= add_value(m << 4 | p, t->param[m][p]);
+    }
+    d->bytes = used - start;
+    return fits;
+}
+
+static void start_next(void)
+{
+    next = config;
+    next.volume = general;
+    for (uint32_t s = 1; s < SCENES; s++)
+        next.scene[s - 1].volume = levels[s];
+    memset(next.value, 0, sizeof next.value);
+    used = 0;
+}
+
+static void store_config(uint32_t slot, config_t *c)
+{
+    c->crc = crc32(0, c, sizeof *c - 4);
+    if (slot == SLOT && memcmp(c, &config, sizeof *c) == 0)
+        return;                 /* the pedal's SAVE calls twice */
+    if (config_write(slot, c) && slot == SLOT)
+        config = *c;
+}
+
+static modules_t now, kept;
+
+/* Puts in next the scenes with the current one as it is now, and the
+ * volumes. Returns 0 if they do not fit. */
+static int with_this_scene(void)
+{
+    uint32_t at = 0;
+    read_modules(&now);
+    start_next();
+    for (uint32_t s = 1; s < SCENES; s++) {
+        uint32_t n = config.scene[s - 1].bytes;
+        if (s == scene) {
+            if (!put_scene(s, &now, &stored))
+                return 0;
+        } else {
+            if (at + n > VALUES || used + n > VALUES)
+                return 0;
+            memcpy(next.value + used, config.value + at, n);
+            used += n;
+        }
+        at += n;
+    }
+    return 1;
+}
+
+/* The patch is going to be stored as it is now, in scene 0: rewrites the
+ * scenes so that they stay the same. */
+static void keep_scenes(uint32_t slot)
+{
+    read_modules(&now);
+    start_next();
+    for (uint32_t s = 1; s < SCENES; s++) {
+        next.scene[s - 1].bytes = 0;
+        if ((config.scene[s - 1].flags & USED) ||
+            config.scene[s - 1].power_mask) {
+            scene_modules(s, &kept);
+            put_scene(s, &kept, &now);
+        }
+    }
+    store_config(slot, &next);
+}
+
+/* --- Entries from the firmware --- */
+
+/* CTRL footswitch. Events 2-5 are a press of CTRL 1-4, also when the CTRL
+ * is set to tap tempo. Returns 1 if it has been handled. */
+int scenes_button(uint32_t event)
+{
+    uint32_t ctrl = event - 2;
+    if (ctrl > 3)
+        return 0;
+    refresh();
+    if (!enabled)
+        return 0;
+    next_scene();
+    set_ctrl(scene != 0, ctrl);
+    return 1;
+}
+
+/* A patch is about to be loaded. Its number is not known yet. */
+void scenes_patch(void)
+{
+    scene = 0;
+    play(0, 0);
+    stale = loaded = 1;
+}
+
+static void drop_scenes(uint32_t slot)
+{
+    static config_t old;
+    if (store_read(config_pos(slot), &old, sizeof old) &&
+        old.magic == CONFIG_MAGIC) {
+        memset(&old, 0xff, sizeof old);
+        config_write(slot, &old);
+    }
+}
+
+/* The patch is about to be stored in a user position. Returns 1 if the
+ * firmware must not do it. */
+int scenes_save(uint32_t slot, uint32_t caller)
+{
+    /* Import from the editor: not the loaded patch, and a .prst file has no
+     * scenes, so the ones of the patch it replaces go. FUN_00023b38 ends with
+     * a jump here, so the return address is that of its only caller. */
+    if ((caller & ~1u) == 0x0002cea2) {
+        if (slot < USER_PATCHES)
+            drop_scenes(slot);
+        return 0;
+    }
+    refresh();
+    if (slot >= USER_PATCHES)
+        return 0;
+    if (scene && slot == SLOT) {
+        if (with_this_scene())
+            store_config(SLOT, &next);
+        else
+            failed = 1;
+        tell_later(AFTER_SAVE);
+        return 1;
+    }
+    saved = 1;
+    if (scene) {        /* to another position: the patch with its scenes, */
+        if (!with_this_scene()) {       /* this one as it is now */
+            failed = 1;
+            return 1;
+        }
+        config = next;          /* not stored in the patch it comes from */
+        go_to(0);
+    }
+    if (enabled) {
+        keep_scenes(slot);
+    } else if (slot != SLOT) {  /* a patch without scenes takes its place */
+        drop_scenes(slot);
+    }
+    return 0;
+}
+
+/* Event on the home screen. The encoder changes the volume, except while a
+ * value chosen on the screen is being edited. */
+int scenes_home(const uint8_t *event)
+{
+    uint8_t *v = scene ? &levels[scene] : &general;
+    if (event[7] != 0x30 || HOME_EDIT)
+        return 0;
+    refresh();
+    if (!enabled)
+        return 0;
+    if (event[6] == 1)
+        *v = min(*v + STEP, FULL_VOLUME);
+    else if (event[6] == 0)
+        *v = *v > STEP ? *v - STEP : 0;
+    set_gain();
+    return 1;
+}
+
+/* --- Scene on the home screen: "E1 name" ---
+ * Only in patches with scenes. "ERR" if the last SAVE could not be done. */
+#define HOME       0x200053fcu
+#define SCREEN     (*(volatile uint32_t *)(STATE + 0x538))      /* 1: home */
+#define HOME_WINDOW (*(volatile uint32_t *)(HOME + 0x40))
+#define HOME_PATCH (*(volatile uint16_t *)(HOME + 0x18))        /* chosen */
+#define HOME_SLOT  (*(volatile uint16_t *)(HOME + 0x1a))        /* loaded */
+
+/* Instead of the name in FUN_000224dc, which draws it. No longer than a
+ * name, for which the firmware has room. */
+const char *scenes_title(uint32_t slot)
+{
+    static char title[17];
+    const char *name = patch_name(slot);
+    uint32_t n = 0;
+    if (slot != SLOT || stale || !(enabled || failed))
+        return name;
+    if (failed) {
+        memcpy(title, "ERR", 3);
+        n = 3;
+    } else {
+        title[n++] = 'E';
+        if (scene > 9)
+            title[n++] = '1';
+        title[n++] = '0' + scene % 10;
+    }
+    title[n++] = ' ';
+    while (n < sizeof title - 1 && *name)
+        title[n++] = *name++;
+    title[n] = 0;
+    return title;
+}
+
+static void show_scene(void)
+{
+    static uint32_t shown;
+    uint32_t this = (uint32_t)SLOT << 16 | (uint32_t)(failed != 0) << 9 |
+        (uint32_t)enabled << 8 | scene;
+    if (this == shown || SCREEN != 1 || HOME_PATCH != SLOT ||
+        HOME_SLOT != SLOT)
+        return;
+    shown = this;
+    draw_name(HOME_WINDOW, SLOT);
+}
+
+/* Each turn of the main loop, on the decoder's stack. */
+void scenes_tick(void)
+{
+    idle = 0;
+    if (!started) {
+        uint32_t addr;
+        started = 1;
+        DWT_ON();
+        addr = recover();
+        if (addr >= PATCHES_START)      /* the loaded patch may be there */
+            load_patch(SLOT, 1, (void *)0x20009480);
+    }
+    trace(20);
+    store_fault();
+    refresh();
+    show_scene();
+    tell_editor();
+    if (wanted && !active && !stop) {
+        uint32_t f = wanted - 1;
+        wanted = 0;
+        open_file(f);
+    }
+    for (int i = 0; i < 4 && file.decoding; i++) {
+        uint32_t ready = written - read;
+        if (ready > RING - FRAME || (i && ready > RING / 2))
+            break;
+        decode_frame();
+    }
+    trace(21);
+    if (tracing)
+        tracing--;
+}
+
+/* Stack of scenes_tick: libopus uses up to 16 KB, and the interrupts go on
+ * top. The firmware's own has 19 KB in all. */
+uint8_t decoder_stack[32768] BIG;
+
+/* --- SysEx --- */
+static uint8_t raw[256] __attribute__((aligned(8)));
+static uint8_t sector_data[SECTOR] BIG;
+static uint8_t reply[320];
+
+/* 8-bit data in 7-bit bytes: each group of up to 7 goes after a byte with
+ * their top bits. Returns the size. */
+static uint32_t pack7(uint8_t *out, const uint8_t *in, uint32_t n)
+{
+    uint32_t o = 0;
+    for (uint32_t i = 0; i < n; i += 7) {
+        uint32_t k = min(7, n - i), top = 0;
+        for (uint32_t j = 0; j < k; j++) {
+            top |= (uint32_t)(in[i + j] >> 7) << j;
+            out[o + 1 + j] = in[i + j] & 0x7f;
+        }
+        out[o] = top;
+        o += 1 + k;
+    }
+    return o;
+}
+
+static uint32_t number(const uint8_t *d, uint32_t n)    /* 7 bits each */
+{
+    uint32_t v = 0;
+    while (n--)
+        v = v << 7 | (*d++ & 0x7f);
+    return v;
+}
+
+static void put32(uint32_t i, uint32_t v) { memcpy(raw + i, &v, 4); }
+
+/* SysEx read (command 0x11) with address 7E 53 43 <op>. Returns 1 if it
+ * is ours. Numbers go top bits first. The first byte of the reply is 1 if
+ * it went well (op 0: the version); the rest, in packed 8-bit bytes.
+ *   0: -> version, scene, scenes on, playing, patch, general volume,
+ *         volume (7 bits each, not packed)
+ *   1: <address, 4> -> CRC-32 and bytes other than 0xFF of a flash sector
+ *   2: <address, 4> -> 256 bytes of the flash
+ *   3: <scene, 1> goes to a scene of the loaded patch
+ *   4: <offset, 2> <packed bytes> fills the sector buffer
+ *   5: <sector of the store, 2> <CRC-32, 5> writes the buffer, if its CRC
+ *      is right, and checks it
+ *      Replies 2 if the CRC is not
+ *   8: -> failures since power on and the last one
+ *   9: <options, 1> notices of each step, and other ways of writing
+ *   11: <address, 5> -> 256 bytes of the SDRAM
+ *   6: reads the scenes again, after changing them
+ *   7: -> cycles of the slowest frame, blocks without data, cycle counter,
+ *         milliseconds (and starts measuring again) */
+int scenes_sysex(const uint8_t *const *message)
+{
+    const uint8_t *d = *message;
+    uint32_t length = *(const uint16_t *)(message + 1);
+    uint32_t op, n = 1;
+
+    if (length < 14 || d[9] != 0x7e || d[10] != 0x53 || d[11] != 0x43)
+        return 0;
+    op = d[12];
+    d += 13;
+    length -= 14;               /* of the data */
+    reply[0] = 0;
+    refresh();
+    if (op == 0) {
+        reply[0] = VERSION;
+        reply[1] = scene;
+        reply[2] = enabled;
+        reply[3] = active != 0;
+        reply[4] = SLOT >> 7;
+        reply[5] = SLOT & 0x7f;
+        reply[6] = general;
+        reply[7] = levels[scene];
+        n = 8;
+    } else if (op == 1 && length >= 4) {
+        uint32_t addr = number(d, 4), crc = 0, used = 0;
+        if (addr <= FLASH_SIZE - SECTOR) {
+            reply[0] = 1;
+            for (uint32_t o = 0; o < SECTOR; o += sizeof raw) {
+                if (flash_read(addr + o, sizeof raw, raw))
+                    reply[0] = 0;
+                crc = crc32(crc, raw, sizeof raw);
+                for (uint32_t i = 0; i < sizeof raw; i++)
+                    used += raw[i] != 0xff;
+            }
+            put32(0, crc);
+            put32(4, used);
+            n += pack7(reply + 1, raw, 6);
+        }
+    } else if (op == 2 && length >= 4) {
+        uint32_t addr = number(d, 4);
+        if (addr <= FLASH_SIZE - sizeof raw) {
+            reply[0] = flash_read(addr, sizeof raw, raw) == 0;
+            n += pack7(reply + 1, raw, sizeof raw);
+        }
+    } else if (op == 3 && length >= 1) {
+        if (enabled && (d[0] == 0 || (d[0] < SCENES &&
+                        (config.scene[d[0] - 1].flags & USED)))) {
+            uint32_t muted = MUTED;
+            MUTED = 0;
+            go_to(d[0]);
+            MUTED = muted;
+            reply[0] = 1;
+        }
+    } else if (op == 4 && length >= 2) {
+        uint32_t o = number(d, 2);
+        reply[0] = 1;
+        for (uint32_t i = 2; i < length; i += 8)
+            for (uint32_t j = 1; j < 8 && i + j < length; j++, o++) {
+                if (o >= SECTOR) {
+                    reply[0] = 0;
+                    break;
+                }
+                sector_data[o] = d[i + j] | (d[i] >> (j - 1) & 1) << 7;
+            }
+    } else if (op == 5 && length >= 7) {
+        uint32_t s = number(d, 2), addr = physical(s);
+        if (!addr && s < OLD_SECTORS)   /* gap of version 5: only to erase */
+            addr = OLD_GAP + (s - STORE_SECTORS) * SECTOR;
+        for (uint32_t i = 0; addr >= OLD_GAP && i < SECTOR; i++)
+            if (sector_data[i] != 0xff)
+                addr = 0;
+        uint32_t crc = number(d + 2, 5);
+        if (crc != crc32(0, sector_data, SECTOR))
+            reply[0] = 2;
+        else if (addr && crc == crc32(0, sector_data, SECTOR)) {
+            uint32_t check = 0;
+            trace(1);
+            if (!(options & NO_STOP))
+                play(0, 0);
+            trace(2);
+            if (flash_write(sector_data, addr, SECTOR) == 0) {
+                for (uint32_t o = 0; o < SECTOR; o += sizeof raw) {
+                    if (flash_read(addr + o, sizeof raw, raw))
+                        break;
+                    check = crc32(check, raw, sizeof raw);
+                }
+                reply[0] = check == crc;
+                trace(11);
+            }
+        }
+    } else if (op == 9 && length >= 1) {
+        options = d[0];
+        tracing = options & TRACE ? TRACE_LOOPS : 0;
+        reply[0] = 1;
+    } else if (op == 11 && length >= 5) {
+        uint32_t a = number(d, 5);
+        if (a >= 0x80000000u && a <= 0x82000000u - sizeof raw) {
+            memcpy(raw, (const void *)a, sizeof raw);
+            reply[0] = 1;
+            n += pack7(reply + 1, raw, sizeof raw);
+        }
+    } else if (op == 6) {
+        uint32_t muted = MUTED;
+        MUTED = 0;
+        reread();
+        MUTED = muted;
+        reply[0] = 1;
+    } else if (op == 8) {
+        put32(0, faults);
+        memcpy(raw + 4, &last_fault, sizeof last_fault);
+        reply[0] = 1;
+        n += pack7(reply + 1, raw, 4 + sizeof last_fault);
+    } else if (op == 7) {
+        put32(0, slowest);
+        put32(4, gaps_heard);
+        put32(8, CYCLES);
+        put32(12, MILLIS);
+        slowest = gaps_heard = 0;
+        reply[0] = 1;
+        n += pack7(reply + 1, raw, 16);
+        /* Cycle counter of the Cortex-M7. */
+        *(volatile uint32_t *)0xe000edfc |= 1u << 24;
+        *(volatile uint32_t *)0xe0001fb0 = 0xc5acce55;
+        *(volatile uint32_t *)0xe0001000 |= 1;
+    }
+    send_sysex(0x7e534300u | op, reply, n);
+    if (op == 5)
+        trace(12);
+    return 1;
+}

@@ -1,0 +1,1314 @@
+"""The scene mode (tools/arm_scenes.py): what it changes in the
+firmware and, with the unicorn package, how it runs in an emulator."""
+
+import array
+import contextlib
+import io
+import math
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+import wave
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+
+import arm_names as an  # noqa: E402
+import arm_scenes as sc  # noqa: E402
+import build_firmware as bf  # noqa: E402
+import fwtool  # noqa: E402
+import scene_probe  # noqa: E402
+import scene_store as st  # noqa: E402
+import scenes  # noqa: E402
+from sharc_encode import AsmError  # noqa: E402
+from test_build_firmware import FW  # noqa: E402
+
+try:
+    import arm_emulator as emu
+except ImportError:
+    emu = None
+
+RECORD = 0x22C
+SAFETY = [st.physical(n) for n in (st.COPY, st.MARKS, st.FAULTS)]
+HEADER = scene_probe.HEADER
+
+
+def flash_addr(a):
+    return bytes(a >> s & 0x7F for s in (21, 14, 7, 0))
+
+
+unpack7 = scene_probe.unpack7
+
+
+class Binary(unittest.TestCase):
+    def test_compiled_from_the_sources(self):
+        cc = os.environ.get("ARM_GCC") or shutil.which("arm-none-eabi-gcc")
+        opus = os.environ.get("OPUS_SRC")
+        if not cc or not opus:
+            self.skipTest("arm-none-eabi-gcc or OPUS_SRC is not available")
+        with open(sc.BINARY, "rb") as f:
+            self.assertEqual(sc.compile_binary(cc, opus), f.read())
+
+
+def have_opus():
+    if not shutil.which("ffmpeg"):
+        return False
+    return b" libopus " in subprocess.run(
+        ["ffmpeg", "-hide_banner", "-encoders"], capture_output=True).stdout
+
+
+def wav(path, channels):
+    """2 s, with another note on each channel."""
+    v = array.array("h")
+    for i in range(2 * st.RATE):
+        for f in (220, 331)[:channels]:
+            v.append(round(8000 * math.sin(2 * math.pi * f * i / st.RATE)))
+    with wave.open(path, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(st.RATE)
+        w.writeframes(v.tobytes())
+
+
+def tone(samples, f):
+    """Amplitude of a frequency."""
+    w = 2 * math.pi * f / st.RATE
+    a = sum(v * math.cos(w * i) for i, v in enumerate(samples))
+    b = sum(v * math.sin(w * i) for i, v in enumerate(samples))
+    return 2 * math.hypot(a, b) / len(samples)
+
+
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
+class Install(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(FW, "rb") as f:
+            cls.fw = f.read()
+        cls.new = sc.install(cls.fw)
+
+    def test_only_changes_its_places(self):
+        allowed = {0x0E}
+        for addr, n in ((sc.CODE, os.path.getsize(sc.BINARY)),
+                        *((j, 8) for j in sc.JUMPS),
+                        *((a, 4) for a, _ in sc.HOOKS + sc.NAME_CALLS
+                          + sc.VECTORS)):
+            o = an.file_offset(self.fw, addr)
+            allowed.update(range(o, o + n))
+        self.assertEqual(len(self.new), len(self.fw))
+        changed = {i for i, (a, b) in enumerate(zip(self.fw, self.new))
+                   if a != b}
+        self.assertLessEqual(changed, allowed)
+        self.assertEqual(self.new[0x0E], fwtool.compute_checksum(self.new))
+
+    def test_code_is_inside_the_first_sound(self):
+        _, start, end = struct.unpack("<3I", sc.SOUNDS_HEADER)
+        self.assertGreaterEqual(sc.CODE, sc.SOUNDS + start)
+        self.assertEqual(sc.END, sc.SOUNDS + end)
+        self.assertLessEqual(sc.CODE + os.path.getsize(sc.BINARY), sc.END)
+
+    def test_jumps_stay_inside_the_texts(self):
+        self.assertEqual(len(sc.JUMPS), len(sc.HOOKS) + 1)
+        self.assertEqual(len(set(sc.JUMPS)), len(sc.JUMPS))
+        for j in sc.JUMPS:
+            self.assertTrue(any(t <= j and j + 8 <= t + len(sc.JUMPS_TEXT)
+                                for t in sc.JUMPS_AT), hex(j))
+
+    def test_rejects_other_firmware(self):
+        with self.assertRaises(AsmError):
+            sc.install(self.new)
+        with self.assertRaises(AsmError):
+            sc.install(self.fw, b"SCN2" + bytes(32))
+
+
+class PedalLink(scenes.Link):
+    """scenes.Link over the emulated USB."""
+
+    def __init__(self, pedal):
+        self.pedal = pedal
+        self.pending = b""
+
+    def send(self, op, data, timeout=0):
+        tag = scene_probe.SCENES + bytes((op,))
+        r = self.pedal.usb(HEADER + b"\x11" + tag + data + b"\xf7")
+        head = HEADER + b"\x12" + tag
+        for m in r.split(b"\xf7"):
+            if m.startswith(head):
+                return m[len(head):]
+        return None
+
+
+@unittest.skipUnless(os.path.exists(FW), "firmware not available")
+@unittest.skipUnless(emu, "the unicorn package is not available")
+class Emulated(unittest.TestCase):
+    OPTIONS = dict(bazz=True, fuzz=True, tone_bender=True)
+
+    @classmethod
+    def setUpClass(cls):
+        with open(FW, "rb") as f:
+            cls.fw = f.read()
+        cls.scenes = emu.Pedal(bf.build(cls.fw, scenes=True, **cls.OPTIONS))
+        cls.fresh = cls.scenes.snapshot()
+        cls._plain = None
+        if have_opus():
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "t.wav")
+                wav(path, 2)
+                cls.stereo = st.convert(path)
+                cls.mono = st.convert(path, mono=True)
+
+    @property
+    def plain(self):
+        cls = type(self)
+        if cls._plain is None:
+            cls._plain = emu.Pedal(bf.build(self.fw, **self.OPTIONS))
+        return cls._plain
+
+    def setUp(self):
+        for start, n in st.GAPS:
+            self.scenes.flash[start:start + n * 4096] = b"\xff" * n * 4096
+        self.scenes.writes = []
+        self.link = PedalLink(self.scenes)
+        self.store = st.Store(self.link)
+        self.link.reload()                      # silence, from the last test
+        self.scenes.audio()
+
+    def tearDown(self):
+        """Nothing is written outside the gaps and the user patches."""
+        for a in self.scenes.writes:
+            self.assertTrue(0x778000 <= a < 0x786000 or any(
+                s <= a < s + n * 4096 for s, n in st.GAPS), hex(a))
+
+    def load(self, pedal, factory, slot=0):
+        """Loads a factory patch from a user slot."""
+        o = emu.FACTORY_PATCHES + factory * RECORD
+        at = emu.USER_PATCHES + slot * RECORD
+        pedal.flash[at:at + RECORD] = pedal.flash[o:o + RECORD]
+        return self.reload(pedal, slot)
+
+    def reload(self, pedal, slot=0):
+        self.assertEqual(pedal.call(0x25878, slot, 1, emu.PATCH), 0)
+        if pedal is self.scenes:
+            pedal.loop()
+        return pedal.live()
+
+    def use(self, *numbers, files=(), slot=0, mono=(), volume=70):
+        """Turns scenes on in a patch."""
+        files = dict(files)
+        self.store.set_config(slot, volume, [
+            (n in numbers, files.get(n), n in mono, 70)
+            for n in range(1, 17)])
+
+    def press(self, pedal, ctrl=0):
+        pedal.modules, pedal.params, pedal.sysex = [], [], []
+        pedal.call(0x9344, 2 + ctrl, 1000)
+        if pedal is self.scenes:
+            pedal.loop()
+        return pedal.live()
+
+    def save(self, slot=0):
+        self.scenes.call(0x28980, slot)
+        self.scenes.loop()
+
+    def turn(self, up, times=1):
+        """Encoder on the home screen."""
+        event = 0x20030000
+        for _ in range(times):
+            self.scenes.uc.mem_write(event, bytes((0,) * 6 + (up, 0x30)))
+            self.scenes.call(0x22F78, event)
+
+    def ask(self, pedal, *data):
+        """[(address, data)] of the replies, through the USB buffers."""
+        out = []
+        for m in pedal.usb(HEADER + bytes((0x11, *data, 0xF7))).split(
+                b"\xf7")[:-1]:
+            self.assertEqual(m[:9], HEADER + b"\x12")
+            out.append((int.from_bytes(m[9:13], "big"), m[13:]))
+        return out
+
+    def scene(self):
+        return self.link.state()["scene"]
+
+    def blocks(self, n):
+        """(left, right) of n audio blocks, with the main loop."""
+        out = []
+        for i in range(n):
+            out += self.scenes.audio()
+            if i % 8 == 0:
+                self.scenes.loop()
+        return [a for a, _ in out], [b for _, b in out]
+
+    def add(self, audio, name="test"):
+        return self.store.add(name, audio)
+
+    # --- Patches without scenes ---
+
+    def test_patches_without_scenes_work_as_before(self):
+        for factory in range(0, 99, 7):
+            with self.subTest(factory=factory):
+                self.assertEqual(self.load(self.scenes, factory),
+                                 self.load(self.plain, factory))
+                for ctrl in (0, 1, 2, 3, 0):
+                    self.assertEqual(self.press(self.scenes, ctrl),
+                                     self.press(self.plain, ctrl))
+                    for what in ("modules", "params", "sysex"):
+                        self.assertEqual(getattr(self.scenes, what),
+                                         getattr(self.plain, what))
+                self.assertEqual(self.scene(), 0)
+
+    def test_save_without_scenes_is_the_original(self):
+        for pedal in (self.scenes, self.plain):
+            self.load(pedal, 5)
+            effect = pedal.live()[2][0]
+            pedal.call(0x2AEEC, 2, effect, 1, 33)
+            pedal.call(0x28980, 3)
+        a, b = (bytes(p.flash[0x778000:0x786000])
+                for p in (self.scenes, self.plain))
+        self.assertEqual(a[3 * RECORD:4 * RECORD], b[3 * RECORD:4 * RECORD])
+        self.assertTrue(all(
+            0x778000 <= w < 0x786000 or w in SAFETY
+            for w in self.scenes.writes))
+
+    # --- Scenes ---
+
+    def test_only_used_scenes(self):
+        self.use(2, 5, 16)
+        self.load(self.scenes, 1)
+        seen = []
+        for ctrl in (0, 1, 2, 3, 0):
+            self.press(self.scenes, ctrl)
+            seen.append(self.scene())
+        self.assertEqual(seen, [2, 5, 16, 0, 2])
+
+    def test_save_in_a_scene_stores_the_differences(self):
+        self.use(1, 2)
+        base = self.load(self.scenes, 1)
+        before = bytes(self.scenes.flash[0x778000:0x786000])
+        p = self.scenes
+        self.press(p)
+        amp, dly = base[2], base[7]
+        value = 12 if amp[2][0] != 12 else 13
+        p.call(0x2AEEC, 2, amp[0], 0, value)
+        p.call(0x4B54, 7, dly[0], 1 - dly[1])
+        one = p.live()
+        self.save()
+        self.assertEqual(self.scene(), 1)       # still there
+        self.assertEqual(p.live(), one)
+        self.assertEqual(p.flash[0x778000:0x786000], before)
+        self.assertEqual(self.press(p), base)   # scene 2: no changes yet
+        self.assertEqual(self.press(p), base)   # scene 0
+        self.assertEqual(self.press(p), one)
+        self.assertEqual(self.reload(p), base)  # as after turning it on
+        self.assertEqual(self.press(p), one)
+        # Changing only the second does not touch the first.
+        self.press(p)
+        p.call(0x2AEEC, 2, amp[0], 0, value + 5)
+        two = p.live()
+        self.save()
+        self.assertEqual(self.press(p), base)
+        self.assertEqual(self.press(p), one)
+        self.assertEqual(self.press(p), two)
+
+    def test_unsaved_changes_in_a_scene_are_lost(self):
+        self.use(1)
+        base = self.load(self.scenes, 1)
+        self.press(self.scenes)
+        self.scenes.call(0x2AEEC, 2, base[2][0], 0, 7)
+        self.assertEqual(self.press(self.scenes), base)
+        self.assertEqual(self.press(self.scenes), base)
+
+    def test_changes_in_scene_0_are_kept(self):
+        self.use(1)
+        self.load(self.scenes, 1)
+        effect = self.scenes.live()[2][0]
+        self.scenes.call(0x2AEEC, 2, effect, 1, 33)
+        changed = self.scenes.live()
+        self.press(self.scenes)
+        self.assertEqual(self.press(self.scenes), changed)
+
+    def test_save_in_scene_0_stores_the_patch_and_the_volume(self):
+        self.use(1)
+        base = self.load(self.scenes, 1)
+        self.scenes.call(0x2AEEC, 2, base[2][0], 1, 33)
+        self.turn(1, 5)
+        self.save()
+        self.assertEqual(self.store.config(0).volume, 80)
+        self.assertEqual(self.reload(self.scenes)[2][2][1], 33)
+        self.assertEqual(self.link.state()["general"], 80)
+
+    def test_second_save_does_not_write_again(self):
+        self.use(1)
+        self.load(self.scenes, 1)
+        self.press(self.scenes)
+        self.turn(0)
+        self.scenes.writes = []
+        self.save()
+        self.save()
+        self.assertEqual([w for w in self.scenes.writes if w not in SAFETY],
+                         [st.physical(st.CONFIGS)])
+        self.assertEqual(self.store.config(0).scenes[0].volume, 68)
+
+    def test_copy_takes_the_scenes_along(self):
+        self.use(1, 3)
+        base = self.load(self.scenes, 1)
+        self.press(self.scenes)
+        self.scenes.call(0x2AEEC, 2, base[2][0], 0, 7)
+        one = self.scenes.live()
+        self.save()
+        self.save(6)                            # from scene 1: the patch
+        self.assertEqual(self.reload(self.scenes, 6), base)
+        self.assertEqual(self.press(self.scenes), one)
+        self.assertEqual(self.press(self.scenes), base)     # scene 3
+        self.assertEqual(self.reload(self.scenes), base)    # the original
+        self.assertEqual(self.press(self.scenes), one)
+
+    def test_copy_takes_what_is_not_saved_in_the_scene(self):
+        """Editing a scene of a patch and saving to another one."""
+        self.use(1, 3)
+        p = self.scenes
+        base = self.load(p, 1)
+        self.press(p)
+        p.call(0x2AEEC, 2, base[2][0], 0, 7)
+        one = p.live()
+        before = self.store.config(0), bytes(p.flash[0x778000:0x778000
+                                                     + RECORD])
+        for _ in range(2):                      # the pedal calls twice
+            p.call(0x28980, 8)
+        p.loop()
+        self.assertEqual((self.scene(), p.live()), (0, base))
+        self.assertEqual(self.press(p), one)
+        self.assertEqual(self.press(p), base)   # scene 3
+        self.assertEqual((self.store.config(0), bytes(
+            p.flash[0x778000:0x778000 + RECORD])), before)
+        self.assertEqual(self.reload(p), base)
+        self.assertEqual(self.press(p), base)   # there it was not saved
+
+    # --- Writes that survive a cut ---
+
+    def saved_patches(self):
+        """User patches with different contents, and a SAVE ready."""
+        p = self.scenes
+        for n in range(16):
+            a = emu.USER_PATCHES + n * RECORD
+            o = emu.FACTORY_PATCHES + n * RECORD
+            p.flash[a:a + RECORD] = p.flash[o:o + RECORD]
+        self.use(1)
+        self.reload(p, 0)
+        on = p.snapshot()
+        p.call(0x2AEEC, 2, p.live()[2][0], 1, 33)
+        self.addCleanup(p.power_on, on)
+        return p, on, p.snapshot(), bytes(p.flash)
+
+    def turn_on(self):
+        """As after a power cut: the patch is loaded and the loop starts."""
+        p = self.scenes
+        p.power_on(self.fresh)
+        p.call(0x25878, 0, 1, emu.PATCH)
+        p.loop()
+        return p.live()
+
+    def test_save_survives_a_cut_anywhere(self):
+        p, on, ready, flash = self.saved_patches()
+        first, last = 0x778000, 0x77A000
+        old = flash[first:last]
+        p.fault = lambda n, name, addr: None
+        p.commands = 0
+        p.call(0x28980, 0)
+        total, new = p.commands, bytes(p.flash[first:last])
+        self.assertGreater(total, 70)
+        self.assertNotEqual(old, new)
+        seen = set()
+        for at in range(1, total + 1):
+            p.flash[:] = flash
+            p.power_on(ready)
+
+            def fault(n, name, addr):
+                if n == at:                     # half done
+                    size = {"erase": 4096, "program": 256}.get(name, 0)
+                    for i in range(size // 2):
+                        p.flash[addr + i] = 0xFF if size > 256 else 0
+                    raise emu.PowerCut
+            p.fault, p.commands = fault, 0
+            with self.assertRaises(emu.PowerCut):
+                p.call(0x28980, 0)
+            self.turn_on()
+            now = bytes(p.flash[first:last])
+            self.assertIn(now, (old, new), at)
+            seen.add(now == new)
+            self.assertTrue(self.link.state()["enabled"])
+        self.assertEqual(seen, {False, True})
+
+    def test_nothing_is_erased_if_it_cannot_write(self):
+        """The first write is tried on a sector of the scene mode."""
+        p, on, ready, flash = self.saved_patches()
+        self.turn_on()
+        flash = bytes(p.flash)
+        p.fault = lambda n, name, addr: \
+            "ignore" if name == "program" else None
+        src = 0x20030000
+        p.uc.mem_write(src, b"abcd")
+        self.assertEqual(p.call(0xF8E4, src, 0x7F0000, 4), 1)
+        p.call(0x28980, 0)
+        for a, b in ((st.physical(st.CONFIGS), 0x660000),
+                     (0x700000, 0x800000)):
+            self.assertEqual(p.flash[a:b], flash[a:b])
+
+    def test_the_old_write_lost_the_patches(self):
+        """What happened with version 5, with the original function."""
+        p = self.plain
+        for n in range(16):
+            a = emu.USER_PATCHES + n * RECORD
+            p.flash[a:a + RECORD] = p.flash[emu.FACTORY_PATCHES:][:RECORD]
+        p.call(0x25878, 1, 1, emu.PATCH)
+
+        def cut(n, name, addr):
+            if name == "program":
+                raise emu.PowerCut
+        p.fault = cut
+        try:
+            with self.assertRaises(emu.PowerCut):
+                p.call(0x28980, 1)
+        finally:
+            p.fault = None
+        self.assertEqual(p.flash[0x778000:0x779000], b"\xff" * 4096)
+
+    def test_failures_of_the_flash_are_tried_again(self):
+        for kind in ("ignore",):
+            for name in ("erase", "program", "enable"):
+                p, on, ready, flash = self.saved_patches()
+                failed = []
+
+                def fault(n, what, addr):
+                    if what == name and len(failed) < 3 and (
+                            name == "enable" or addr >> 12 == 0x778):
+                        failed.append(n)
+                        return kind
+                p.fault = fault
+                self.assertEqual(p.call(0x28980, 0), 0)
+                p.fault = None
+                p.loop()
+                self.assertEqual(self.reload(p)[2][2][1], 33, (kind, name))
+                self.assertEqual(p.flash[0x778000 + RECORD:0x77A000],
+                                 flash[0x778000 + RECORD:0x77A000])
+                self.assertTrue(self.store.faults())
+                p.power_on(on)
+
+    def test_a_hang_in_the_middle_loses_nothing(self):
+        """The functions of the firmware wait for ever: power cycle."""
+        for name in ("erase", "program"):
+            p, on, ready, flash = self.saved_patches()
+            p.fault = lambda n, what, addr: \
+                "stuck" if what == name and addr >> 12 == 0x778 else None
+            with self.assertRaisesRegex(RuntimeError, "still running"):
+                p.call(0x28980, 0)
+            self.turn_on()
+            self.assertEqual(p.flash[0x778000 + RECORD:0x77A000],
+                             flash[0x778000 + RECORD:0x77A000])
+            self.assertEqual(p.live()[2][2][1], 33)
+            p.power_on(on)
+
+    def test_dead_flash_and_the_copy_stays(self):
+        """It never works again until the pedal is turned off."""
+        p, on, ready, flash = self.saved_patches()
+        p.fault = lambda n, name, addr: \
+            "ignore" if addr >> 12 == 0x778 and name == "program" else None
+        p.call(0x28980, 0)
+        p.loop()
+        self.assertEqual(self.title()[:4], "ERR ")
+        p.call(0x28980, 9)                      # not over the good copy
+        self.turn_on()
+        self.assertEqual(p.flash[0x778000 + RECORD:0x77A000],
+                         flash[0x778000 + RECORD:0x77A000])
+        self.assertEqual(p.live()[2][2][1], 33)
+        steps = [f["step"] for f in self.store.faults()]
+        self.assertIn(st.FAULT_STEPS.index("power cut"), steps)
+
+    # --- The scene on the screen ---
+
+    def title(self):
+        """Name that the home screen gets."""
+        return self.scenes.string(self.scenes.call(
+            0xB340, self.link.state()["patch"]))
+
+    def test_scene_on_the_screen(self):
+        p = self.scenes
+        p.call(0x25878, 0, 1, emu.PATCH)
+        self.load(p, 1)
+        name = p.string(p.call(0x15EC8, 0))
+        self.assertEqual(self.title(), name)    # no scenes: as always
+        self.use(1, 12)
+        for text in ("E0 ", "E1 ", "E12 ", "E0 ", "E1 "):
+            self.assertEqual(self.title(), (text + name)[:16])
+            self.press(p)
+        self.reload(p)                          # the editor selects it
+        self.assertEqual(self.title(), ("E0 " + name)[:16])
+        self.assertEqual(p.string(p.call(0x15EC8, 0)), name)
+        self.assertEqual(p.string(p.call(0xB340, 5)),
+                         p.string(p.call(0x15EC8, 5)))
+
+    def test_screen_is_drawn_again_on_changing_scene(self):
+        p = self.scenes
+        self.use(1)
+        self.load(p, 1)
+        drawn = []
+        p.stub(0x224DC, lambda window, slot, *_: drawn.append(slot) or 0)
+        self.addCleanup(p.stubs.pop, 0x224DC)
+        home = 0x200053FC
+        p.uc.mem_write(home + 0x18, bytes(4))
+        p.uc.mem_write(emu.STATE + 0x538, b"\1\0\0\0")
+        p.loop()
+        drawn.clear()
+        p.loop()
+        self.assertEqual(drawn, [])
+        self.press(p)
+        p.loop()
+        self.assertEqual(drawn, [0])
+        p.uc.mem_write(emu.STATE + 0x538, b"\2\0\0\0")   # another screen
+        self.press(p)
+        self.assertEqual(drawn, [0])
+
+    def test_scenes_of_version_5_are_moved(self):
+        p = self.scenes
+        c = st.Config(54)
+        c.scenes[1] = st.Scene(True, 0, True, 60, 0x1FF, 0x106, b"\x23\7")
+        old = st.physical(st.OLD_CONFIGS)
+        self.addCleanup(p.flash.__setitem__, slice(old, old + 4096),
+                        b"\xff" * 4096)
+        p.flash[old + 2048:old + 4096] = c.pack()
+        self.assertTrue(self.store.upgrade())
+        self.assertEqual(self.store.config(1), c)
+        self.assertEqual(p.flash[old:old + 4096], b"\xff" * 4096)
+        p.writes = [w for w in p.writes if w != old]
+        self.assertFalse(self.store.upgrade())
+        with self.assertRaises(st.StoreError):  # only to erase
+            self.link.write_sector(st.OLD_CONFIGS, bytes(4096))
+
+    def test_copy_without_scenes_removes_the_old_ones(self):
+        self.use(1, slot=6)
+        self.load(self.scenes, 1, slot=2)
+        self.save(6)
+        self.assertIsNone(self.store.config(6))
+
+    def test_effect_changed_in_a_scene(self):
+        """The effect of a module also belongs to the scene."""
+        self.use(1, 2)
+        p = self.scenes
+        base = self.load(p, 1)
+        self.press(p)
+        effect = 2 if base[7][0] != 2 else 3
+        p.call(0x4B54, 7, effect, 1)            # another delay
+        p.call(0x2AEEC, 7, effect, 0, 17)
+        one = p.live()
+        self.assertEqual((one[7][0], one[7][2][0]), (effect, 17))
+        self.save()
+        self.assertEqual(self.playing(self.press(p)), self.playing(base))
+        self.assertEqual(self.playing(self.press(p)), self.playing(base))
+        self.assertEqual(self.playing(self.press(p)), self.playing(one))
+
+    def playing(self, live):
+        """Without the parameters the effects do not have."""
+        return [(e, on, v[:self.scenes.call(0x18954, m, e)])
+                for m, (e, on, v) in enumerate(live)]
+
+    def change_all(self, seed):
+        """Moves everything a patch can change, as the user could."""
+        p, r = self.scenes, random.Random(seed)
+        for m in range(9):
+            if m == 4:                          # CAB: only on and off
+                effect = p.live()[m][0]
+            else:
+                effect = r.randrange(min(p.u16(0x803655C0 + 2 * m), 30))
+            p.call(0x4B54, m, effect, r.randrange(2))
+            for k in range(min(p.call(0x18954, m, effect), 15)):
+                p.call(0x2AEEC, m, effect, k,
+                       r.randint(0, p.call(0x168CC, m, effect, k)))
+        return self.playing(p.live())
+
+    def test_scenes_are_independent(self):
+        """Nothing done in a scene, with or without SAVE, reaches others."""
+        for factory in (1, 5, 40):
+            with self.subTest(factory=factory):
+                self.store.set_config(0, 0, None)
+                self.use(1, 2, 3)
+                p = self.scenes
+                base = self.playing(self.load(p, factory))
+                want = [base] * 4
+                for scene in (1, 2):
+                    self.link.go_to(scene)
+                    want[scene] = self.change_all(scene)
+                    self.save()
+                for k in range(4):              # 3 has never been saved
+                    self.link.go_to(k)
+                    self.assertEqual(self.playing(p.live()), want[k], k)
+                # Scene 0: changed, not stored, and then stored.
+                self.link.go_to(0)
+                want[0] = self.change_all(9)
+                for stored in (False, True, True):
+                    if stored:
+                        self.save()
+                    for k in (1, 2, 3, 0):
+                        self.link.go_to(k)
+                        self.assertEqual(self.playing(p.live()), want[k],
+                                         (stored, k))
+                self.reload(p)                  # as after turning it on
+                for k in (0, 1, 2, 3, 0):
+                    self.link.go_to(k)
+                    self.assertEqual(self.playing(p.live()), want[k], k)
+                # Not stored in scene 2: lost, and no trace in the rest.
+                self.link.go_to(2)
+                self.change_all(33)
+                for k in (0, 1, 2, 3):
+                    self.link.go_to(k)
+                    self.assertEqual(self.playing(p.live()), want[k], k)
+
+    def test_the_page_notices_a_save(self):
+        self.use(1)
+        base = self.load(self.scenes, 1)
+        self.press(self.scenes)
+        marks = {self.store.mark(0)}
+        for value in (5, 6):
+            self.scenes.call(0x2AEEC, 2, base[2][0], 0, value)
+            self.save()
+            marks.add(self.store.mark(0))
+        self.assertEqual(len(marks), 3)
+        self.assertEqual(self.store.mark(1), "ffffffff")
+
+    def test_copy_scene_0_to_a_scene(self):
+        self.use(1, 2)
+        p = self.scenes
+        self.load(p, 1)
+        want = []
+        for scene in (1, 2, 0):
+            self.link.go_to(scene)
+            want.append(self.change_all(scene + 5))
+            self.save()
+        self.store.copy_patch(0, 1)
+        for later in (False, True):             # it is a copy, not a link
+            for scene, state in ((1, want[2]), (2, want[1])):
+                self.link.go_to(scene)
+                self.assertEqual(self.playing(p.live()), state)
+            self.link.go_to(0)
+            if not later:
+                self.change_all(50)
+                self.save()
+
+    def test_turning_off_in_scene_0(self):
+        """As the user found it: SAVE in scene 0 with effects off."""
+        self.use(1, 2)
+        p = self.scenes
+        base = self.load(p, 1)
+        for m in range(9):
+            p.call(0x4B54, m, base[m][0], 1 - base[m][1])
+        self.save()
+        zero = p.live()
+        self.assertEqual(self.press(p), base)
+        self.assertEqual(self.press(p), base)
+        self.assertEqual(self.press(p), zero)
+
+    def test_sixteen_scenes_survive_a_new_patch(self):
+        self.use(*range(1, 17))
+        p = self.scenes
+        base = self.playing(self.load(p, 1))
+        for seed in (4, 5):
+            self.change_all(seed)
+            self.save()
+        for k in range(1, 17):
+            self.link.go_to(k)
+            self.assertEqual(self.playing(p.live()), base, k)
+
+    def test_damaged_scenes_are_ignored(self):
+        self.use(1)
+        self.scenes.flash[st.physical(st.CONFIGS) + 100] ^= 1
+        self.load(self.scenes, 1)
+        self.press(self.scenes)
+        self.assertEqual(self.scene(), 0)
+        self.assertFalse(self.link.state()["enabled"])
+
+    # --- Encoder ---
+
+    def test_encoder_is_the_volume_only_with_scenes(self):
+        self.load(self.scenes, 1)
+        self.load(self.plain, 1)
+        cursor = 0x200053FC
+        for p in (self.scenes, self.plain):
+            p.uc.mem_write(cursor + 3, b"\0")
+        at = self.scenes.uc.mem_read(cursor + 1, 1)
+        self.turn(1)
+        self.assertNotEqual(self.scenes.uc.mem_read(cursor + 1, 1), at)
+        self.use(1)
+        self.load(self.scenes, 1)
+        at = self.scenes.uc.mem_read(cursor + 1, 1)
+        self.turn(1, 40)
+        s = self.link.state()
+        self.assertEqual((s["general"], s["volume"]), (100, 0))
+        self.press(self.scenes)
+        self.turn(0, 60)
+        s = self.link.state()
+        self.assertEqual((s["general"], s["volume"]), (100, 0))
+        self.assertEqual(self.scenes.uc.mem_read(cursor + 1, 1), at)
+
+    def volumes(self):
+        """In use: general, and those of scenes 1 and 2."""
+        out = []
+        for k in (1, 2, 0):
+            self.link.go_to(k)
+            out.append(self.link.state()["volume"])
+        return [self.link.state()["general"], *out[:2]]
+
+    def test_volumes_last_until_another_patch_or_save(self):
+        self.use(1, 2)
+        self.load(self.scenes, 3, slot=1)
+        self.load(self.scenes, 1)
+        self.turn(0, 5)                         # general: 60
+        self.press(self.scenes)
+        self.turn(1, 10)                        # scene 1: 90
+        self.press(self.scenes)
+        self.turn(0, 20)                        # scene 2: 30
+        self.press(self.scenes)
+        self.assertEqual(self.volumes(), [60, 90, 30])
+        self.assertEqual(self.volumes(), [60, 90, 30])
+        self.reload(self.scenes, 1)             # another patch, no SAVE
+        self.reload(self.scenes)
+        self.assertEqual(self.volumes(), [70, 70, 70])
+        for scene in (0, 1, 2):                 # SAVE in any: all of them
+            self.link.go_to(1)
+            self.turn(1)
+            self.link.go_to(2)
+            self.turn(0)
+            want = self.volumes()
+            self.link.go_to(scene)
+            self.save()
+            self.reload(self.scenes, 1)
+            self.reload(self.scenes)
+            self.assertEqual(self.volumes(), want)
+        self.assertEqual(want, [70, 76, 64])
+
+    # --- Audio ---
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_stereo_file_plays_once_on_its_channels(self):
+        self.use(1, files={1: self.add(self.stereo)})
+        self.load(self.scenes, 1)
+        self.assertEqual(self.blocks(5)[0], [0] * 320)
+        self.press(self.scenes)
+        n = self.stereo.samples // 64
+        left, right = self.blocks(n)
+        part = slice(8192, 8192 + 22050)
+        for side, own, other in ((left, 220, 331), (right, 331, 220)):
+            level = tone(side[part], own)
+            self.assertGreater(level, 20 * tone(side[part], other))
+            # -23 LUFS in all, two sines: about -23 dBFS each.
+            self.assertTrue(0.04 < level / 2 ** 23 < 0.14, level / 2 ** 23)
+        self.blocks(3)
+        self.assertEqual(self.blocks(50), ([0] * 3200, [0] * 3200))
+        self.assertEqual(self.scene(), 1)
+        self.assertFalse(self.link.state()["playing"])
+        self.assertEqual(self.link.player()[1], 0)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_mono_checkbox_and_mono_file(self):
+        a, b = self.add(self.stereo), self.add(self.mono)
+        self.use(1, 2, files={1: a, 2: b}, mono={1})
+        self.load(self.scenes, 1)
+        for _ in range(2):
+            self.press(self.scenes)
+            left, right = self.blocks(400)
+            self.assertEqual(left, right)
+            for f in (220, 331):
+                self.assertGreater(tone(left[8192:], f), 2 ** 23 * 0.02)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_changing_scene_cuts_without_a_click(self):
+        a = self.add(self.stereo)
+        self.use(1, 2, files={1: a})
+        self.load(self.scenes, 1)
+        self.press(self.scenes)
+        left, _ = self.blocks(60)
+        step = max(abs(x - y) for x, y in zip(left[640:], left[641:]))
+        self.press(self.scenes)                 # no file
+        cut, _ = self.blocks(1)
+        joined = left[-1:] + cut + [0]
+        self.assertTrue(any(cut))
+        self.assertLess(max(abs(x - y) for x, y in zip(joined, joined[1:])),
+                        2 * step)
+        self.assertEqual(self.blocks(20)[0], [0] * 1280)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_quick_presses_play_the_last_file_from_its_start(self):
+        a, b = self.add(self.mono), self.add(self.stereo)
+        self.use(1, 2, files={1: a, 2: b})
+        self.load(self.scenes, 1)
+        self.press(self.scenes)
+        self.press(self.scenes)
+        self.blocks(1)
+        self.scenes.loop()
+        first = self.blocks(40)
+        self.assertNotEqual(*first)             # the stereo one
+        self.reload(self.scenes)
+        self.blocks(2)
+        self.link.go_to(2)
+        self.blocks(1)
+        self.scenes.loop()
+        self.assertEqual(self.blocks(40), first)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_volume_changes_the_level(self):
+        self.use(1, files={1: self.add(self.mono)})
+        self.load(self.scenes, 1)
+        self.press(self.scenes)
+        before = tone(self.blocks(200)[0][6400:], 220)
+        self.turn(0, 10)                        # 70 -> 50: (5/7)^2
+        self.blocks(2)
+        after = tone(self.blocks(200)[0][6400:], 220)
+        self.assertAlmostEqual(after / before, 25 / 49, delta=0.05)
+        self.turn(0, 40)
+        self.blocks(2)
+        self.assertEqual(self.blocks(10)[0], [0] * 640)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_damaged_file_does_not_hang(self):
+        i = self.add(self.stereo)
+        at = st.physical(self.store.files[i].sector)
+        self.use(1, files={1: i})
+        self.scenes.flash[at + 400:at + 4096] = os.urandom(3696)
+        self.load(self.scenes, 1)
+        self.press(self.scenes)
+        self.blocks(300)
+        self.reload(self.scenes)
+        self.blocks(1)
+        self.assertEqual(self.blocks(5)[0], [0] * 320)
+
+    # --- Storage ---
+
+    def test_files_go_to_the_second_gap_and_can_be_deleted(self):
+        data = bytes(range(251)) * 100
+        audio = st.Audio(data, 44100, 312, 1, 0, None)
+        self.store.files[0] = st.File("x", 26, 4096 * 160, 1, 0, 1)
+        self.store.files[1] = st.File("y", 0, 4096 * 20, 1, 0, 1)
+        self.store._write_directory()
+        i = self.add(audio, "cañón " + "a" * 60)
+        f = self.store.files[i]
+        self.assertEqual((f.sector, f.sectors), (241, 7))
+        flash = self.scenes.flash
+        stored = flash[0x70E000:]
+        self.assertEqual(stored[:len(data)], data)
+        self.store.refresh()
+        self.assertTrue(self.store.files[i].name.startswith("cañón aaa"))
+        self.use(4, files={4: i}, slot=9)
+        with self.assertRaisesRegex(st.StoreError, "10"):
+            self.store.delete(i)
+        self.use(4, slot=9)
+        self.store.delete(i)
+        self.assertIsNone(st.Store(self.link).files[i])
+
+    def test_changes_from_the_pc_keep_what_save_stored(self):
+        self.use(1)
+        base = self.load(self.scenes, 1)
+        self.press(self.scenes)
+        self.scenes.call(0x2AEEC, 2, base[2][0], 0, 7)
+        one = self.scenes.live()
+        self.save()
+        self.scenes.call(0x2AEEC, 2, base[2][0], 0, 9)      # not saved
+        edited = self.scenes.live()
+        self.use(1, 2)                          # stays where it is
+        self.assertEqual(self.scene(), 1)
+        self.assertEqual(self.scenes.live(), edited)
+        self.save()                             # and stores the scene
+        self.assertEqual(self.press(self.scenes), base)     # scene 2
+        self.assertEqual(self.press(self.scenes), base)     # scene 0
+        self.assertEqual(self.press(self.scenes), edited)
+        self.assertNotEqual(one, edited)
+        self.use(2)                             # scene 1 is removed
+        self.assertEqual(self.scene(), 0)
+        self.assertEqual(self.scenes.live(), base)
+        self.store.set_config(0, 0, None)
+        self.assertIsNone(self.store.config(0))
+        self.assertFalse(self.link.state()["enabled"])
+
+    def test_write_is_refused_if_it_is_not_right(self):
+        ones = zlib.crc32(b"\1" * 4096)
+        for o in range(0, 4096, 112):
+            self.link.check(4, scenes.number(o, 2) + scenes.pack7(
+                b"\1" * min(112, 4096 - o)))
+        self.scenes.writes = []
+        for sector, crc in ((30, ones ^ 1), (st.SECTORS, ones),
+                            (0x3FFF, ones)):
+            r = self.link.request(5, scenes.number(sector, 2) +
+                                  scenes.number(crc, 5))
+            self.assertEqual(r, b"\2" if crc != ones else b"\0")
+        r = self.link.request(4, scenes.number(4095, 2) +
+                              scenes.pack7(b"ab"))
+        self.assertEqual(r, b"\0")
+        self.assertEqual(self.scenes.writes, [])
+
+    def test_the_read_fifo_is_never_emptied_twice(self):
+        for k in range(3):
+            self.link.write_sector(st.CONFIGS, bytes((k,)) * 4096)
+            self.link.read_sector(st.CONFIGS)
+            self.scenes.call(0x23854, 0x700000, 4096, 0x20030000)
+            self.assertFalse(self.scenes.wedged)
+
+    def test_the_notices_tell_each_step_of_a_write(self):
+        p = self.scenes
+        self.addCleanup(p.power_on, p.snapshot())
+        head = HEADER + b"\x12" + scene_probe.SCENES + b"\x0a"
+        data = bytes(range(256)) * 16
+
+        def order(options):
+            """Steps noted by one write, and by the main loops after it."""
+            self.link.check(9, bytes((options,)))
+            for o in range(0, 4096, 112):
+                self.link.check(4, scenes.number(o, 2) +
+                                scenes.pack7(data[o:o + 112]))
+            p.loop()
+            r = p.usb(HEADER + b"\x11" + scene_probe.SCENES + b"\x05" +
+                      scenes.number(150, 2) +
+                      scenes.number(zlib.crc32(data), 5) + b"\xf7")
+            notes = [m[len(head):] for m in r.split(b"\xf7")
+                     if m.startswith(head)]
+            self.assertTrue(all(len(m) + 14 <= 64 for m in notes))
+            self.assertEqual(self.store_sector(150), data)
+            return [scene_probe.unpack7(m)[0] for m in notes]
+
+        steps = [s for s in order(1) if s < 20]
+        self.assertEqual(steps[:5], [1, 2, 3, 5, 4])
+        self.assertEqual(steps[-4:], [9, 10, 11, 12])
+        for options in (1, 3, 5, 7, 9):     # the same data: no write
+            check = [] if options & 8 else [5]
+            self.assertEqual([s for s in order(options) if s < 20],
+                             [1, 2, 3, *check, 4, 10, 11, 12])
+        self.assertEqual(order(0), [])
+
+    def test_the_import_of_the_editor_drops_the_scenes(self):
+        """With its real function, called from its real place."""
+        p = self.scenes
+        self.addCleanup(p.power_on, p.snapshot())
+        buffer = 0x2000EB18
+        kept = (1, 4, 7)            # 1 and 4 share the sector of 0 and 5
+        for slot in kept:
+            self.use(3, slot=slot)
+        others = [self.store.config(slot) for slot in kept]
+        self.use(1, 2, slot=0)
+        self.reload(p)
+        self.press(p)                       # in a scene of the loaded patch
+        for slot in (5, 0, 98):             # 0 is loaded; 98 has no scenes
+            if slot == 5:
+                self.use(1, 2, slot=slot)
+            self.assertEqual(self.store.config(slot) is None, slot == 98)
+            at = 0x778000 + slot * 0x22C
+            old = bytes(p.flash[at:at + 0x22C])
+            p.uc.mem_write(buffer, bytes(0x39A))
+            p.uc.mem_write(buffer + 2, bytes((slot >> 4, slot & 15)))
+            p.uc.reg_write(emu.UC_ARM_REG_SP, emu.STACK)
+            p.uc.reg_write(emu.ARGS[0], buffer)
+            p.error = None
+            p.uc.emu_start(0x2CE9E | 1, 0x2CEA2, count=20_000_000)
+            self.assertIsNone(p.error)
+            self.assertEqual(p.uc.reg_read(emu.UC_ARM_REG_PC), 0x2CEA2)
+            p.loop()
+            self.assertNotEqual(bytes(p.flash[at:at + 0x22C]), old)
+            self.assertIsNone(self.store.config(slot))
+            self.assertEqual(self.scene(), 0)
+            self.assertEqual([self.store.config(s) for s in kept], others)
+
+    def test_the_editor_is_told_when_the_page_changes_the_scene(self):
+        p = self.scenes
+        self.addCleanup(p.power_on, p.snapshot())
+        self.use(1)
+        self.reload(p)
+        p.uc.mem_write(0x200091A0 + 0x4F2, struct.pack("<H", 500))  # tempo
+        self.press(p)                       # scene 1, with another value
+        effect = p.u16(0x200091A0 + 0x30E)
+        value = p.u16(0x200091A0 + 0x326) ^ 1
+        p.call(0x2AEEC, 0, effect, 0, value)
+        self.save()
+        for scene, shown in ((0, value ^ 1), (1, value)):
+            r = p.usb(HEADER + b"\x11" + scene_probe.SCENES + b"\x03" +
+                      bytes((scene,)) + b"\xf7")
+            told = [m for m in r.split(b"\xf7")
+                    if m.startswith(HEADER + b"\x12\x10\x01\x00\x02")]
+            self.assertEqual([m[-3:] for m in told],
+                             [bytes((0, shown >> 7, shown & 127))])
+            self.assertEqual(p.u32(0x2000621C), 0)
+
+    def told(self, p, ms, turns=14):
+        """What the pedal tells the editor after `ms`, without the header."""
+        p.uc.mem_write(emu.USB + 4, struct.pack("<H", 1))        # connected
+        p.uc.mem_write(0x20004C14, struct.pack(
+            "<I", p.u32(0x20004C14) + ms))
+        collect, p.packets = p.stubs.pop(0x2C0FC), b""
+        try:
+            for _ in range(turns):
+                p.loop()
+                before = None
+                while before != len(p.packets):
+                    before = len(p.packets)
+                    p.call(0x20A78)
+        finally:
+            p.stubs[0x2C0FC] = collect
+        out = b""
+        for i in range(0, len(p.packets), 4):
+            n = {5: 1, 6: 2}.get(p.packets[i] & 15, 3)
+            out += p.packets[i + 1:i + 1 + n]
+        return [m[9:] for m in out.split(b"\xf7") if m.startswith(HEADER)]
+
+    LOADED = b"\x00\x02\x06\x04\x01"
+
+    def check_told(self, p, notes):
+        """The patch loaded first, and then every value there is now."""
+        state = 0x200091A0
+        self.assertEqual(notes[0], self.LOADED +
+                         bytes((p.u16(state + 0x1E6) + 1,)))
+        self.assertEqual(len([m for m in notes
+                              if m.startswith(self.LOADED)]), 1)
+        for m in range(9):
+            head = bytes((0x10, m + 1, 0))
+            effect = p.u16(state + 0x30E + 2 * m)
+            count = min(p.call(0x18954, m, effect), 15)
+            got = {n[6]: n[7] << 7 | n[8] for n in notes
+                   if n.startswith(head + b"\x02")}
+            live = {i: p.u16(state + 0x326 + 0x1E * m + 2 * i)
+                    for i in range(count)}
+            # A time that follows the tempo would be sent multiplied.
+            buf = emu.PATCH + 0x1000
+            n = p.call(0x1B3F8, m, effect, buf)
+            for k in range(n):
+                switch, time = p.u16(buf + 6 * k), p.u16(buf + 6 * k + 2)
+                if live[switch]:
+                    self.assertNotIn(time, got)
+                    del live[time]
+                    self.tempo = True
+            self.assertEqual(got, live)
+            self.assertEqual([n[4] for n in notes
+                              if n.startswith(head + b"\x00")],
+                             [p.uc.mem_read(state + 0x48E + m, 1)[0] * 127])
+
+    def test_the_editor_gets_all_the_values(self):
+        p = self.scenes
+        self.addCleanup(p.power_on, p.snapshot())
+        self.use(1)
+        self.reload(p)
+        self.told(p, 1000, 30)
+        self.assertEqual(self.told(p, 1000), [])        # once only
+        self.press(p)
+        self.assertEqual(self.told(p, 50), [])          # several presses, once
+        self.check_told(p, self.told(p, 100))
+        self.assertTrue(self.tempo)             # this patch has one
+        self.assertEqual(self.told(p, 1000), [])
+        self.save()                                     # in a scene
+        self.assertEqual(self.told(p, 400), [])  # the editor is not ready yet
+        self.check_told(p, self.told(p, 200))
+        p.call(0x25878, 2, 1, emu.PATCH)        # this patch has no scenes
+        self.assertEqual([m for m in self.told(p, 1000)
+                          if m.startswith(self.LOADED)], [])
+        p.call(0x25878, 0, 1, emu.PATCH)
+        self.told(p, 0, 1)
+        self.check_told(p, self.told(p, 200))
+
+    def test_the_editor_is_not_told_while_it_asks(self):
+        p = self.scenes
+        self.addCleanup(p.power_on, p.snapshot())
+        self.use(1)
+        self.reload(p)
+        self.told(p, 1000, 30)
+        self.press(p)
+        p.uc.mem_write(0x2000621C, struct.pack("<I", 1))
+        self.assertEqual(self.told(p, 1000), [])
+        p.uc.mem_write(0x2000621C, struct.pack("<I", 0))
+        self.check_told(p, self.told(p, 0))
+
+    def test_the_usb_tells_where_the_main_program_hangs(self):
+        p = self.scenes
+        self.addCleanup(p.power_on, p.snapshot())
+        p.stubs[0x2FCB4] = lambda *a: 0         # the USB driver
+        self.addCleanup(p.stubs.pop, 0x2FCB4)
+        p.uc.mem_write(emu.USB + 4, struct.pack("<H", 1))    # connected
+        frame = (1, 2, 3, 4, 5, 0x6789, 0x12344, 0x01000000)
+        top, stack = emu.STACK - 0x100, emu.STACK
+        head = HEADER + b"\x12" + scene_probe.SCENES + b"\x0c"
+
+        def run(vector, times, loop):
+            p.packets = b""
+            collect = p.stubs.pop(0x2C0FC)
+            emu.STACK = top
+            p.uc.mem_write(top, struct.pack("<12I", *frame, 8, 0x4AC3D, 9,
+                                            0x20001))
+            try:
+                for _ in range(times):
+                    p.cycles = (p.cycles + 600_000_000) & 0xFFFFFFFF
+                    p.call(vector, 0)
+                    p.uc.mem_write(0x200091A0 + 0x584, bytes(2))    # sent
+                    if loop:
+                        emu.STACK = stack
+                        p.loop()
+                        emu.STACK = top
+            finally:
+                emu.STACK = stack
+                p.stubs[0x2C0FC] = collect
+            out = b""
+            for i in range(0, len(p.packets), 4):
+                n = {5: 1, 6: 2}.get(p.packets[i] & 15, 3)
+                out += p.packets[i + 1:i + 1 + n]
+            return [struct.unpack("<10I", scene_probe.unpack7(m[len(head):]))
+                    for m in out.split(b"\xf7")[:-1]
+                    if m.startswith(head)]
+
+        for at, _ in sc.VECTORS:
+            vector = p.u32(at) & ~1
+            p.loop()
+            self.assertEqual(run(vector, 8, True), [])
+            p.loop()
+            notes = {n[0]: n for n in run(vector, 12, False)}
+            self.assertEqual(set(notes), {0, 1, 2, 3})
+            self.assertEqual(notes[0][2:], (0x12344, 0x6789, 0x01000000,
+                                            1, 2, 3, 4, 5))
+            self.assertEqual(notes[1][1], top)
+            self.assertEqual(notes[2][1:3], (0x4AC3D, 0x20001))
+
+    def test_reads_the_memory(self):
+        with open(sc.BINARY, "rb") as f:
+            code = f.read()
+        for o in (0, 0x10000):
+            r = self.link.check(11, scenes.number(sc.CODE + o, 5))
+            self.assertEqual(r, code[o:o + 256])
+        for a in (0x7FFFFFFF, 0x81FFFF01, 0x402A8000):
+            self.assertEqual(self.link.request(11, scenes.number(a, 5)),
+                             b"\0")
+
+    def store_sector(self, n):
+        a = st.physical(n)
+        return bytes(self.scenes.flash[a:a + 4096])
+
+    def test_names_and_state(self):
+        self.load(self.scenes, 1)
+        o = emu.FACTORY_PATCHES + RECORD
+        name = bytes(self.scenes.flash[o:o + 16]).split(b"\0")[0].decode()
+        self.assertEqual(self.link.names()[0], name.strip())
+        self.assertEqual(self.link.state()["patch"], 0)
+
+    def test_official_reads_still_work(self):
+        for address in ((0, 2, 4, 8), (0, 2, 6, 0xD), (0, 0, 2, 0)):
+            self.load(self.scenes, 3)
+            self.load(self.plain, 3)
+            self.assertEqual(self.ask(self.scenes, *address, 0),
+                             self.ask(self.plain, *address, 0))
+
+    def test_sector_summary(self):
+        self.scenes.flash[0x56F010:0x56F013] = b"\x80\x01\xff"
+        for addr in (0x700000, 0x56F000, 0x7FF000):
+            sector = bytes(self.scenes.flash[addr:addr + 4096])
+            (_, r), = self.ask(self.scenes, 0x7E, 0x53, 0x43, 1,
+                               *flash_addr(addr))
+            self.assertTrue(all(b < 0x80 for b in r))
+            self.assertEqual(r[0], 1)
+            self.assertEqual(unpack7(r[1:]), struct.pack(
+                "<IH", zlib.crc32(sector), sum(b != 0xFF for b in sector)))
+
+    def test_flash_read(self):
+        for addr in (0x700000, 0x7FFF00, 0x700123):
+            (tag, r), = self.ask(self.scenes, 0x7E, 0x53, 0x43, 2,
+                                 *flash_addr(addr))
+            self.assertEqual((tag, r[0]), (0x7E534302, 1))
+            self.assertTrue(all(b < 0x80 for b in r))
+            self.assertEqual(unpack7(r[1:]),
+                             bytes(self.scenes.flash[addr:addr + 256]))
+
+    def test_out_of_range_or_failed_reads(self):
+        for op, addr in ((1, 0x7FF001), (2, 0x7FFF01), (2, 0xFFFFFFF)):
+            self.scenes.reads = []
+            (_, r), = self.ask(self.scenes, 0x7E, 0x53, 0x43, op,
+                               *flash_addr(addr))
+            self.assertEqual((r, self.scenes.reads), (b"\0", []))
+        self.scenes.flash_error = 0x800
+        try:
+            for op in (1, 2):
+                (_, r), = self.ask(self.scenes, 0x7E, 0x53, 0x43, op,
+                                   *flash_addr(0x700000))
+                self.assertEqual(r[0], 0)
+        finally:
+            self.scenes.flash_error = 0
+            self.scenes.fifo = b""              # not for the next test
+            self.scenes.ready = self.scenes.early = False
+            self.scenes.wedged = False
+
+    def test_probe_finds_what_is_in_the_gaps(self):
+        test = self
+
+        class Link(scene_probe.Link):
+            def ask(self, op, addr=None, timeout=0):
+                data = b"" if addr is None else flash_addr(addr)
+                (_, r), = test.ask(test.scenes, 0x7E, 0x53, 0x43, op, *data)
+                return r
+
+        def check():
+            out = io.StringIO()
+            gaps = [("A", 0x56F000, 0x573000)]          # enough, and fast
+            with contextlib.redirect_stdout(out), \
+                    unittest.mock.patch.object(scene_probe, "GAPS", gaps):
+                ok = scene_probe.check_gaps(Link(None), d)
+            return ok, out.getvalue()
+
+        flash = self.scenes.flash
+        with tempfile.TemporaryDirectory() as d:
+            saved = bytes(flash[0x56F000:0x571000])
+            flash[0x56F000:0x571000] = b"\xff" * 0x2000
+            try:
+                ok, text = check()
+                self.assertTrue(ok, text)
+                self.assertIn("WelcomeToAmpero", text)
+                self.assertEqual(os.listdir(d), [])
+                flash[0x570FFF] = 0
+                ok, text = check()
+                self.assertFalse(ok)
+                self.assertIn("0x570000-0x571000: 1 bytes", text)
+                self.assertEqual(os.listdir(d), ["570000.bin"])
+                with open(os.path.join(d, "570000.bin"), "rb") as f:
+                    self.assertEqual(f.read(), flash[0x570000:0x571000])
+            finally:
+                flash[0x56F000:0x571000] = saved
+
+    def test_probe_refuses_the_version_that_hangs(self):
+        link = unittest.mock.Mock()
+        link.ask.return_value = b"\1\0\0\4"
+        with self.assertRaises(SystemExit):
+            scene_probe.check_gaps(link)
+        link.read.assert_not_called()
+        link.sector.assert_not_called()
+
+    def test_no_unaligned_multiple_access(self):
+        pedal = emu.Pedal(sc.install(self.fw), strict=True)
+        pedal.call(0x23854, 0x700000, 256, 0x20030000)
+        with self.assertRaisesRegex(RuntimeError, "unaligned"):
+            pedal.call(0x23854, 0x700000, 256, 0x20030002)
+        self.scenes, old = pedal, self.scenes
+        try:
+            self.link = PedalLink(pedal)
+            self.store = st.Store(self.link)
+            files = {}
+            if have_opus():
+                files = {1: self.add(self.stereo), 2: self.add(self.mono)}
+            self.use(1, 2, files=files)
+            self.load(pedal, 1)
+            vectors = pedal.uc.mem_read(0, 1024)
+            for _ in range(6):                  # twice each scene
+                self.press(pedal)
+                self.blocks(20)
+                self.turn(1)
+                self.save()
+            self.assertEqual(pedal.uc.mem_read(0, 1024), vectors)
+            self.assertGreater(len([a for a in pedal.checked
+                                    if a >= sc.CODE]), 20)
+            self.link.names()
+            self.link.player()
+        finally:
+            self.scenes = old
+
+
+if __name__ == "__main__":
+    unittest.main()

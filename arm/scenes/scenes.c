@@ -1128,6 +1128,50 @@ int scenes_save(uint32_t slot, uint32_t caller)
     return 0;
 }
 
+/* --- The SAVE screen ---
+ *
+ * Its OK asks first if the patch that is replaced has scenes: they would be
+ * lost. A second OK saves; any other button withdraws the question. */
+#define save_screen FN(0x00044a04, void, const message_t *)
+#define child_of    FN(0x00033204, uint32_t, uint32_t, uint32_t)
+#define id_of       FN(0x0003329a, uint32_t, uint32_t)
+#define set_text    FN(0x0002d66e, uint32_t, uint32_t, const char *)
+#define SAVE_SLOT   (*(volatile uint32_t *)0x200055e8u)     /* chosen */
+#define SAVE_OK     0x802u
+#define SAVE_TITLE  0x831u
+typedef struct {
+    uint32_t id, window, from, code;
+} message_t;
+
+static int loses_scenes(uint32_t slot)
+{
+    static config_t old;
+    return slot < USER_PATCHES && slot != SLOT &&
+        store_read(config_pos(slot), &old, sizeof old) && config_ok(&old);
+}
+
+void scenes_save_screen(const message_t *m)
+{
+    static int asked;
+    static uint32_t about;
+    if (m->id == 0x1d) {                        /* the screen opens */
+        asked = 0;
+    } else if (m->id == 0x26 && m->code == 2) { /* a button is released */
+        uint32_t slot = SAVE_SLOT, title = child_of(m->window, SAVE_TITLE);
+        int ok = id_of(m->from) == SAVE_OK;
+        if (ok && !(asked && about == slot) && loses_scenes(slot)) {
+            asked = 1;
+            about = slot;
+            set_text(title, "ERASE ITS SCENES?");
+            return;
+        }
+        if (asked && !ok)
+            set_text(title, "SAVE");
+        asked = 0;
+    }
+    save_screen(m);
+}
+
 /* Event on the home screen. The encoder changes the volume, except while a
  * value chosen on the screen is being edited. */
 int scenes_home(const uint8_t *event)

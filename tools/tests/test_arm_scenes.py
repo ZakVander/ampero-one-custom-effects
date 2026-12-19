@@ -97,6 +97,7 @@ class Install(unittest.TestCase):
         allowed = {0x0E}
         for addr, n in ((sc.CODE, os.path.getsize(sc.BINARY)),
                         *((j, 8) for j in sc.JUMPS),
+                        (sc.TITLE[0], 2), (sc.TITLE_WIDTH[0], 2),
                         *((a, 4) for a, _ in sc.HOOKS + sc.NAME_CALLS
                           + sc.VECTORS)):
             o = an.file_offset(self.fw, addr)
@@ -1017,9 +1018,71 @@ class Emulated(unittest.TestCase):
             self.assertEqual(self.scene(), 0)
             self.assertEqual([self.store.config(s) for s in kept], others)
 
+    def test_the_save_screen_asks_before_losing_scenes(self):
+        """With its real function; only the windows are simulated."""
+        p = self.scenes
+        self.addCleanup(p.power_on, p.snapshot())
+        texts, fake = [], {
+            0x3329A: lambda w, *_: w,               # window = its number
+            0x33204: lambda w, n, *_: n,
+            0x2D66E: lambda w, a, *_: (texts.append((w, p.string(a))), 0)[1],
+            0x21D46: lambda w, to, *_: 0}           # name being written
+        p.stubs.update(fake)
+        self.addCleanup(lambda: [p.stubs.pop(a) for a in fake])
+        screen = struct.unpack("<I", p.uc.mem_read(0x28CB0, 4))[0]
+        self.assertNotEqual(screen, 0x44A05)
+        ask, plain = (0x831, "ERASE ITS SCENES?"), (0x831, "SAVE")
+        slot = 0x200055E8
+
+        def press(button, code=2):
+            m = 0x20030000
+            p.uc.mem_write(m, struct.pack("<4I", 0x26, 1, button, code))
+            p.call(screen & ~1, m)
+            out = texts[:]
+            texts.clear()
+            return out
+
+        def go_to(n):
+            p.uc.mem_write(slot, struct.pack("<I", n))
+
+        for loaded_has in (False, True):
+            self.use(*((1,) if loaded_has else ()), slot=0)
+            if not loaded_has:
+                self.store.set_config(0, None, None)
+            self.use(1, 2, slot=1)
+            self.use(3, slot=2)
+            self.store.set_config(4, None, None)
+            self.reload(p)
+            before = bytes(p.flash)
+            go_to(1)
+            self.assertEqual(press(0x802, 1), [])       # pressed
+            self.assertEqual(press(0x802), [ask])
+            self.assertEqual(bytes(p.flash), before)
+            self.assertEqual(press(0x805), [plain])     # previous: to 0
+            self.assertEqual(p.u32(slot), 0)
+            go_to(1)
+            self.assertEqual(press(0x802), [ask])       # asks again
+            go_to(2)
+            self.assertEqual(press(0x802), [ask])       # and for each one
+            self.assertEqual(bytes(p.flash), before)
+            self.assertEqual(press(0x802), [])
+            p.loop()
+            self.assertNotEqual(bytes(p.flash), before)
+            self.assertEqual(self.store.config(2) is not None, loaded_has)
+            self.assertIsNotNone(self.store.config(1))
+            self.reload(p)
+            go_to(4)                                    # it has no scenes
+            before = bytes(p.flash)
+            self.assertEqual(press(0x802), [])
+            self.assertNotEqual(bytes(p.flash), before)
+            self.reload(p)
+            go_to(0)                                    # its own place
+            self.assertEqual(press(0x802), [])
+
     def test_the_editor_is_told_when_the_page_changes_the_scene(self):
         p = self.scenes
         self.addCleanup(p.power_on, p.snapshot())
+        self.load(p, 15)                        # has a synced time
         self.use(1)
         self.reload(p)
         p.uc.mem_write(0x200091A0 + 0x4F2, struct.pack("<H", 500))  # tempo
@@ -1092,6 +1155,7 @@ class Emulated(unittest.TestCase):
     def test_the_editor_gets_all_the_values(self):
         p = self.scenes
         self.addCleanup(p.power_on, p.snapshot())
+        self.load(p, 15)                        # has a synced time
         self.use(1)
         self.reload(p)
         self.told(p, 1000, 30)
@@ -1159,7 +1223,7 @@ class Emulated(unittest.TestCase):
                     for m in out.split(b"\xf7")[:-1]
                     if m.startswith(head)]
 
-        for at, _ in sc.VECTORS:
+        for at, _ in sc.VECTORS[:2]:
             vector = p.u32(at) & ~1
             p.loop()
             self.assertEqual(run(vector, 8, True), [])

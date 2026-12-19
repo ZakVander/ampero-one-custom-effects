@@ -53,7 +53,7 @@ SOUNDS_HEADER = struct.pack("<3I", 6, 52, 882052)
 CODE = 0x80370000
 CODE_MAX = 0x20000
 END = SOUNDS + struct.unpack("<3I", SOUNDS_HEADER)[2]
-MAGIC = b"SCN4"
+MAGIC = b"SCN5"
 OPUS_VERSION = "1.6.1"
 
 JUMPS = (0x96C8, 0x96D0, 0x96D8, 0x9688, 0x9690, 0x9698, 0xB330, 0xB338,
@@ -70,8 +70,14 @@ HOOKS = ((0x9344, bytes.fromhex("70b53d4c")),
          (0x22F78, bytes.fromhex("2de9fc41")),
          (0x3094C, bytes.fromhex("10b5044c")),
          (0xF8E4, bytes.fromhex("2de9f05f")))
-# Interrupts of the USB: words of the vector table, and the last entries.
-VECTORS = ((4 * (16 + 112), 0x306B9), (4 * (16 + 113), 0x306AD))
+# Words with the address of a function, changed to the last entries: two
+# interrupts of the USB, and what handles the SAVE screen.
+VECTORS = ((4 * (16 + 112), 0x306B9), (4 * (16 + 113), 0x306AD),
+           (0x28CB0, 0x44A05))
+# x and width of the title of that screen: from 140 to 380 pixels, centred.
+TITLE = (0x800010B4 + 28 * 38 + 10, struct.pack("<h", 360),
+         struct.pack("<h", 240))
+TITLE_WIDTH = (TITLE[0] + 4, struct.pack("<h", 140), struct.pack("<h", 380))
 # Calls to FUN_00015ec8, the name of a patch, changed to the last entry.
 NAME_CALLS = ((0x22500, bytes.fromhex("f3f7e2fc")),
               (0x2254E, bytes.fromhex("f3f7bbfc")),
@@ -169,7 +175,9 @@ def install(fw, binary=None):
     for addr, data in LITERALS:
         an._expect(fw, addr, data, "literal of a detoured function")
     for addr, old in VECTORS:
-        an._expect(fw, addr, struct.pack("<I", old), "interrupt vector")
+        an._expect(fw, addr, struct.pack("<I", old), "address of a function")
+    for addr, old, _ in (TITLE, TITLE_WIDTH):
+        an._expect(fw, addr, old, "title of the SAVE screen")
     for addr in JUMPS_AT:
         an._expect(fw, addr, JUMPS_TEXT, "assertion message")
     an._expect(fw, SOUNDS, SOUNDS_HEADER, "table of sounds")
@@ -186,6 +194,8 @@ def install(fw, binary=None):
         put(addr, ap._thumb_b_w(addr, jump))
     for entry, (addr, _) in zip(entries[len(JUMPS):], VECTORS):
         put(addr, struct.pack("<I", entry))
+    for addr, _, new in (TITLE, TITLE_WIDTH):
+        put(addr, new)
     for addr, _ in NAME_CALLS:
         put(addr, _thumb_bl(addr, JUMPS[-1]))
     out[patch.CHECKSUM_OFFSET] = patch.checksum(out)

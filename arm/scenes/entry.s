@@ -6,7 +6,7 @@
     .thumb
     .section .entry, "ax"
 
-    .word 0x344e4353            @ "SCN4"
+    .word 0x354e4353            @ "SCN5"
     .word on_button + 1
     .word on_patch + 1
     .word on_sysex + 1
@@ -18,6 +18,7 @@
     .word scenes_title + 1      @ the name on the home screen
     .word on_usb1 + 1           @ instead of the interrupts 112 and 113
     .word on_usb2 + 1
+    .word scenes_save_screen + 1 @ instead of FUN_00044a04(message)
 
     .macro ask function         @ returns to the caller if it gives 1
     push {r0, r1, r2, lr}

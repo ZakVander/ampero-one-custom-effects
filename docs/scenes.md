@@ -674,3 +674,16 @@ Decided by the user: a patch without scenes that takes the place of one with
 scenes leaves none, also when importing. A `.prst` file never has scenes, so
 every imported patch loses the ones of its position, even if it is the same
 patch. The audio files stay. (Versions 16 to 18 kept them.)
+
+**The SAVE screen asks first** when the patch to be replaced, not the loaded
+one, has scenes: OK changes its title to "ERASE ITS SCENES?" and saves
+nothing; a second OK saves. Any other button withdraws the question, and
+each position asks again. It asks too when the patch that is saved has its
+own scenes, which take the place of the others. Saving from Ampero Editor
+and importing do not ask: they do not go through this screen.
+
+The screen is handled by `FUN_00044a04`, whose address is the word
+`0x28CB0`; the widgets are in the table at `0x800010B4` (28 bytes each). The
+title, `0x831`, goes from 140 to 380 pixels wide; the question takes 215
+with its font. Tested with the real function and simulated windows: how it
+looks has to be seen on the pedal.

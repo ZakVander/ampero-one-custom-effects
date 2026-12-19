@@ -25,6 +25,7 @@ bit before anything is flashed.
 - [What the firmware adds](#what-the-firmware-adds)
 - [How it works](#how-it-works)
 - [Getting started](#getting-started)
+- [Scene mode with audio (experimental)](#scene-mode-with-audio-experimental)
 - [Writing your own effect](#writing-your-own-effect)
 - [Repository layout](#repository-layout)
 - [Tests](#tests)
@@ -47,6 +48,7 @@ Clone slots, is left as shipped.
 | **Fuzz Factory** | Five-knob germanium fuzz with gating, compression and self-oscillation (hybrid model fitted to a SPICE simulation) | Basshammer 1 | `--fuzz` | `effects/fuzz-factory/description.md` |
 | **Tone Bender** | Circuit model of the three-knob Tone Bender MK III germanium fuzz | Basshammer 2 | `--tone-bender` | `effects/tone-bender-4x/model.md` |
 | Pedal (whammy) | The internal expression pedal reports changes of 4 counts instead of 16 and confirms them 4 times faster: Classic PS (the whammy-type effect) moves more smoothly and with less latency, without jitter when the pedal is still | — | default | `docs/arm-analysis.md`, `docs/pedal-confirm-counter.md` |
+| Scene mode (experimental) | Up to 16 scenes per patch, each with its own effect settings and an audio file that plays along, changed with the CTRL footswitch and without a computer ([more](#scene-mode-with-audio-experimental)) | — | `--scenes` | `docs/scenes.md` |
 
 **The noise gates are still available.** Asym Gate and Bazz Fuss replace
 Custom Gate and Smart Gate only in the FX1 and FX2 blocks. The NR (noise
@@ -161,7 +163,9 @@ Shaper; `--bazz`, `--fuzz` and `--tone-bender` add the other three effects.
 `--no-pedal`, `--no-gate` and `--no-wave-shaper` leave out the default
 modifications. `python3 -B tools/build_firmware.py -h` lists the rest,
 including experimental pedal variants. Only the combination above (all
-five effects) is the one tested on the pedal.
+five effects) is the one tested on the pedal, alone or with the
+experimental [scene mode](#scene-mode-with-audio-experimental)
+(`--scenes`).
 
 ### Adapt the Ampero Editor (optional)
 
@@ -216,6 +220,93 @@ the generated files has not been verified.
 
 Details, USB identifiers and what was tested: `docs/recovery.md`.
 
+## Scene mode with audio (experimental)
+
+A **scene** is another version of the same patch: which blocks are on, and
+the effects and knob values of each one. It can also start an **audio file
+stored in the pedal**, such as a backing track, while you play live.
+
+- Scene 0 is the patch as always. Up to **16 more scenes** per patch, each
+  independent of the others.
+- **CTRL** goes to the next scene in use and, after the last one, back to 0.
+  In the patches that have scenes, every CTRL does this.
+- Each scene chooses its audio file, its volume, mono or stereo, and **how
+  many times it sounds** (0 to 32) before only the guitar is left. Changing
+  scene stops it.
+- In those patches, the encoder on the home screen changes the volume of the
+  audio, and the screen shows the scene (`E1`, `E2`...) before the name.
+- Everything is stored in the pedal: the computer is only needed to set it
+  up. Patches without scenes work as before.
+
+> **Not ready for everyone yet.** The pedal has hung in some of the test
+> versions, the last time with version 20, and the cause is not known. It
+> needed a power cycle; that time, nothing already saved was lost. It has
+> not been seen with the two versions after it, but do not rely on it on
+> stage. What is left to do is in `docs/pending.md`.
+
+### Install it
+
+The page that sets up the scenes and the installer below are **for Linux
+only**. They need Python 3.10 or newer, and `ffmpeg` with `libopus` to
+convert the audio files.
+
+1. **Back up your patches** with the Ampero Editor.
+2. **Build the firmware** as [above](#build-the-firmware-step-by-step), with
+   one more option:
+   ```bash
+   python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
+       -o work/patched/ampero_scenes.bin --bazz --fuzz --tone-bender --scenes
+   ```
+   `firmware/LATEST_VERSION.md` has the fingerprint of the build without
+   scenes: this one is different.
+3. **Install it** from the Ampero Editor (see
+   [Flash and recover](#flash-and-recover)) or from Linux. For the second
+   way, put the pedal in update mode, close the editor and run:
+   ```bash
+   python3 tools/flash.py install work/patched/ampero_scenes.bin
+   ```
+   It needs the Ampero Editor installed in Wine, or its `.exe` with
+   `--editor`: it reads from it the key that the pedal asks for.
+4. **Turn the pedal off and on.**
+
+### Set up the scenes
+
+1. Load one of your patches, connect the pedal over USB and run:
+   ```bash
+   python3 tools/scenes.py gui
+   ```
+   A page opens in the browser (in Spanish). It always shows the patch that
+   is loaded on the pedal, and the Ampero Editor can be open at the same
+   time.
+2. **Load the audio files** ("Cargar"): 2 minutes each at most. In all there
+   is room for about 4 minutes in stereo or 6 and a half in mono, with the
+   normal quality.
+3. **Turn on the scenes** you want ("Usar"), choose the audio ("Audio"), the
+   times it sounds ("Veces") and the volume, and press "Guardar en la
+   pedalera".
+4. **Set the effects of each scene**: go to it with CTRL, change what you
+   want on the pedal or in the editor, and **save**. The changes of a scene
+   that are not saved are lost when you leave it.
+
+The page writes what is done in `work/scenes-log/`, which helps to find out
+what happened if something goes wrong.
+
+### What removes scenes
+
+- **Importing patches** from the editor, also your own backup: `.prst` files
+  have no scenes, so each imported patch loses the ones of its position. The
+  audio files stay.
+- **Saving another patch over one with scenes.** The pedal asks first
+  ("ERASE ITS SCENES?"; OK again to accept). The editor does not ask.
+
+`python3 tools/scenes.py backup FOLDER` copies the scenes and the audio
+files to the computer, but there is no command to put them back yet.
+
+The scene mode uses free space of the pedal's memory. Its code takes the
+place of a 20-second sound that comes with the firmware and that, as far as
+we could find, nothing plays. It includes the Opus decoder (libopus, BSD
+licence: `arm/scenes/opus-COPYING.txt`). How it works: `docs/scenes.md`.
+
 ## Writing your own effect
 
 The existing effects follow the same workflow, and each step has tests:
@@ -262,6 +353,7 @@ effects/              SHARC modules, one folder per effect
   tone-bender/        8x reference implementation (+ spice/ reference)
   passthrough/, gain/, pair-probe/, cpu-load/   test modules
   thumbnails/         effect thumbnails for the editor (140 and 280 px)
+arm/scenes/           scene mode: C and assembly source, and its binary
 firmware/             LATEST_VERSION.md (fingerprint of the tested build);
                       original/ holds the official binaries locally, unversioned
 tools/                Python tools (see tools/README.md)
@@ -283,6 +375,9 @@ Main tools:
 | `sharc_patch.py` | Writes modules into the firmware's SHARC library |
 | `sharc_sim.py` | Simulator for the SHARC subset the modules use |
 | `arm_slots.py`, `arm_names.py`, `arm_params.py`, `arm_pedal.py` | ARM patches |
+| `arm_scenes.py` | Installs the scene mode, and rebuilds its binary from the source |
+| `scenes.py` | Page to set up the scenes and load the audio files (Linux) |
+| `flash.py` | Installs a firmware from Linux, without the editor |
 | `*_model.py` | Reference models of each effect |
 
 ## Tests
@@ -336,6 +431,9 @@ Tests that need Hotone files are skipped when the files are not found:
 - The low-pass filter for the expression pedal (`--pedal-lpf`) is still
   experimental (`docs/pedal-lpf.md`).
 
+- The scene mode is experimental: the pedal has hung in some test versions,
+  for a reason not known yet (`docs/pending.md`).
+
 ## Contributing
 
 - `main`: stable releases (tested on the pedal).
@@ -348,6 +446,7 @@ listed in `.gitignore`. See `docs/git-workflow.md` for the conventions.
 
 ## License
 
-MIT, see `LICENSE`. Third-party circuit models referenced by the SPICE
+MIT, see `LICENSE`. `arm/scenes/scenes.bin` includes libopus (BSD, see
+`arm/scenes/opus-COPYING.txt`). Third-party circuit models referenced by the SPICE
 benches keep their own terms; the restricted ones are not included (see
 `effects/*/spice/README.md`).

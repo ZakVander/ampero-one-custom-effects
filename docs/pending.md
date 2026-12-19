@@ -38,13 +38,8 @@ That an import drops the scenes of the patches it replaces (version 19) is
 tested in the emulator only, with 99 patches in a row. To be tried on the
 pedal, after saving a copy of its scenes.
 
-## 4. Explain the scenes in the README
-
-How to build and install the firmware with scenes, use the page, choose the
-audio files, and what an import or a SAVE over another patch removes.
-
 ## Smaller things
 
 - Saving from Ampero Editor over a patch with scenes does not ask first; the
   SAVE screen of the pedal does.
-- `scenes.py` and `flash.py` are for Linux only.
+- `scenes.py` and `flash.py` are for Linux only, and the page is in Spanish.

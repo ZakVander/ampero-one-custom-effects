@@ -24,6 +24,25 @@ that the bytes it changes are the V3.1 ones. `arm_names.py` and
 `arm_params.py` (the versions that used Screamood and Sound Clone) remain as
 a library: `arm_slots.py` uses their low-level functions.
 
+## Scene mode (in progress, `docs/scenes.md`)
+
+- `scenes.py` edits the scenes and loads the audio files over USB (Linux;
+  needs `ffmpeg`): `scenes.py gui` opens a page in the browser.
+  All that is done there is written in `work/scenes-log/DATE.txt`.
+  `scene_store.py` has the format and the conversion to Opus.
+- `alsa_midi.py`: MIDI ports for those programs, shared with the editor.
+- `arm_scenes.py` installs the scene mode (`build_firmware.py --scenes`);
+  `--compile --opus DIR` rebuilds `arm/scenes/scenes.bin` from the C source
+  (needs `arm-none-eabi-gcc` and the source of libopus 1.6.1; with another
+  compiler version the bytes can change. 15.3 was used).
+- `arm_emulator.py` runs functions of a built firmware in an emulator. It
+  needs the `unicorn` and `capstone` Python packages; without them those tests are skipped.
+- `flash.py` installs a firmware from Linux, with the pedal in update mode
+  (`docs/update-protocol.md`): `check` only greets it, `install FILE` flashes.
+  Needs the key of an installed Ampero Editor.
+- `scene_probe.py` tests the pedal from the PC over USB (Linux): scene
+  changes with MIDI, audio, and whether the flash gaps are empty.
+
 ## Reference models
 
 `gate_model.py` and `wave_shaper_model.py`: the effects in Python, in

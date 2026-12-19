@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Escenas - Ampero One</title>
+<style>
+:root { color-scheme: light dark; --line: #8884; --accent: #2a7; }
+body { font: 15px/1.45 system-ui, sans-serif; max-width: 1000px;
+       margin: 1.5rem auto; padding: 0 1rem; }
+h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 2rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .35rem .5rem;
+         border-bottom: 1px solid var(--line); }
+tr.off td:nth-child(n+3) { opacity: .4; }
+tr.now { background: #2a72; }
+select, button, input { font: inherit; }
+select { max-width: 17rem; }
+.row { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap;
+       margin: .6rem 0; }
+.small { font-size: .85em; opacity: .75; }
+#message { position: sticky; top: 0; padding: .5rem .8rem; border-radius: 6px;
+           background: #2a73; backdrop-filter: blur(8px); min-height: 1.4em; }
+#message.error { background: #d436; }
+#patch { font-size: 1.25rem; font-weight: 600; margin: .6rem 0; }
+#away { padding: .5rem .8rem; border-radius: 6px; background: #da25; }
+#away[hidden] { display: none; }
+#save.dirty { background: var(--accent); color: #fff; }
+meter { width: 16rem; }
+</style>
+</head>
+<body>
+<h1>Escenas de la Ampero One</h1>
+<div id="message" role="status">Leyendo la pedalera…</div>
+
+<h2>Escenas del patch</h2>
+<p id="patch"></p>
+<div id="away" class="row" role="alert" hidden>
+  <span id="awayText"></span>
+  <button id="keep">Guardarlos</button>
+  <button id="drop">Descartarlos</button>
+</div>
+<div id="factory" hidden>Está cargado un patch de fábrica, que no puede tener
+  escenas. Cópialo a uno de los tuyos y cárgalo.</div>
+<div id="editor">
+<div class="row">
+  <label>Volumen general de los audios
+    <input id="volume" type="range" min="0" max="100" step="2">
+    <output id="volumeText"></output></label>
+</div>
+<table>
+  <thead><tr><th>Escena</th><th>Usar</th><th>Audio</th><th>Veces</th>
+    <th>Mono</th><th>Volumen</th><th>Efectos guardados con SAVE</th><th></th></tr></thead>
+  <tbody id="scenes"></tbody>
+</table>
+<div class="row">
+  <button id="save">Guardar en la pedalera</button>
+  <button id="remove">Quitar las escenas de este patch</button>
+</div>
+</div>
+<p class="small">Los efectos de cada escena se ajustan en la pedalera: entra
+en la escena, cambia lo que quieras y pulsa SAVE. Guardar aquí no borra esos
+cambios. «Veces» es cuántas veces seguidas suena el audio al entrar en la
+escena; después queda solo la guitarra. Cada escena es independiente: lo que guardes en una, también en la
+0, no afecta a las demás. La escena 0 es el patch normal, sin audio.</p>
+
+<h2>Audios</h2>
+<div class="row"><meter id="space" min="0" max="1"></meter>
+  <span id="spaceText"></span></div>
+<table>
+  <thead><tr><th>Nombre</th><th>Duración</th><th>Canales</th><th>Tamaño</th>
+    <th></th></tr></thead>
+  <tbody id="files"></tbody>
+</table>
+<div class="row">
+  <input id="file" type="file" accept="audio/*" multiple>
+  <label><input id="fileMono" type="checkbox"> Almacenar en mono (ocupa
+    menos)</label>
+  <label>Calidad <select id="kbps">
+    <option value="">Normal (40 estéreo, 24 mono)</option>
+    <option>16</option><option>24</option><option>32</option>
+    <option>40</option><option>48</option><option>64</option></select></label>
+  <button id="add">Cargar</button>
+</div>
+
+<script>
+const token = new URLSearchParams(location.search).get("token");
+const $ = id => document.getElementById(id);
+// The page is always on the patch loaded on the pedal. `slot` is the one shown,
+// null for a factory patch.
+let info = null, patch = null, slot = null, dirty = false, busy = false;
+
+async function ask(path, query = {}, body = null) {
+  await notes;                      // the click is written before its action
+  const r = await fetch(path + "?" + new URLSearchParams(query),
+    {method: "POST", headers: {"X-Token": token}, body});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+// All that is done is written in a text file (scenes.py, Journal), in order.
+let notes = Promise.resolve();
+function note(text) {
+  notes = notes.then(() => fetch("/log", {method: "POST", keepalive: true,
+    headers: {"X-Token": token}, body: text})).catch(() => {});
+}
+function nameOf(e) {
+  const row = e.closest("#scenes tr"), file = e.closest("#files tr");
+  const text = e.tagName === "BUTTON" ? e.textContent :
+    {file: "Archivo", volume: "Volumen general", kbps: "Calidad",
+     fileMono: "Almacenar en mono"}[e.id] || e.ariaLabel || "Audio";
+  return (row ? "escena " + row.cells[0].textContent + ", " : "") +
+    (file ? "«" + file.cells[0].textContent + "», " : "") +
+    text.replace(/ (de )?la escena \d+$/, "").replace(/^Escena \d+ /, "");
+}
+addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (b) note("botón: " + nameOf(b));
+}, true);
+addEventListener("change", e => {
+  const t = e.target;
+  note("cambio: " + nameOf(t) + " = " + (t.type === "checkbox" ?
+    (t.checked ? "sí" : "no") : t.type === "file" ?
+    [...t.files].map(f => f.name).join(", ") : t.tagName === "SELECT" ?
+    t.selectedOptions[0].textContent : t.value));
+}, true);
+function sure(text) {
+  const yes = confirm(text);
+  note((yes ? "aceptado: " : "cancelado: ") + text.split("?")[0] + "?");
+  return yes;
+}
+function say(text, error = false) {
+  if (!text.startsWith("Cargando"))         // not the percentages
+    note((error ? "mensaje de error: " : "mensaje: ") + text);
+  $("message").textContent = text;
+  $("message").className = error ? "error" : "";
+}
+async function run(work) {          // one action at a time, errors shown
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll("button").forEach(b => b.disabled = true);
+  try { await work(); }
+  catch (e) {
+    say(e instanceof TypeError ? "El programa se ha cerrado" : e.message,
+        true);
+  }
+  busy = false;
+  document.querySelectorAll("button").forEach(b => b.disabled = false);
+}
+function make(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+function touched() { dirty = true; $("save").className = "dirty"; }
+const time = s => Math.floor(s / 60) + ":" +
+  String(Math.round(s % 60)).padStart(2, "0");
+const size = n => (n / 1024).toFixed(0) + " KB";
+
+function drawPatch() {
+  const now = info.state.patch, away = dirty && now !== slot;
+  $("patch").textContent = slot === null ? "Patch de fábrica" :
+    (slot + 1) + ". " + patch.name;
+  $("factory").hidden = slot !== null;
+  $("editor").hidden = slot === null;
+  $("away").hidden = !away;
+  if (away)
+    $("awayText").textContent = "En la pedalera has cambiado de patch y aquí " +
+      "quedan cambios sin guardar de «" + patch.name + "» (patch " +
+      (slot + 1) + ").";
+}
+function drawFiles() {
+  $("files").replaceChildren(...info.files.map(f => make("tr", {},
+    make("td", {textContent: f.name + (f.lost ?
+      " (se borró al actualizar el firmware: súbelo otra vez)" : "")}),
+    make("td", {textContent: time(f.seconds)}),
+    make("td", {textContent: f.channels === 2 ? "Estéreo" : "Mono"}),
+    make("td", {textContent: size(f.size)}),
+    make("td", {}, make("button", {textContent: "Borrar", onclick: () =>
+      sure("¿Borrar «" + f.name + "» de la pedalera?") && run(async () => {
+        info = await ask("/delete", {id: f.id});
+        draw();
+        say("Audio borrado");
+      })})))));
+  $("space").value = info.used / info.total;
+  $("spaceText").textContent = size(info.used) + " de " + size(info.total) +
+    " ocupados";
+}
+function drawScenes() {
+  if (slot === null) return;
+  $("volume").value = patch.volume;
+  $("volumeText").textContent = patch.volume;
+  const here = info.state.patch === slot;
+  $("scenes").replaceChildren(...patch.scenes.map((s, i) => {
+    const row = make("tr", {className: (s.used ? "" : "off") +
+      (here && info.state.scene === i + 1 ? " now" : "")});
+    const file = make("select", {onchange: e => {
+      s.file = e.target.value === "" ? null : +e.target.value; touched(); }},
+      make("option", {value: "", textContent: "(sin audio)"}),
+      ...info.files.map(f => make("option",
+        {value: f.id, textContent: f.name})));
+    file.value = s.file ?? "";
+    const times = make("select", {ariaLabel: "Veces que suena",
+      title: "Veces que suena el audio antes de quedar solo la guitarra",
+      onchange: e => { s.times = +e.target.value; touched(); }},
+      ...Array.from({length: 33}, (_, n) => make("option",
+        {value: n, textContent: n || "0 (no suena)"})));
+    times.value = s.times;
+    const text = make("output", {textContent: s.volume});
+    const changes = [];
+    if (s.own) changes.push("encendidos: " +
+                            (s.modules.join(" ") || "ninguno"));
+    if (s.effects) changes.push(s.effects + " efectos distintos");
+    if (s.parameters) changes.push(s.parameters + " parámetros distintos");
+    row.append(
+      make("td", {textContent: i + 1}),
+      make("td", {}, make("input", {type: "checkbox", checked: s.used,
+        ariaLabel: "Usar la escena " + (i + 1), onchange: e => {
+          s.used = e.target.checked; touched(); drawScenes(); }})),
+      make("td", {}, file),
+      make("td", {}, times),
+      make("td", {}, make("input", {type: "checkbox", checked: s.mono,
+        ariaLabel: "Escena " + (i + 1) + " en mono", onchange: e => {
+          s.mono = e.target.checked; touched(); }})),
+      make("td", {}, make("input", {type: "range", min: 0, max: 100, step: 2,
+        value: s.volume, ariaLabel: "Volumen de la escena " + (i + 1),
+        oninput: e => { s.volume = +e.target.value;
+          text.textContent = s.volume; touched(); }}), " ", text),
+      make("td", {textContent: changes.join(", ") || "igual que el patch",
+                  className: "small"}),
+      make("td", {}, here && patch.exists && s.used ? make("button",
+        {textContent: "Probar", onclick: () => run(async () => {
+          if (dirty) throw new Error("Guarda primero los cambios");
+          info.state = await ask("/state");
+          if (info.state.patch !== slot)
+            throw new Error("La pedalera ya está en otro patch");
+          info.state = await ask("/scene", {scene: i + 1});
+          drawScenes();
+        })}) : "", " ", patch.exists && s.used ? make("button",
+        {textContent: "Copiar de la 0",
+         title: "Copia a esta escena los efectos guardados en la escena 0",
+         onclick: () => run(async () => {
+          if (dirty) throw new Error("Guarda primero los cambios");
+          if (!sure("¿Reemplazar los efectos de la escena " + (i + 1) +
+            " por los de la escena 0? Se copia lo último que guardaste con " +
+            "SAVE en la 0. El audio y el volumen no cambian.")) return;
+          patch = await ask("/copy", {slot, scene: i + 1});
+          info.state = await ask("/state");
+          drawScenes();
+          say("La escena " + (i + 1) + " tiene los efectos de la escena 0");
+        })}) : ""));
+    return row;
+  }));
+}
+function draw() { drawPatch(); drawFiles(); drawScenes(); }
+function clean() { dirty = false; $("save").className = ""; }
+async function goToLoaded() {
+  const now = info.state.patch, mine = now < info.patches;
+  patch = mine ? await ask("/patch", {slot: now}) : null;
+  slot = mine ? now : null;
+  clean();
+}
+async function start() {
+  info = await ask("/overview");
+  await goToLoaded();
+  draw();
+}
+async function save() {
+  patch = await ask("/save", {slot}, JSON.stringify(patch));
+  clean();
+}
+$("keep").onclick = () => run(async () => {
+  const name = patch.name;
+  await save();
+  info.state = await ask("/state");
+  await goToLoaded();
+  draw();
+  say("Guardados los cambios de «" + name + "»");
+});
+$("drop").onclick = () => run(async () => {
+  info.state = await ask("/state");
+  await goToLoaded();
+  draw();
+  say("Cambios descartados");
+});
+$("volume").oninput = e => { patch.volume = +e.target.value;
+  $("volumeText").textContent = patch.volume; touched(); };
+$("save").onclick = () => run(async () => {
+  await save();
+  info.state = await ask("/state");
+  draw();
+  say("Guardado en la pedalera");
+});
+$("remove").onclick = () =>
+  sure("¿Quitar todas las escenas de este patch? Los efectos del patch " +
+          "y los audios no se borran.") && run(async () => {
+    patch = await ask("/save", {slot}, "null");
+    clean();
+    draw();
+    say("El patch ya no tiene escenas");
+  });
+$("add").onclick = () => run(async () => {
+  const files = [...$("file").files], notes = [];
+  if (!files.length) throw new Error("Elige antes un archivo de audio");
+  for (const f of files) {
+    say("Convirtiendo " + f.name + "…");
+    const timer = setInterval(async () => {
+      const p = (await ask("/progress")).progress;
+      if (p !== null) say("Cargando " + f.name + ": " +
+                          Math.round(100 * p) + " %");
+    }, 400);
+    try {
+      const r = await ask("/add", {name: f.name.replace(/\.[^.]*$/, ""),
+        mono: $("fileMono").checked ? 1 : 0, kbps: $("kbps").value}, f);
+      if (r.almost_mono) notes.push("«" + f.name + "» es casi mono: puedes " +
+        "ahorrar espacio almacenándolo en mono");
+    } finally { clearInterval(timer); }
+    info = await ask("/overview");
+    draw();
+  }
+  $("file").value = "";
+  say(["Cargado", ...notes].join(". "));
+});
+// Follows what is done on the pedal and in the editor.
+async function follow() {
+  if (busy || document.hidden || !info) return;
+  const was = slot;
+  let now, fresh = null, other = false;
+  try {
+    now = was === null ? {state: await ask("/state")} :
+      await ask("/watch", {slot: was});
+    const loaded = now.state.patch < info.patches ? now.state.patch : null;
+    other = loaded !== was;
+    if (other && !dirty && loaded !== null)
+      fresh = await ask("/patch", {slot: loaded});
+    else if (!other && was !== null && now.mark !== patch.mark)
+      fresh = await ask("/patch", {slot: was});
+    if (busy || slot !== was) return;
+    if (other && !dirty) {
+      slot = loaded;
+      patch = fresh;
+      info.state = now.state;
+      draw();
+      return;
+    }
+  } catch { return; }               // the next action will show the error
+  const moved = now.state.patch !== info.state.patch ||
+    now.state.scene !== info.state.scene;
+  info.state = now.state;
+  if (fresh && dirty) {             // keeps what is not saved on the page
+    patch.mark = fresh.mark;
+    patch.name = fresh.name;
+    fresh.scenes.forEach((s, i) => {
+      for (const k of ["own", "modules", "parameters", "effects"])
+        patch.scenes[i][k] = s[k];
+    });
+  } else if (fresh) patch = fresh;
+  if (moved || fresh) { drawPatch(); drawScenes(); }
+}
+(async () => {
+  while (true) {
+    await new Promise(r => setTimeout(r, 1500));
+    await follow();
+  }
+})();
+addEventListener("beforeunload", e => { if (dirty) e.preventDefault(); });
+run(async () => { await start(); say("Listo"); });
+</script>
+</body>
+</html>

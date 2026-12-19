@@ -61,6 +61,7 @@ the application firmware that is installed.
 | Editor under Wine (Linux) | Freezes (23 %, 47 %). |
 | Windows 11 VM (libvirt) with SPICE USB redirection | Does not work: the host resets the device. |
 | Real Windows PC | **Works** (loaded the `exp4` patch). |
+| `tools/flash.py` (Linux) | **Works** (installed version 6 of the scene mode; `update-protocol.md`). |
 
 Under Wine, `dmesg` shows `seq_midi: MIDI output buffer overrun` (mitigated
 with `/sys/module/snd_seq_midi/parameters/output_buffer_size=1048576`, not

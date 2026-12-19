@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 19
+#define VERSION 21
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -455,6 +455,84 @@ void scenes_usb(const uint32_t *frame, uint32_t code)
     usb_send();
 }
 
+/* --- A fault of the processor ---
+ * The firmware stays for ever in an empty loop, which also stops the USB.
+ * Instead, this one attends the USB itself and sends op 13, a part every
+ * 50 ms. It does not go back nor touch the flash.
+ *   0: pc, lr, xpsr, r0-r3, r12, the fault (3-6)
+ *   1: CFSR, HFSR, MMFAR, BFAR, sp, return code, tick, the code at pc (2)
+ *   2: return addresses found in the stack
+ *   3: r4-r11, and scene | enabled << 8 | stale << 9 | telling << 16 */
+uint8_t fault_stack[8192] __attribute__((section(".big"), aligned(8)));
+static uint32_t scene_state(void);
+
+static int readable(uint32_t a, uint32_t n)
+{
+    return !(a & 3) && ((a >= 0x20000000u && a + n <= 0x20020000u) ||
+                        (a >= 0x80000000u && a + n <= 0x82000000u));
+}
+
+__attribute__((noreturn))
+void scenes_fault(const uint32_t *frame, uint32_t code, const uint32_t *high)
+{
+    static uint32_t v[4][10];
+    static uint8_t out[48];
+    uint32_t last, n = 1, sp = (uint32_t)frame, kind;
+
+    __asm__ volatile("mrs %0, ipsr" : "=r"(kind));
+    for (uint32_t i = 0; i < 4; i++)
+        v[i][0] = i;
+    if (readable(sp, 32)) {
+        uint32_t pc = frame[6] & ~3u;
+        v[0][1] = frame[6];
+        v[0][2] = frame[5];
+        v[0][3] = frame[7];
+        for (uint32_t i = 0; i < 5; i++)
+            v[0][4 + i] = frame[i];
+        if (pc < 0x7fff8u || readable(pc, 8)) {
+            v[1][8] = REG(pc);
+            v[1][9] = REG(pc + 4);
+        }
+        for (uint32_t s = sp + 32; n < 10 && s < sp + 2048 && readable(s, 4);
+             s += 4) {
+            uint32_t x = REG(s);
+            if (x & 1 && ((x > 0x400 && x < 0x50000) ||
+                          (x > 0x80370000u && x < 0x80390000u)))
+                v[2][n++] = x;
+        }
+    }
+    v[0][9] = kind;
+    v[1][1] = REG(0xe000ed28);
+    v[1][2] = REG(0xe000ed2c);
+    v[1][3] = REG(0xe000ed34);
+    v[1][4] = REG(0xe000ed38);
+    v[1][5] = sp;
+    v[1][6] = code;
+    v[1][7] = TICK;
+    for (uint32_t i = 0; i < 8; i++)
+        v[3][1 + i] = high[i];
+    v[3][9] = scene_state();
+    DWT_ON();
+    last = CYCLES;
+    for (uint32_t part = 0;;) {
+        uint32_t pending = REG(0xe000e20c) & 3u << 16;  /* 112 and 113 */
+        if (pending) {
+            REG(0xe000e28c) = pending;
+            if (pending & 1u << 16)
+                FN(0x000306b8, void, void)();
+            if (pending & 1u << 17)
+                FN(0x000306ac, void, void)();
+        }
+        usb_send();             /* each part takes two transfers */
+        if (CYCLES - last < 50 * 600000u)
+            continue;
+        last = CYCLES;
+        send_sysex(0x7e53430du, out, pack7(out, (const uint8_t *)v[part],
+                                           sizeof v[part]));
+        part = (part + 1) % 4;
+    }
+}
+
 /* Stores the last failure, when the flash works again. */
 static void store_fault(void)
 {
@@ -889,6 +967,12 @@ static void tell_editor(void)
         /* The editor has the others right: they come with the patch. */
     }
     telling = telling > MODULES ? 0 : telling + 1;
+}
+
+static uint32_t scene_state(void)
+{
+    return scene | (uint32_t)enabled << 8 | (uint32_t)stale << 9 |
+        telling << 16;
 }
 
 static void go_to(uint32_t s)

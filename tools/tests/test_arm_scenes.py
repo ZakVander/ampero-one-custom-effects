@@ -97,7 +97,7 @@ class Install(unittest.TestCase):
         allowed = {0x0E}
         for addr, n in ((sc.CODE, os.path.getsize(sc.BINARY)),
                         *((j, 8) for j in sc.JUMPS),
-                        (sc.TITLE[0], 2), (sc.TITLE_WIDTH[0], 2),
+                        *((a, 2) for a, _, _ in sc.TITLE),
                         *((a, 4) for a, _ in sc.HOOKS + sc.NAME_CALLS
                           + sc.VECTORS)):
             o = an.file_offset(self.fw, addr)
@@ -1234,6 +1234,61 @@ class Emulated(unittest.TestCase):
                                             1, 2, 3, 4, 5))
             self.assertEqual(notes[1][1], top)
             self.assertEqual(notes[2][1:3], (0x4AC3D, 0x20001))
+
+    def test_a_fault_of_the_processor_is_told(self):
+        p = self.scenes
+        before = p.snapshot()
+        self.addCleanup(p.power_on, before)
+        self.addCleanup(p.stubs.pop, 0x306B8)
+        self.addCleanup(p.stubs.pop, 0x306AC)
+        attended = []
+        p.stub(0x306B8, lambda *_: (attended.append(112), 0)[1])
+        p.stub(0x306AC, lambda *_: (attended.append(113), 0)[1])
+        uc = p.uc
+        head = HEADER + b"\x12" + scene_probe.SCENES + b"\x0d"
+        for sp, good in ((emu.STACK - 0x200, True), (0x30, False)):
+            p.power_on(before)
+            uc.mem_write(emu.USB + 4, struct.pack("<H", 1))
+            if good:
+                uc.mem_write(sp, struct.pack("<10I", 1, 2, 3, 4, 5, 0x6789,
+                                             0x2AEEC, 0x01000000, 8, 0x4AC3D))
+            uc.mem_write(0xE000E20C, struct.pack("<I", 3 << 16))
+            uc.mem_write(0xE000ED28, struct.pack("<I", 0x8200))
+            attended.clear()
+            p.packets, p.error, notes = b"", None, {}
+            collect = p.stubs.pop(0x2C0FC)
+            for r, v in zip(emu.SAVED, range(0x40, 0x48)):
+                uc.reg_write(r, v)
+            uc.reg_write(emu.UC_ARM_REG_SP, sp)
+            uc.reg_write(emu.UC_ARM_REG_LR, 0xFFFFFFF9)
+            try:
+                uc.emu_start(p.u32(4 * 3), emu.RETURN, count=400_000)
+            finally:
+                p.stubs[0x2C0FC] = collect
+            self.assertIsNone(p.error)
+            out = b""
+            for i in range(0, len(p.packets), 4):
+                n = {5: 1, 6: 2}.get(p.packets[i] & 15, 3)
+                out += p.packets[i + 1:i + 1 + n]
+            for m in out.split(b"\xf7")[:-1]:
+                self.assertTrue(m.startswith(head))
+                v = struct.unpack("<10I", scene_probe.unpack7(m[len(head):]))
+                notes[v[0]] = v[1:]
+            self.assertEqual(set(notes), {0, 1, 2, 3})
+            queue = (p.u16(emu.USB + 6) - p.u16(emu.USB + 8)) % 0x2400
+            self.assertLess(queue, 200)                 # none pile up
+            self.assertEqual(notes[1][0], 0x8200)
+            self.assertEqual(notes[1][4:6], (sp, 0xFFFFFFF9))
+            self.assertEqual(notes[3][:8], tuple(range(0x40, 0x48)))
+            self.assertEqual(set(attended), {112, 113})
+            self.assertEqual(p.u32(0xE000E28C), 3 << 16)
+            if good:
+                self.assertEqual(notes[0][:8], (0x2AEEC, 0x6789, 0x01000000,
+                                                1, 2, 3, 4, 5))
+                self.assertEqual(notes[1][7], p.u32(0x2AEEC))
+                self.assertEqual(notes[2][0], 0x4AC3D)
+            else:
+                self.assertEqual(notes[0][:3], (0, 0, 0))
 
     def test_reads_the_memory(self):
         with open(sc.BINARY, "rb") as f:

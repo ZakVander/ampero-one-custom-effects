@@ -1,6 +1,7 @@
 """The scene program for the PC (tools/scenes.py, tools/scene_store.py),
 with a pedal made of a byte array."""
 
+import contextlib
 import http.client
 import json
 import os
@@ -260,6 +261,49 @@ class Page(unittest.TestCase):
         self.assertEqual(got.scenes[1], st.Scene(True, 2, True, 44))
         self.assertEqual(self.ask("POST", "/copy?slot=4&scene=2")[0], 400)
         self.assertEqual(self.ask("POST", "/copy?slot=3&scene=0")[0], 400)
+
+    def test_all_is_written_in_the_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            journal = scenes.Journal(d)
+            self.server.RequestHandlerClass = scenes.handler(
+                self.app, "key", journal)
+            patch = json.loads(self.ask("POST", "/patch?slot=3")[1])
+            patch["scenes"][1].update(used=True, mono=True, volume=30)
+            self.ask("POST", "/log", "botón: Guardar\nen".encode())
+            self.ask("POST", "/log", b"foreign", token="other")
+            self.ask("POST", "/save?slot=3", json.dumps(patch))
+            for _ in range(3):
+                self.ask("POST", "/watch?slot=3")       # nothing new: once
+                self.ask("POST", "/copy?slot=4&scene=2")
+            self.app.link.state = lambda: dict(
+                scene=2, enabled=True, playing=True, patch=3, general=70,
+                volume=30)
+            self.ask("POST", "/watch?slot=3")
+            self.ask("POST", "/save?slot=x", "{")
+            with open(journal.path, encoding="utf-8") as f:
+                lines = [x[14:].rstrip("\n") for x in f]
+        text = "\n".join(lines)
+        self.assertEqual(lines[0], "página    botón: Guardar en")
+        self.assertIn("acción    empieza: guardar el patch 4: volumen general "
+                      "70; escena 2: sin audio, volumen 30, mono", lines)
+        self.assertRegex(text, r"acción    hecho en [\d.]+ s: guardar el "
+                               "patch 4\n")
+        self.assertIn("pedalera  patch 4, escena 0, con escenas sí, audio "
+                      "sonando no, volumen general 70, volumen de la escena "
+                      "0", lines)
+        self.assertIn("pedalera  escena 2, audio sonando sí, volumen de la "
+                      "escena 30", lines)
+        self.assertIn("ERROR     copiar la escena 0 a la 2 del patch 5: ",
+                      text)
+        self.assertNotIn("foreign", text)
+
+    def test_without_a_place_for_the_log(self):
+        with tempfile.NamedTemporaryFile() as f:
+            journal = scenes.Journal(f.name)            # not a folder
+            with open(os.devnull, "w") as null, \
+                    contextlib.redirect_stderr(null):
+                journal.write("página", "x")
+            journal.write("página", "x")
 
     def test_errors_are_explained(self):
         for path, body in (("/save?slot=3", "{}"), ("/delete?id=5", None),

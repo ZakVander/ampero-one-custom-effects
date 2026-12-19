@@ -90,13 +90,47 @@ const $ = id => document.getElementById(id);
 let info = null, patch = null, slot = null, dirty = false, busy = false;
 
 async function ask(path, query = {}, body = null) {
+  await notes;                      // the click is written before its action
   const r = await fetch(path + "?" + new URLSearchParams(query),
     {method: "POST", headers: {"X-Token": token}, body});
   const data = await r.json();
   if (!r.ok) throw new Error(data.error);
   return data;
 }
+// All that is done is written in a text file (scenes.py, Journal), in order.
+let notes = Promise.resolve();
+function note(text) {
+  notes = notes.then(() => fetch("/log", {method: "POST", keepalive: true,
+    headers: {"X-Token": token}, body: text})).catch(() => {});
+}
+function nameOf(e) {
+  const row = e.closest("#scenes tr"), file = e.closest("#files tr");
+  const text = e.tagName === "BUTTON" ? e.textContent :
+    {file: "Archivo", volume: "Volumen general", kbps: "Calidad",
+     fileMono: "Almacenar en mono"}[e.id] || e.ariaLabel || "Audio";
+  return (row ? "escena " + row.cells[0].textContent + ", " : "") +
+    (file ? "«" + file.cells[0].textContent + "», " : "") +
+    text.replace(/ (de )?la escena \d+$/, "").replace(/^Escena \d+ /, "");
+}
+addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (b) note("botón: " + nameOf(b));
+}, true);
+addEventListener("change", e => {
+  const t = e.target;
+  note("cambio: " + nameOf(t) + " = " + (t.type === "checkbox" ?
+    (t.checked ? "sí" : "no") : t.type === "file" ?
+    [...t.files].map(f => f.name).join(", ") : t.tagName === "SELECT" ?
+    t.selectedOptions[0].textContent : t.value));
+}, true);
+function sure(text) {
+  const yes = confirm(text);
+  note((yes ? "aceptado: " : "cancelado: ") + text.split("?")[0] + "?");
+  return yes;
+}
 function say(text, error = false) {
+  if (!text.startsWith("Cargando"))         // not the percentages
+    note((error ? "mensaje de error: " : "mensaje: ") + text);
   $("message").textContent = text;
   $("message").className = error ? "error" : "";
 }
@@ -142,7 +176,7 @@ function drawFiles() {
     make("td", {textContent: f.channels === 2 ? "Estéreo" : "Mono"}),
     make("td", {textContent: size(f.size)}),
     make("td", {}, make("button", {textContent: "Borrar", onclick: () =>
-      confirm("¿Borrar «" + f.name + "» de la pedalera?") && run(async () => {
+      sure("¿Borrar «" + f.name + "» de la pedalera?") && run(async () => {
         info = await ask("/delete", {id: f.id});
         draw();
         say("Audio borrado");
@@ -199,7 +233,7 @@ function drawScenes() {
          title: "Copia a esta escena los efectos guardados en la escena 0",
          onclick: () => run(async () => {
           if (dirty) throw new Error("Guarda primero los cambios");
-          if (!confirm("¿Reemplazar los efectos de la escena " + (i + 1) +
+          if (!sure("¿Reemplazar los efectos de la escena " + (i + 1) +
             " por los de la escena 0? Se copia lo último que guardaste con " +
             "SAVE en la 0. El audio y el volumen no cambian.")) return;
           patch = await ask("/copy", {slot, scene: i + 1});
@@ -250,7 +284,7 @@ $("save").onclick = () => run(async () => {
   say("Guardado en la pedalera");
 });
 $("remove").onclick = () =>
-  confirm("¿Quitar todas las escenas de este patch? Los efectos del patch " +
+  sure("¿Quitar todas las escenas de este patch? Los efectos del patch " +
           "y los audios no se borran.") && run(async () => {
     patch = await ask("/save", {slot}, "null");
     clean();

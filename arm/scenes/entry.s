@@ -6,7 +6,7 @@
     .thumb
     .section .entry, "ax"
 
-    .word 0x354e4353            @ "SCN5"
+    .word 0x364e4353            @ "SCN6"
     .word on_button + 1
     .word on_patch + 1
     .word on_sysex + 1
@@ -19,6 +19,10 @@
     .word on_usb1 + 1           @ instead of the interrupts 112 and 113
     .word on_usb2 + 1
     .word scenes_save_screen + 1 @ instead of FUN_00044a04(message)
+    .word on_fault + 1          @ instead of the empty loops of the faults
+    .word on_fault + 1
+    .word on_fault + 1
+    .word on_fault + 1
 
     .macro ask function         @ returns to the caller if it gives 1
     push {r0, r1, r2, lr}
@@ -60,6 +64,15 @@ on_usb1:
     usb 0x000306b8
 on_usb2:
     usb 0x000306ac
+
+on_fault:                       @ processor faults: does not return
+    mov r0, sp                  @ what the processor has stacked
+    mov r1, lr
+    ldr r2, =fault_stack + 8192 - 32
+    stmia r2, {r4-r11}
+    mov sp, r2
+    b scenes_fault
+    .ltorg
 
 on_audio:                       @ FUN_00034e78(out, samples), interrupt
     ask scenes_audio

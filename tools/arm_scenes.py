@@ -53,7 +53,7 @@ SOUNDS_HEADER = struct.pack("<3I", 6, 52, 882052)
 CODE = 0x80370000
 CODE_MAX = 0x20000
 END = SOUNDS + struct.unpack("<3I", SOUNDS_HEADER)[2]
-MAGIC = b"SCN5"
+MAGIC = b"SCN6"
 OPUS_VERSION = "1.6.1"
 
 JUMPS = (0x96C8, 0x96D0, 0x96D8, 0x9688, 0x9690, 0x9698, 0xB330, 0xB338,
@@ -71,13 +71,19 @@ HOOKS = ((0x9344, bytes.fromhex("70b53d4c")),
          (0x3094C, bytes.fromhex("10b5044c")),
          (0xF8E4, bytes.fromhex("2de9f05f")))
 # Words with the address of a function, changed to the last entries: two
-# interrupts of the USB, and what handles the SAVE screen.
+# interrupts of the USB, what handles the SAVE screen, and the faults of
+# the processor (an empty loop each).
 VECTORS = ((4 * (16 + 112), 0x306B9), (4 * (16 + 113), 0x306AD),
-           (0x28CB0, 0x44A05))
-# x and width of the title of that screen: from 140 to 380 pixels, centred.
-TITLE = (0x800010B4 + 28 * 38 + 10, struct.pack("<h", 360),
-         struct.pack("<h", 240))
-TITLE_WIDTH = (TITLE[0] + 4, struct.pack("<h", 140), struct.pack("<h", 380))
+           (0x28CB0, 0x44A05),
+           *((4 * n, 0x5CB + 2 * n) for n in (3, 4, 5, 6)))
+# Title of that screen: x, width and alignment. "SAVE" was centred in 360 to
+# 500; it stays in its place, 401, and a longer text now grows to the right,
+# between the symbol (317 to 347) and the OK button (633).
+TITLE = ((0x800010B4 + 28 * 38 + 10, struct.pack("<h", 360),
+          struct.pack("<h", 401)),
+         (0x800010B4 + 28 * 38 + 14, struct.pack("<h", 140),
+          struct.pack("<h", 228)),
+         (0x44C74, bytes.fromhex("0e21"), bytes.fromhex("0c21")))
 # Calls to FUN_00015ec8, the name of a patch, changed to the last entry.
 NAME_CALLS = ((0x22500, bytes.fromhex("f3f7e2fc")),
               (0x2254E, bytes.fromhex("f3f7bbfc")),
@@ -176,7 +182,7 @@ def install(fw, binary=None):
         an._expect(fw, addr, data, "literal of a detoured function")
     for addr, old in VECTORS:
         an._expect(fw, addr, struct.pack("<I", old), "address of a function")
-    for addr, old, _ in (TITLE, TITLE_WIDTH):
+    for addr, old, _ in TITLE:
         an._expect(fw, addr, old, "title of the SAVE screen")
     for addr in JUMPS_AT:
         an._expect(fw, addr, JUMPS_TEXT, "assertion message")
@@ -194,7 +200,7 @@ def install(fw, binary=None):
         put(addr, ap._thumb_b_w(addr, jump))
     for entry, (addr, _) in zip(entries[len(JUMPS):], VECTORS):
         put(addr, struct.pack("<I", entry))
-    for addr, _, new in (TITLE, TITLE_WIDTH):
+    for addr, _, new in TITLE:
         put(addr, new)
     for addr, _ in NAME_CALLS:
         put(addr, _thumb_bl(addr, JUMPS[-1]))

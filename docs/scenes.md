@@ -684,6 +684,45 @@ and importing do not ask: they do not go through this screen.
 
 The screen is handled by `FUN_00044a04`, whose address is the word
 `0x28CB0`; the widgets are in the table at `0x800010B4` (28 bytes each). The
-title, `0x831`, goes from 140 to 380 pixels wide; the question takes 215
-with its font. Tested with the real function and simulated windows: how it
-looks has to be seen on the pedal.
+title is `0x831`. Tested with the real function and simulated windows.
+
+On the pedal (2026-12-18): the question appears, and saving both ways does
+what it should. But "ERASE" was drawn over the save symbol.
+
+## Version 20: the question beside the symbol (2026-12-18, not yet tested)
+
+The symbol is part of the background (`0x800FDADC`, 30 x 30, at 317, 25), and
+version 19 widened the title over it. "SAVE" now stays where it was (x 401),
+aligned to the left, and the question grows to the right up to 616; the OK
+button starts at 633.
+
+On the pedal: "SAVE" and the question look right.
+
+**Hang with version 20** (20:57): patch 4, scenes 1-3 copied from 0, and the
+editor had just put Liquid C in FX3 in scene 0. Normal screen, the guitar
+sounded, no buttons. This time **the USB was also stopped**: no byte in or
+out (Linux counters), and no notice of op 12. The page was open but not in
+use. Patch 4 and its scenes were right after the restart (dump
+`after-hang-v20`). The effect changes of FX1, FX2 and FX3 through the
+editor's message give no bad access in the emulator, which does not have the
+DSP nor the real flash. It was not an assertion: those have their own screen.
+
+## Version 21: faults are told by USB (2026-12-18)
+
+The handlers of the processor faults (vectors 3-6) are empty loops with the
+highest priority: they stop everything, USB included, as in that hang. Not
+proven that it was one. Now they keep the USB alive and send op 13 with the
+instruction, registers, kind of fault, stack and state of the scenes. It
+fixes nothing. If it hangs and neither op 12 nor 13 arrive, it is not a fault
+but an interrupt that does not end, or interrupts turned off.
+
+On the pedal (21:18-21:34, everything recorded): the same steps in patch 5,
+with Liquid C in FX3, SAVE, rounds with CTRL, audios and the nine modules on:
+no hang, no notice and no damaged message. The hang is intermittent and its
+cause is still not known. All the effects of FX3 (module 6) also pass in the
+emulator; the ones tried before were FX1, FX2 and AMP, not FX3. The editor
+numbers the effects in groups: in FX3, from 22 on they are sent as 64 on.
+
+`scenes.py gui` writes all that is done in `work/scenes-log/DATE.txt`: clicks
+and changes on the page, each order before and after doing it, errors, and
+the changes of patch and scene of the pedal while the page is visible.

@@ -9,6 +9,7 @@ Usage:
   scenes.py backup DIR       copies all the scene data to DIR
 
 The Ampero Editor can be open at the same time.
+gui writes all that is done in work/scenes-log/DATE.txt.
 Needs ffmpeg with libopus to convert the files.
 """
 
@@ -19,6 +20,7 @@ import secrets
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import webbrowser
 import zlib
@@ -28,9 +30,11 @@ import alsa_midi
 import scene_probe
 import scene_store as st
 
-VERSION = 19                     # arm/scenes/scenes.c
+VERSION = 21                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "scenes.html")
+LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work",
+                    "scenes-log")
 USER_PATCHES, RECORD = 0x778000, 0x22C
 # Bytes per upload message. The pedal takes 256 bytes per USB packet, 192 of
 # MIDI: messages from 208 bytes on arrive damaged. This makes 144.
@@ -153,6 +157,64 @@ class Link(scene_probe.Link):
         return [int.from_bytes(r[i:i + 4], "little") for i in (0, 4, 8, 12)]
 
 
+class Journal:
+    """Text file with all that is done, one per day. An action is written
+    before doing it and again when it ends: if the pedal hangs, the last line
+    tells what was being done."""
+
+    def __init__(self, folder):
+        self.folder, self.lock = folder, threading.Lock()
+        self.state = self.error = None
+
+    @property
+    def path(self):
+        return os.path.join(self.folder, time.strftime("%Y-%m-%d") + ".txt")
+
+    def write(self, who, text):
+        now = time.time()
+        text = "".join(c if c.isprintable() else " " for c in text)
+        line = (f"{time.strftime('%H:%M:%S', time.localtime(now))}."
+                f"{int(now * 1000) % 1000:03d}  {who:<8}  {text}\n")
+        with self.lock:
+            if self.folder is None:
+                return
+            try:
+                os.makedirs(self.folder, exist_ok=True)
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(line)
+            except OSError as e:            # the page goes on without it
+                print(f"warning: no log: {e}", file=sys.stderr)
+                self.folder = None
+
+    def pedal(self, state):
+        """What has changed on the pedal since the last time."""
+        old, self.state = self.state, state
+        if self.error:
+            self.write("pedalera", "vuelve a responder")
+            self.error = None
+        names = dict(patch="patch", scene="escena", enabled="con escenas",
+                     playing="audio sonando", general="volumen general",
+                     volume="volumen de la escena")
+
+        def show(k):
+            v = state[k]
+            if isinstance(v, bool):
+                return f"{names[k]} {'sí' if v else 'no'}"
+            return f"{names[k]} {v + 1 if k == 'patch' else v}"
+
+        changes = [show(k) for k in names
+                   if old is None or old[k] != state[k]]
+        if changes:
+            self.write("pedalera", ", ".join(changes))
+
+    def failed(self, action, path, error):
+        """The page reads all the time: the same error, only once."""
+        if action or error != self.error:
+            self.write("ERROR", f"{action or 'leer ' + path}: {error}")
+        if not action:
+            self.error = error
+
+
 class App:
     """What the page asks for. One request at a time."""
 
@@ -215,7 +277,42 @@ class App:
                     almost_mono=audio.channels == 2 and audio.side < -15)
 
 
-def handler(app, token):
+def describe(app, path, q, body):
+    """The actions, in words; None for what the page only reads."""
+    def audio(i):
+        files = app.store.files
+        f = files[int(i)] if 0 <= int(i) < len(files) else None
+        return f"«{f.name}»" if f else f"audio {i}"
+
+    try:
+        patch = f"patch {int(q['slot']) + 1}" if "slot" in q else ""
+        if path == "/save":
+            data = json.loads(body)
+            if data is None:
+                return f"quitar las escenas del {patch}"
+            return f"guardar el {patch}: volumen general {data['volume']}" + \
+                "".join(f"; escena {i + 1}: " + (
+                    "sin audio" if s["file"] is None else audio(s["file"])) +
+                    f", volumen {s['volume']}" + ", mono" * bool(s["mono"])
+                    for i, s in enumerate(data["scenes"]) if s["used"])
+        if path == "/copy":
+            return f"copiar la escena 0 a la {q['scene']} del {patch}"
+        if path == "/scene":
+            return f"ir a la escena {q['scene']}"
+        if path == "/delete":
+            return f"borrar {audio(q['id'])}"
+        if path == "/add":
+            return (f"convertir y cargar «{q['name']}», {len(body)} bytes, "
+                    f"{'en mono' if q.get('mono') == '1' else 'como está'}"
+                    f", calidad {q.get('kbps') or 'normal'}")
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return f"petición incorrecta {path}"
+    return None
+
+
+def handler(app, token, journal=None):
+    journal = journal or Journal(None)
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -253,14 +350,32 @@ def handler(app, token):
             body = self.rfile.read(size)
             if url.path == "/progress":
                 return self.reply(200, {"progress": app.progress})
+            if url.path == "/log":          # clicks and messages of the page
+                journal.write("página", body[:2000].decode("utf-8",
+                                                           "replace"))
+                return self.reply(200, {})
+            what = start = None
             try:
                 with app.lock:
-                    self.reply(200, self.run(url.path, q, body))
+                    what, start = describe(app, url.path, q, body), time.time()
+                    if what:
+                        journal.write("acción", f"empieza: {what}")
+                    result = self.run(url.path, q, body)
+                    if what:
+                        journal.write(
+                            "acción", f"hecho en {time.time() - start:.1f} s: "
+                            + what.split(":")[0])
+                    state = result.get("state", result)
+                    if "enabled" in state:
+                        journal.pedal(state)
+                self.reply(200, result)
             except ConnectionError:         # the page has been closed
                 self.close_connection = True
             except (st.StoreError, OSError) as e:
+                journal.failed(what, url.path, str(e))
                 self.reply(400, {"error": str(e)})
             except (KeyError, ValueError, TypeError) as e:
+                journal.failed(what, url.path, repr(e))
                 self.reply(400, {"error": f"Petición incorrecta: {e}"})
 
         def run(self, path, q, body):
@@ -295,10 +410,14 @@ def handler(app, token):
 
 
 def gui(link, browser=True):
+    journal = Journal(LOGS)
+    journal.write("programa", f"abierto, versión {VERSION}")
     app, token = App(link), secrets.token_urlsafe(16)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler(app, token))
+    server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                 handler(app, token, journal))
     url = f"http://127.0.0.1:{server.server_port}/?token={token}"
-    print(f"Abierto en {url}\nCtrl+C para cerrar.", flush=True)
+    print(f"Abierto en {url}\nRegistro en {os.path.normpath(journal.path)}\n"
+          "Ctrl+C para cerrar.", flush=True)
     if browser:
         webbrowser.open(url)
     try:
@@ -307,6 +426,7 @@ def gui(link, browser=True):
         print()
     finally:
         server.server_close()
+        journal.write("programa", "cerrado")
 
 
 def status(link):

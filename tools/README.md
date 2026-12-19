@@ -28,6 +28,7 @@ a library: `arm_slots.py` uses their low-level functions.
 
 - `scenes.py` edits the scenes and loads the audio files over USB (Linux;
   needs `ffmpeg`): `scenes.py gui` opens a page in the browser.
+  All that is done there is written in `work/scenes-log/DATE.txt`.
   `scene_store.py` has the format and the conversion to Opus.
 - `alsa_midi.py`: MIDI ports for those programs, shared with the editor.
 - `arm_scenes.py` installs the scene mode (`build_firmware.py --scenes`);

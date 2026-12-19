@@ -317,6 +317,9 @@ Tests that need Hotone files are skipped when the files are not found:
 | `docs/pedal-lpf.md` | Experimental low-pass filter for the expression pedal |
 | `docs/recovery.md` | Update mode, recovery and where flashing works |
 | `docs/thumbnails.md` | Design brief for the editor thumbnails |
+| `docs/scenes.md` | Scene mode with audio (in progress): design, formats and tests |
+| `docs/update-protocol.md` | Firmware update over USB |
+| `docs/pending.md` | Pending work before recommending the scene mode |
 | `docs/git-workflow.md` | Branches and Git conventions |
 | `tools/README.md` | Tools, reference models and Ghidra scripts |
 | `firmware/LATEST_VERSION.md` | Latest tested build and its fingerprint |

@@ -57,6 +57,7 @@ KBPS = {1: 24, 2: 40}           # default bit rate: mono, stereo
 LOUDNESS = -23.0                # LUFS all the files are brought to
 PEAK = -1.0                     # dBFS, not exceeded
 VOLUME = 70                     # 70 and 70 play the file as it is
+MOST_TIMES = 32                 # an audio sounds, at most
 
 
 class StoreError(Exception):
@@ -116,6 +117,7 @@ class Scene:
     power_mask: int = 0         # modules with their own state in the scene
     power: int = 0
     values: bytes = b""         # what is not as in the patch (scenes.c)
+    times: int = 1              # the audio sounds; 0: it does not
 
     def places(self):
         """[(module, parameter or THE_EFFECT)] of its values."""
@@ -140,7 +142,8 @@ class Config:
         for s in self.scenes:
             data += struct.pack(
                 "<4B3H", s.used * USED | s.mono * MONO,
-                0 if s.file is None else s.file + 1, s.volume, 0,
+                0 if s.file is None else s.file + 1, s.volume,
+                0 if s.times == 1 else s.times + 1,     # 0: as before 22
                 s.power_mask, s.power, len(s.values))
         data += b"".join(s.values for s in self.scenes)
         if len(data) > CONFIG_SIZE - 4:
@@ -157,11 +160,11 @@ def unpack_config(data):
         return None
     scenes, at = [], 8 + 10 * SCENES
     for i in range(SCENES):
-        flags, file, level, _, mask, power, n = struct.unpack_from(
+        flags, file, level, times, mask, power, n = struct.unpack_from(
             "<4B3H", data, 8 + 10 * i)
         scenes.append(Scene(bool(flags & USED), file - 1 if file else None,
                             bool(flags & MONO), level, mask, power,
-                            data[at:at + n]))
+                            data[at:at + n], times - 1 if times else 1))
         at += n
     return Config(volume, scenes)
 
@@ -272,24 +275,28 @@ class Store:
     def set_config(self, slot, volume, scenes):
         """Changes what is chosen on the PC; what SAVE stored on the pedal
         (modules and parameters) stays. scenes: [(used, file, mono,
-        volume)], or None to remove the scenes of the patch."""
+        volume[, times])], or None to remove the scenes of the patch."""
         if not 0 <= slot < USER_PATCHES:
             raise StoreError("Ese patch no existe")
         if scenes is None:
             new = b"\xff" * CONFIG_SIZE
         else:
             old = self.config(slot) or Config()
-            for used, file, _, level in scenes:
+            for used, file, _, level, *times in scenes:
                 if file is not None and not (0 <= file < FILES and
                                              self.files[file]):
                     raise StoreError("Ese audio ya no está en la pedalera")
                 if not 0 <= level <= 100:
                     raise StoreError("El volumen va de 0 a 100")
+                if times and not 0 <= times[0] <= MOST_TIMES:
+                    raise StoreError("El audio puede sonar de 0 a "
+                                     f"{MOST_TIMES} veces")
             if len(scenes) != SCENES or not 0 <= volume <= 100:
                 raise StoreError("Datos de escenas incorrectos")
             new = replace(old, volume=volume, scenes=[
-                replace(s, used=used, file=file, mono=mono, volume=level)
-                for s, (used, file, mono, level) in zip(old.scenes, scenes)
+                replace(s, used=used, file=file, mono=mono, volume=level,
+                        times=times[0] if times else s.times)
+                for s, (used, file, mono, level, *times) in zip(old.scenes, scenes)
             ]).pack()
         self._write_config(slot, new)
         self.link.reload()

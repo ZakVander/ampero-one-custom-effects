@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 21
+#define VERSION 22
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -597,7 +597,8 @@ _Static_assert(sizeof(file_t) == 64, "file_t");
 enum { USED = 1, MONO = 2 };
 typedef struct {
     uint8_t flags, file;        /* file: number + 1, 0 = none */
-    uint8_t volume, reserved;
+    uint8_t volume;
+    uint8_t times;              /* it sounds, + 1; 0: not set, once */
     uint16_t power_mask, power; /* modules with their own state, and it */
     uint16_t bytes;             /* of its values */
 } scene_t;
@@ -673,10 +674,14 @@ static struct {
     uint32_t pos, end;          /* in the store */
     uint32_t skip, left;        /* samples to drop, and to decode */
     uint32_t channels;
+    uint32_t again;             /* times it starts over */
+    uint32_t start, first, samples;     /* pos, skip and left at the start */
     int decoding;
 } file;
 static uint32_t wanted;         /* file to start, + 1 */
 static int wanted_mono;
+static uint32_t wanted_times;
+#define MOST_TIMES 32u
 /* Shared with the interrupt. */
 static volatile uint32_t written, read;         /* samples, not wrapped */
 static volatile uint32_t last;  /* where it ends; ~0: not known yet */
@@ -692,12 +697,22 @@ static void set_gain(void)
     target = (int32_t)(((uint64_t)g * l * 4 * 65536) / 100000000u);
 }
 
-static void play(uint32_t f, int mono)
+static void play(uint32_t f, int mono, uint32_t times)
 {
     file.decoding = 0;
-    wanted = f;
+    wanted = times ? f : 0;
+    wanted_times = min(times, MOST_TIMES);
     wanted_mono = mono;
     stop = 1;
+}
+
+static int rewind_file(void)
+{
+    file.pos = file.start;
+    file.skip = file.first;
+    file.left = file.samples;
+    return opus_decoder_init((OpusDecoder *)decoder, 48000,
+                             file.channels) == 0;
 }
 
 static void decode_frame(void)
@@ -738,6 +753,10 @@ static void decode_frame(void)
         slowest = spent;
     if (file.left)
         return;
+    if (file.again && rewind_file()) {  /* goes on without a gap */
+        file.again--;
+        return;
+    }
 finish:
     file.decoding = 0;
     last = written;
@@ -751,14 +770,16 @@ static void open_file(uint32_t f)
         d.magic != FILE_MAGIC || d.crc != crc32(0, &d, sizeof d - 4) ||
         d.sector >= CONFIGS || d.bytes > (CONFIGS - d.sector) * SECTOR ||
         d.channels < 1 || d.channels > 2 || !d.samples ||
-        opus_decoder_get_size(d.channels) > STATE_SIZE ||
-        opus_decoder_init((OpusDecoder *)decoder, 48000, d.channels))
+        opus_decoder_get_size(d.channels) > STATE_SIZE)
         return;
-    file.pos = d.sector * SECTOR;
-    file.end = file.pos + d.bytes;
-    file.skip = d.skip;
-    file.left = d.samples;
+    file.start = d.sector * SECTOR;
+    file.end = file.start + d.bytes;
+    file.first = d.skip;
+    file.samples = d.samples;
     file.channels = d.channels;
+    if (!rewind_file())
+        return;
+    file.again = wanted_times - 1;
     file.decoding = 1;
     written = read = 0;
     last = ~0u;
@@ -815,11 +836,12 @@ static const scene_t *current(void) { return &config.scene[scene - 1]; }
 static void start_audio(void)
 {
     if (scene == 0) {
-        play(0, 0);
+        play(0, 0, 0);
         return;
     }
     set_gain();
-    play(current()->file, (current()->flags & MONO) != 0);
+    play(current()->file, (current()->flags & MONO) != 0,
+         current()->times ? current()->times - 1u : 1);
 }
 
 static void read_modules(modules_t *t)
@@ -847,7 +869,7 @@ static void refresh(void)
         return;
     stale = 0;
     scene = 0;
-    play(0, 0);
+    play(0, 0, 0);
     if (loaded)
         read_modules(&stored);
     loaded = 0;
@@ -1158,7 +1180,7 @@ int scenes_button(uint32_t event)
 void scenes_patch(void)
 {
     scene = 0;
-    play(0, 0);
+    play(0, 0, 0);
     stale = loaded = 1;
 }
 
@@ -1484,7 +1506,7 @@ int scenes_sysex(const uint8_t *const *message)
             uint32_t check = 0;
             trace(1);
             if (!(options & NO_STOP))
-                play(0, 0);
+                play(0, 0, 0);
             trace(2);
             if (flash_write(sector_data, addr, SECTOR) == 0) {
                 for (uint32_t o = 0; o < SECTOR; o += sizeof raw) {

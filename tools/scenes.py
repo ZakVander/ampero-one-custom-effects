@@ -30,7 +30,7 @@ import alsa_midi
 import scene_probe
 import scene_store as st
 
-VERSION = 21                     # arm/scenes/scenes.c
+VERSION = 22                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "scenes.html")
 LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work",
@@ -250,6 +250,7 @@ class App:
         return dict(mark=mark, name=self.link.name(slot),
                     exists=c is not None, volume=shown.volume, scenes=[
             dict(used=s.used, file=s.file, mono=s.mono, volume=s.volume,
+                 times=s.times,
                  parameters=len(s.places()) - effects(s), effects=effects(s),
                  own=s.power_mask != 0,
                  modules=[name for m, name in enumerate(st.MODULES)
@@ -259,7 +260,7 @@ class App:
     def save(self, slot, data):
         scenes = None if data is None else [
             (bool(s["used"]), None if s["file"] is None else int(s["file"]),
-             bool(s["mono"]), int(s["volume"])) for s in data["scenes"]]
+             bool(s["mono"]), int(s["volume"]), int(s["times"])) for s in data["scenes"]]
         self.store.set_config(slot, data and int(data["volume"]), scenes)
         return self.patch(slot)
 
@@ -293,6 +294,7 @@ def describe(app, path, q, body):
             return f"guardar el {patch}: volumen general {data['volume']}" + \
                 "".join(f"; escena {i + 1}: " + (
                     "sin audio" if s["file"] is None else audio(s["file"])) +
+                    f", {s['times']} {'vez' if s['times'] == 1 else 'veces'}"
                     f", volumen {s['volume']}" + ", mono" * bool(s["mono"])
                     for i, s in enumerate(data["scenes"]) if s["used"])
         if path == "/copy":

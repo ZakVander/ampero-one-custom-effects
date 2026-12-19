@@ -130,6 +130,12 @@ class Store(unittest.TestCase):
         damaged[9] ^= 1
         self.assertIsNone(st.unpack_config(damaged))
         self.assertIsNone(st.unpack_config(b"\xff" * 2048))
+        # Times it sounds: 0 in the byte, as stored before version 22, is 1.
+        for times, byte in ((1, 0), (0, 1), (2, 3), (32, 33)):
+            c.scenes[0].times = times
+            self.assertEqual(c.pack()[8 + 3], byte)
+            self.assertEqual(st.unpack_config(c.pack()).scenes[0].times,
+                             times)
         f = st.File("á" * 30, 26, 5000, 44100, 312, 2)
         self.assertEqual(len(f.pack()), st.FILE_SIZE)
         self.assertEqual(st.unpack_file(f.pack()).name, "á" * 19)
@@ -228,7 +234,8 @@ class Page(unittest.TestCase):
         patch = json.loads(data)
         self.assertFalse(patch["exists"])
         self.assertEqual(patch["name"], "P3")
-        patch["scenes"][1].update(used=True, mono=True, volume=30)
+        self.assertEqual({s["times"] for s in patch["scenes"]}, {1})
+        patch["scenes"][1].update(used=True, mono=True, volume=30, times=32)
         status, data = self.ask("POST", "/save?slot=3", json.dumps(patch))
         self.assertEqual(status, 200)
         got = json.loads(data)
@@ -285,7 +292,7 @@ class Page(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(lines[0], "página    botón: Guardar en")
         self.assertIn("acción    empieza: guardar el patch 4: volumen general "
-                      "70; escena 2: sin audio, volumen 30, mono", lines)
+                      "70; escena 2: sin audio, 1 vez, volumen 30, mono", lines)
         self.assertRegex(text, r"acción    hecho en [\d.]+ s: guardar el "
                                "patch 4\n")
         self.assertIn("pedalera  patch 4, escena 0, con escenas sí, audio "
@@ -306,7 +313,10 @@ class Page(unittest.TestCase):
             journal.write("página", "x")
 
     def test_errors_are_explained(self):
-        for path, body in (("/save?slot=3", "{}"), ("/delete?id=5", None),
+        patch = json.loads(self.ask("POST", "/patch?slot=3")[1])
+        patch["scenes"][0]["times"] = 33
+        for path, body in (("/save?slot=3", json.dumps(patch)),
+                           ("/save?slot=3", "{}"), ("/delete?id=5", None),
                            ("/nothing", None), ("/patch", None)):
             status, data = self.ask("POST", path, body)
             self.assertEqual(status, 400, path)

@@ -813,6 +813,51 @@ class Emulated(unittest.TestCase):
         self.assertEqual(self.link.player()[1], 0)
 
     @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_a_file_sounds_the_times_chosen(self):
+        p = self.scenes
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.wav")
+            wav(path, 1)
+            short = st.convert(path)
+        short.samples = 13000                   # not whole frames nor blocks
+        a, n = self.add(short), short.samples
+
+        def sound(times, blocks):
+            """What is heard, after entering the scene."""
+            self.store.set_config(0, 70, [(i < 2, a, False, 70, times)
+                                          for i in range(16)])
+            self.load(p, 1)
+            self.blocks(2)
+            self.press(p)
+            self.assertEqual(self.scene(), 1)
+            self.blocks(1)                      # the next one starts it
+            return list(zip(*self.blocks(blocks)))
+
+        once = sound(1, n // 64 + 60)
+        self.assertTrue(any(map(any, once[n - 200:n])))
+        self.assertFalse(any(map(any, once[n:])))
+        three = sound(3, 3 * n // 64 + 60)
+        self.assertEqual(three[:3 * n], 3 * once[:n])       # without gaps
+        self.assertFalse(any(map(any, three[3 * n:])))
+        self.assertEqual(self.link.player()[1], 0)
+        self.assertFalse(any(map(any, sound(0, 60))))
+        self.assertFalse(self.link.state()["playing"])
+        self.assertEqual(self.store.config(0).scenes[0].times, 0)
+        # SAVE keeps it, in the scene and when the patch goes elsewhere.
+        sound(5, 4)
+        self.save()
+        self.save(2)
+        for slot in (0, 2):
+            self.assertEqual(self.store.config(slot).scenes[0].times, 5)
+        # Leaving the scene stops it.
+        self.reload(p)
+        self.press(p)
+        self.blocks(20)
+        self.link.go_to(0)
+        self.blocks(2)
+        self.assertFalse(any(map(any, zip(*self.blocks(2 * n // 64)))))
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
     def test_mono_checkbox_and_mono_file(self):
         a, b = self.add(self.stereo), self.add(self.mono)
         self.use(1, 2, files={1: a, 2: b}, mono={1})

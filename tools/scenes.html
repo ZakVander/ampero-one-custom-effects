@@ -49,8 +49,8 @@ meter { width: 16rem; }
     <output id="volumeText"></output></label>
 </div>
 <table>
-  <thead><tr><th>Escena</th><th>Usar</th><th>Audio</th><th>Mono</th>
-    <th>Volumen</th><th>Efectos guardados con SAVE</th><th></th></tr></thead>
+  <thead><tr><th>Escena</th><th>Usar</th><th>Audio</th><th>Veces</th>
+    <th>Mono</th><th>Volumen</th><th>Efectos guardados con SAVE</th><th></th></tr></thead>
   <tbody id="scenes"></tbody>
 </table>
 <div class="row">
@@ -60,7 +60,8 @@ meter { width: 16rem; }
 </div>
 <p class="small">Los efectos de cada escena se ajustan en la pedalera: entra
 en la escena, cambia lo que quieras y pulsa SAVE. Guardar aquí no borra esos
-cambios. Cada escena es independiente: lo que guardes en una, también en la
+cambios. «Veces» es cuántas veces seguidas suena el audio al entrar en la
+escena; después queda solo la guitarra. Cada escena es independiente: lo que guardes en una, también en la
 0, no afecta a las demás. La escena 0 es el patch normal, sin audio.</p>
 
 <h2>Audios</h2>
@@ -199,6 +200,12 @@ function drawScenes() {
       ...info.files.map(f => make("option",
         {value: f.id, textContent: f.name})));
     file.value = s.file ?? "";
+    const times = make("select", {ariaLabel: "Veces que suena",
+      title: "Veces que suena el audio antes de quedar solo la guitarra",
+      onchange: e => { s.times = +e.target.value; touched(); }},
+      ...Array.from({length: 33}, (_, n) => make("option",
+        {value: n, textContent: n || "0 (no suena)"})));
+    times.value = s.times;
     const text = make("output", {textContent: s.volume});
     const changes = [];
     if (s.own) changes.push("encendidos: " +
@@ -211,6 +218,7 @@ function drawScenes() {
         ariaLabel: "Usar la escena " + (i + 1), onchange: e => {
           s.used = e.target.checked; touched(); drawScenes(); }})),
       make("td", {}, file),
+      make("td", {}, times),
       make("td", {}, make("input", {type: "checkbox", checked: s.mono,
         ariaLabel: "Escena " + (i + 1) + " en mono", onchange: e => {
           s.mono = e.target.checked; touched(); }})),

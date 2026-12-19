@@ -11,7 +11,8 @@ the device are under "Results on the device".
   mode enabled always starts there.
 - Scenes 1–16 store on/off and parameter values, as differences from scene 0.
 - The button cycles only through the scenes in use, then back to 0.
-- The audio plays once. Changing scene stops it and starts the new one.
+- The audio plays once (from version 22, the times chosen for the scene).
+  Changing scene stops it and starts the new one.
 - Audio length: typically 20–30 s, up to 2 minutes.
 - The button is configurable (CTRL on the pedal or an external footswitch).
 - The volume of the scene audio can be adjusted (asked on 2026-12-18).
@@ -726,3 +727,15 @@ numbers the effects in groups: in FX3, from 22 on they are sent as 64 on.
 `scenes.py gui` writes all that is done in `work/scenes-log/DATE.txt`: clicks
 and changes on the page, each order before and after doing it, errors, and
 the changes of patch and scene of the pedal while the page is visible.
+
+## Version 22: times the audio sounds (2026-12-18)
+
+Each scene has the times its audio sounds in a row, 0 to 32, chosen on the
+page ("Veces"): 1 is once, 0 is silence. After the last one only the guitar
+is left. The byte that was reserved in the scene holds times + 1; 0, what is
+stored by earlier versions, means once. At the end of the file the decoder
+starts over and goes on filling the same buffer, so there is no gap: in the
+emulator, three times 13000 samples are 39000, each turn equal to the first.
+A damaged file is not repeated. SAVE and saving to another position keep it.
+
+On the pedal: it works as wanted, and the user hears no cut between turns.

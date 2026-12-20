@@ -2,7 +2,7 @@
 
 What is left to do before recommending the scene mode (`docs/scenes.md`,
 `build_firmware.py --scenes`) to other people. Last review: 2026-12-20,
-firmware version 29 (on the pedal).
+firmware version 30 (on the pedal).
 
 ## 1. The hang, not seen since version 25
 

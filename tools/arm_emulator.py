@@ -94,6 +94,7 @@ class Pedal:
         o, s = sections["presets"]
         self.flash[FACTORY_PATCHES:FACTORY_PATCHES + s] = fw[o:o + s]
         self.modules, self.params, self.sysex, self.reads = [], [], [], []
+        self.orders = []                        # of the chain, to the DSP
         self.stubs = {}
         self.disasm = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB
                                   | capstone.CS_MODE_MCLASS)
@@ -102,6 +103,7 @@ class Pedal:
         self.error = None
         self.stub(0x3328, self._module)
         self.stub(0x3CB4, self._param)
+        self.stub(0x341C, self._order)
         self.stub(0x27570, lambda *a: 0)        # transfer to the DSP
         self.stub(0x1088E, lambda *a: 0)        # GPIO output
         self.stub(0x25BE0, lambda *a: 0)        # display transfer
@@ -173,6 +175,14 @@ class Pedal:
     def _param(self, module, effect, param, value):
         self.params.append((module, effect, param, value))
         return 1
+
+    def _order(self, order, *_):
+        self.orders.append(struct.unpack("<9H", self.uc.mem_read(order, 18)))
+        return 1
+
+    def order(self):
+        """Of the chain, as it is now."""
+        return struct.unpack("<9H", self.uc.mem_read(STATE + 0x2F6, 18))
 
     def _sysex(self, addr, data, size, _):
         self.sysex.append((addr, bytes(self.uc.mem_read(data, size))))

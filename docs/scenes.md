@@ -331,8 +331,9 @@ writing to the gaps.
 - The volume of each scene is kept when going round the scenes, until another
   patch is loaded; **any SAVE stores all the volumes** of the patch (asked by
   the user: the rest above on volumes still holds).
-- "Copiar de la 0" on the page of `scenes.py` gives a scene the effects of
-  the stored patch. It is a copy: later changes in scene 0 do not reach it.
+- "Copiar desde" on the page of `scenes.py` gives a scene the stored effects
+  of scene 0 (the patch) or of another scene in use, not its audio. It is a
+  copy: later changes in the other one do not reach it.
 - `scenes.py` uses the ALSA sequencer (`tools/alsa_midi.py`), so that it can
   be open at the same time as the Ampero Editor. Tested with a simulated
   pedal; with the editor, not yet.
@@ -572,6 +573,14 @@ sequencer instead of the pedal, so its changes were lost. The port is now
 hidden from other programs (`NO_EXPORT`); with it, the editor connected to
 the pedal.
 
+That was not enough (2026-12-20, found when the user said that the page only
+worked with the editor opened first): Wine still lists a `NO_EXPORT` port, and
+"Ampero scenes" was the first of its list, before the pedal. The port is now
+also inactive (`INACTIVE`, Linux 6.5 or later): Wine does not list it and the
+messages go through both ways. It is called "Scene page". Checked with the
+list of Wine 11.23, and by the user with the editor: either can be opened
+first.
+
 ## Version 16: the editor and the scenes (2026-12-18)
 
 - The import of the editor keeps the scenes (see above).
@@ -739,3 +748,310 @@ emulator, three times 13000 samples are 39000, each turn equal to the first.
 A damaged file is not repeated. SAVE and saving to another position keep it.
 
 On the pedal: it works as wanted, and the user hears no cut between turns.
+
+## Version 23: more room for audio, and a copy in a file (2026-12-18, not yet tested on the device)
+
+**Is there more memory?** No other chip: the boot block (`0x0`, `FCFB`) says
+8 MB, all of it already mapped. The boot program (`0x1000`) checks three
+words of the application header (`0x55555555`, `0xAAAAAAAA`, `0xA5A5A5A5`)
+and the vector table, not its contents, so the 6 sounds that nothing plays
+can be replaced (not yet tried on the pedal).
+
+| Store sectors | Flash | Use | Erased by |
+|---|---|---|---|
+| 0-240 | `0x56F000` | 187 for files; the rest as before | nothing |
+| 241-346 | `0x70E000` | files | maybe an update |
+| 347-590 | `0x45C000` | files: the sounds, after the space of `scenes.bin` | every update |
+| 591-696 | `0x786000` | files: gap C again | a factory reset |
+
+2572 KB instead of 1172: about 15.4 minutes in mono at 24 kbit/s (2850 bytes
+per second), and 9.4 in stereo at 40.
+
+- **Order:** the safe gap, split if needed; then whole in another one, first
+  C, then B, then the sounds; split among all only if it does not fit whole.
+- **Files in up to 4 pieces.** The directory entry (`ASCG`, 64 bytes) has the
+  pieces, a name of 24 bytes instead of 39, and a check: the CRC-32 of the
+  CRC-32 of the first sector of each piece. The pedal checks it before
+  playing: if a piece has been erased or replaced, silence and not noise. The
+  entries of earlier versions (`ASCF`) are still read.
+- **Bug fixed:** up to version 22 a file in the second gap was never played,
+  because `open_file` only accepted sectors below 191. Nobody had filled the
+  first gap.
+- What version 5 stored is no longer moved.
+
+**Copy in a file.** `scenes.py backup FILE` and `restore FILE`, and buttons on
+the page: a zip with the scenes, the audio, and each patch as it was. Only the
+scenes of patches that are still the same, byte by byte, are restored, since a
+scene only has its differences with its patch. `restore --audio` ("Recuperar
+los audios que faltan") only writes the erased files, in their place, and
+leaves the scenes alone. The patches are not written (they are since version
+29, below).
+
+**SAVE in scene 0 that does not fit.** The other scenes are written again with
+their differences from the new patch, and those that did not fit were cut
+without a notice. Now nothing is stored and the screen shows `ERR`. The
+whole chain takes 160 bytes at most, 111 on average, of the 1876 of a patch:
+11 scenes always fit.
+
+**Two faults of the official firmware,** found with random saves in the
+emulator (2 to 16 scenes, every scene compared after each SAVE):
+
+- *A time is lost on loading a patch.* `FUN_00025598` checks the values with
+  `FUN_000168cc`, which tells the range with the modules of the last patch. If
+  that one followed the tempo, the time of the new one is out of range and
+  gets the default value (47 loads as 20). Reproduced without our code.
+  `restore_times` reads it again before it reaches the DSP. The number of an
+  effect in a patch is not the one in use: `FUN_000049e8` translates it.
+- *The USB queue gets damaged.* `FUN_0002ea3c` fills a buffer of 64 bytes
+  (`0x2020820C`) and, if a message ends there and another one waits, writes 4
+  more: over the start of the queue (`0x2020824C`, 9216 bytes, a ring). If the
+  queue has gone round, those bytes are still to be sent; what follows is not
+  a message, and it opens a window with an error (`FUN_0004a53c`). A change
+  of scene queues up to 1.7 KB, so it was much more likely with scenes. Now
+  the queue starts again from 0 when it is empty (`restart_queue`). Seen in
+  the emulator only with scenes. It may have to do with the hangs, but that
+  is **not proven**: with version 20 no window was seen.
+
+### The page tells when the pedal stops replying (2026-12-19)
+
+The pedal froze with version 24 (21:46:39-21:48, patch 57, cause not known;
+`work/pedal-dumps/2026-12-19-hang-v24`) and the user did not notice. Now
+`scenes.py gui` asks for the state if there has been no reply for 4 s, with
+the page hidden too. Without a reply in three tries (6 s), it writes the time
+of the last one and the last state in the log, the page shows a red notice
+and the desktop another one (`notify-send`). When the pedal is turned on
+again, it connects by itself.
+
+### The asterisk of the editor: left as it is (2026-12-19)
+
+Entering a patch with scenes, Ampero Editor marks it as edited, with an
+asterisk, although nothing has been touched. It comes from `tell_editor`
+(version 18), and nothing changes in the patch. Read in `Ampero Editor.exe`
+(same SHA-256 as above), not tried on purpose:
+
+- The asterisk is byte `+0x75` of the current patch (`0x5867c7`).
+- `00 02 06 04` (`0x557052`) makes a new current patch from the editor's
+  list, without the mark. The values we send next set it again.
+- Values that arrive only go to the current patch. Storing copies it to the
+  list: the notice `00 02 06 07` (`0x54cf90`) and the editor's own save
+  (`0x5b0089`, `0x5b08ac`). A patch received from the pedal also fills the
+  list (`0x54f200`).
+
+**Idea dropped:** on loading a patch, send the values only if one of its
+scenes has been used, or it has been saved, since the pedal was turned on.
+Without them the editor shows its list, and that can be wrong:
+
+- A save from the editor in a scene leaves the values of the scene in the
+  list, as if they were those of scene 0.
+- The pedal would forget it when turned off, and the editor, if still open,
+  might not. Whether it reads all the patches again on reconnecting has not
+  been found out.
+- On 2026-12-18 (19:11) the editor showed old values in scene 0 with no save
+  in the recording. The cause is still not known, so no rule for "the list is
+  right" can be trusted.
+
+And the gain is small: after using a scene the asterisk would be back. An
+asterisk too many is better than effects and parameters that are not those of
+the pedal. To take it up again: find out what the editor reads on
+reconnecting, and the cause of the case of 19:11.
+
+## Version 24: low-pass and balance of the audio (2026-12-19)
+
+Asked by the user. Both only change the audio file, not the guitar: they are
+applied in `scenes_audio`, before it is added to the USB audio.
+
+**Low-pass of each scene,** with a switch and a cutoff from 20 to 20000 Hz.
+
+- Second order (12 dB per octave), Q 0.707, as the Hi Cut of the CAB block.
+  That one is in the base program of the SHARC: `0x129F4C` computes the
+  coefficients (bilinear transform, 44100 Hz), called from `0x129FC2`; the
+  samples go through it at `0x12A818`, and it is skipped from 20000 Hz on. The
+  Low Cut (`0x129EF4`) is of second order too, skipped up to 20 Hz. The only
+  module of type CAB is not the filter: it follows the level and moves a gain.
+- Ours is a state variable filter with the same response, in whole numbers:
+  the code has no floating point in the audio interrupt. What each shift
+  drops is added to the next sample, so it is exact down to 20 Hz. In a model,
+  the worst signals use half of the 31 bits.
+- The filter changes when the next file starts, with no audio sounding: the
+  last block of the scene that is left still has its own.
+- Stored as flag 4 of the scene and 16 numbers of 16 bits at the end of the
+  record, which were zeros. The values of the scenes go from 1876 bytes to
+  1844; 11 scenes with everything different still fit.
+
+**Balance of the patch,** the same for all its scenes: -100 only left, 0 the
+centre, 100 only right. It only lowers the other side, squared like the
+volumes. A stereo file loses that side: with "Mono", both sides have it all.
+Stored in a byte of the record that was 0, so earlier patches are in the
+centre.
+
+Patches stored by earlier versions are read as they are. Tested in the
+emulator: the level of two tones with six cutoffs against the formula, that
+each scene has its own, the balance on both sides with and without filter,
+and that SAVE keeps it all.
+
+## Version 25: no code is fetched from where there is none (2026-12-19)
+
+**The freeze can be caused on purpose:** patch 57, scene 1 (FX1 with another
+effect), SAVE with nothing changed. Version 24 froze five times like this,
+once with the editor and the page closed, and a sixth with the save sent from
+the PC (`work/session-tools/t/save_trace.py`). Two minutes in that scene
+without SAVE: fine. What is known:
+
+- That SAVE writes nothing in the flash: no step of a write was notified.
+  After it, the main loop went on and the values were sent to the editor; it
+  stopped between 2.1 and 3.1 s later. Other times, at once or up to 25 s.
+- Everything stops, also the interrupts of the USB, and no notice of op 12 or
+  13 comes out. Their code is in the SDRAM.
+- The code in the SDRAM was right before the save (op 11).
+- In the emulator, with the same patch, the save changes nothing in the memory
+  but the input buffer, the name and variables of the scene mode, and it does
+  not stop.
+
+So it looks like a bus that never answers. The MPU (`FUN_000057d0`) covers all
+the space with regions 0 to 3, device memory **with XN = 0**: the processor may
+fetch code from anywhere. A Cortex-M7 fetches ahead, where it guesses a jump
+goes. The firmware runs only from the ITCM; the scene mode, from the SDRAM.
+Once, in the first main loop, `no_stray_fetches` sets XN in those four
+regions. Code is only run from regions 4 (ITCM) and 7 (SDRAM), which have
+priority. Data accesses do not change.
+
+**This is a guess:** the emulator does not fetch ahead, so it cannot show the
+freeze nor that this ends it. To check it, the same recipe several times. If
+it still freezes, the next suspects are region 8 (`0x81D00000`, 4 MB, not
+aligned to its size) and the caches.
+
+On the pedal (22:45): the four regions read back with XN, and several saves on
+the pedal in scene 1 of patch 57 with nothing changed, the recipe, did not
+freeze it. Nor did saves with changes (a value, an effect, a module) and from
+the editor: read back right, three writes ended, no flash faults, 9 minutes
+without a restart. Still to do: some days of normal use.
+
+The user also tried by ear the low-pass, in scene 1, and the balance: both
+right.
+
+## Version 26: each scene has its order of the chain (2026-12-19)
+
+The user saw FX1 after AMP on the pedal and before it in the editor. The order
+was only of the patch (record `+0x16`, live `0x20009496`): a SAVE in a scene
+did not store it, with no notice. Asked by the user: an order for each scene.
+
+- `FUN_00029584(order)` changes it live, with one order to the DSP
+  (`FUN_0000341c`). It is what the editor's message `00 02 06 0D` and nine bytes
+  calls when a module is dragged. The scene mode calls it on changing scene,
+  only if the order is another one, before the effects.
+- It is stored only if it is not that of the patch: as a value of "module 9",
+  the number of the permutation (under 9!), 4 bytes in all. Versions 24 and 25
+  skip it. Scenes of earlier versions have the order of the patch.
+- As with the rest, moving a module in scene 0 does not reach the scenes that
+  are in use. "Copiar desde" copies the order too.
+- `tell_editor` sends it after the notice of patch loaded, so that the editor
+  shows the one in use.
+
+Tested in the emulator, where the random saves also shuffle the order. On the
+pedal the user reports that it works correctly (no details on whether the
+change of order is heard).
+
+## Version 27: expression pedal, quick parameters and mute (2026-12-19)
+
+The user assigned the pedal to FX1 in scene 7 and it did nothing; it worked
+only in scene 0. And pressed in scene 0, it stayed on in the others. Both were
+gaps of the scene mode: the settings of the pedal are of the patch, and no
+scene stored or changed them. In patch 57 the assignment was FX1, effect 7,
+parameter 0; scene 7 has effect 18, and `FUN_0000be14` skips an assignment
+whose effect is not the loaded one.
+
+- The 58 bytes at live `0x2000963A` (record `+0x1BA`), `exp_t`: pressed or not
+  (`u16` for each pedal: 0 is the volume, 1 what is assigned), 4 assignments
+  for each pedal (module, effect, parameter), range and curve of the volume,
+  and range and curve of each assignment.
+- `FUN_0002a3e0(pedal, on)` presses it (`FUN_0000c604` is the toe switch).
+- Each byte that is not as in the patch is stored as a value, in "modules" 10
+  to 13. Versions before 27 skip them. Scenes of earlier versions have the
+  pedal of the patch, not pressed if the patch is so.
+- On entering a scene with the pedal pressed, the parameter goes to where the
+  pedal is, as on loading a patch. If it is not pressed, the volume stays as
+  it was until the pedal moves: otherwise a scene would start in silence with
+  the pedal up.
+- A wrong assignment (it would stop the firmware) is replaced by the patch's.
+
+
+**Quick parameters.** The three on the home screen (cursor 7, 8 and 9) are 9
+numbers at live `0x20009696` (`quick_t`: modules, effects, parameters), also of
+the patch. Now each scene stores its own, in "module" 14. If the effect is not
+the one in use, the firmware changes it to the first parameter of the one in
+use when it draws the screen, so it lost those of scene 0 on going to a scene
+with other effects. The same is now done on entering a scene and before a SAVE.
+
+**Mute (asked by the user).** A click of the MENU/VALUE encoder on the home
+screen (event `0x44`, byte 6 = 0) mutes the audio of the scene, and another
+brings it back. The audio goes on in silence, so it stays in time. The name
+shows `M7` instead of `E7`. Another scene, or the same one again, starts
+unmuted, and it is not stored. In scene 0, in scenes without audio and while a
+value is being edited, the click does what it did. Not checked on the pedal:
+that holding the encoder does not also send the click.
+
+**Room.** The pedal adds up to some 25 bytes to a scene and the quick
+parameters up to 18. Sixteen scenes with every value different no longer fit
+(`ERR`, nothing is stored); eleven do, in the random test.
+
+## Version 28: the pedal of the patch, in a scene with another effect (2026-12-20)
+
+With version 27 the pedal did nothing in scene 7 of patch 57: pressed, and the
+screen of the pedal showed FX1, Range. The scene had no pedal of its own
+stored, so it had the patch's: FX1, effect 7, parameter 0. The screen
+(`0x8C80`) takes the names from the effect in use (18, whose parameter 0 is
+Range), so it seemed right; `FUN_0000be14` wants the number of the effect to
+be the one in use, and skipped it. Choosing what was already chosen changed
+nothing.
+
+Now, on entering a scene, an assignment to an effect that is not in use goes
+to the same parameter of the one in use (the first, if it has fewer), as on
+loading a patch. Also before a SAVE in scene 0.
+
+Replayed in the emulator with the patch and the scenes read from the pedal, by
+the events of the home screen: Range stays at 50 with version 27, and goes
+from 10 to 94, the range the user had set, with version 28.
+
+On the pedal: the user says that it works in scene 7, and that the scenes
+work very well to play a song with the rhythm guitar recorded.
+Also right on the pedal: the mute with the encoder (the `M` is seen), the quick
+parameters of each scene, and the pedal turned on in scene 0 stays off in the
+others.
+
+## Version 29: copy of all the patches, and more filters (2026-12-20)
+
+Asked by the user. Tested in the emulator. On the pedal, the copy and the
+restore: 99 random patches with 327 scenes, and then the user's own copy back;
+both times all that was read was the same, byte by byte. The user says
+that the filters work well.
+
+**Copy and restore of all the patches.** The copy (version 2 of its format)
+has the 99 user patches, the scenes of those that have them, and the audio. The
+global settings are not in it. Copies of version 1 can still be restored: only
+the patches in them are touched.
+
+- Op 14 writes a sector of the user patches (0 to 13, from `0x778000`), as op
+  5 does with those of the scenes: checked with its CRC, and through
+  `flash_write`, which keeps a copy for power cuts. Op 15 loads the current
+  patch again, with its scenes.
+- Scenes are differences with their patch, so the order matters: audio, then
+  the scenes of the patches that change are removed, then the patches, then
+  the scenes. If it is cut, no patch is left with the scenes of another one,
+  and doing it again ends it. Tested with a cut at every write.
+- Before a restore, the page saves what there is in `work/scenes-copies/`. If
+  it cannot, nothing is changed.
+
+**High-pass of each scene, and both filters for all the scenes.** Up to four in
+a row: high-pass and low-pass of the scene, then those of the patch. Each from
+20 to 20000 Hz, second order, Q 0.707, off if not chosen. Only for the audio
+file, like those of version 24, and they also change when the next file starts.
+
+- The high-pass is taken from the same state variable filter: the input minus
+  the low-pass and the damped band-pass.
+- Several filters in a row could overflow 32 bits with the worst signals, so
+  what goes from one to the next is limited to twice what the file can have
+  (6 dB). Checked on the PC with overflows trapped: 6000 chains and signals.
+- Stored as flag 8 of the scene, flags 4 and 8 in the two bytes that were
+  reserved, and 18 numbers of 16 bits before the cutoffs of the low-pass. The
+  values of the scenes go from 1844 bytes to 1808. A patch that had more than
+  that would lose the last ones; the fullest of the user had 82.

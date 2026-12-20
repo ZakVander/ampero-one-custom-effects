@@ -42,6 +42,8 @@ on_button:                      @ FUN_00009344(event, time)
 
 on_patch:                       @ FUN_00023fb4(patch)
     push {r0, r1, r2, lr}
+    mov r0, r6                  @ its number, in FUN_00025878
+    mov r1, lr
     bl scenes_patch
     pop {r0, r1, r2, lr}
     push {r4, r5, r6, r7, r8, r9, r10, r11, lr}

@@ -233,16 +233,21 @@ stored in the pedal**, such as a backing track, while you play live.
 - Each scene chooses its audio file, its volume, mono or stereo, and **how
   many times it sounds** (0 to 32) before only the guitar is left. Changing
   scene stops it.
+- Each scene can have a **high-pass and a low-pass filter** for its audio, from
+  20 to 20000 Hz (12 dB per octave, as the Low Cut and Hi Cut of the CAB).
+  Each patch can have two more for the audio of all its scenes, and a
+  **balance** between left and right. The guitar does not change.
 - In those patches, the encoder on the home screen changes the volume of the
   audio, and the screen shows the scene (`E1`, `E2`...) before the name.
 - Everything is stored in the pedal: the computer is only needed to set it
   up. Patches without scenes work as before.
 
-> **Not ready for everyone yet.** The pedal has hung in some of the test
-> versions, the last time with version 20, and the cause is not known. It
-> needed a power cycle; that time, nothing already saved was lost. It has
-> not been seen with the two versions after it, but do not rely on it on
-> stage. What is left to do is in `docs/pending.md`.
+> **Not ready for everyone yet.** The pedal hung in some of the test versions,
+> several times on pressing SAVE, and needed a power cycle; nothing already
+> saved was lost. The cause of that one was fixed in version 25 and it has not
+> been seen since, but it needs more days of use: do not rely on it on stage
+> yet. It has been tried on one pedal only. What is left to do is in
+> `docs/pending.md`.
 
 ### Install it
 
@@ -279,10 +284,12 @@ convert the audio files.
    is loaded on the pedal, and the Ampero Editor can be open at the same
    time.
 2. **Load the audio files** ("Cargar"): 2 minutes each at most. In all there
-   is room for about 4 minutes in stereo or 6 and a half in mono, with the
-   normal quality.
+   is room for about 9 minutes in stereo or 15 in mono, with the normal
+   quality. The first 4 and a half in mono are in a safe place. The rest is
+   erased by a firmware update or a factory reset: the page tells which
+   files, and they can be put back from a copy (see below).
 3. **Turn on the scenes** you want ("Usar"), choose the audio ("Audio"), the
-   times it sounds ("Veces") and the volume, and press "Guardar en la
+   times it sounds ("Veces"), the volume and the filters, and press "Guardar en la
    pedalera".
 4. **Set the effects of each scene**: go to it with CTRL, change what you
    want on the pedal or in the editor, and **save**. The changes of a scene
@@ -299,12 +306,18 @@ what happened if something goes wrong.
 - **Saving another patch over one with scenes.** The pedal asks first
   ("ERASE ITS SCENES?"; OK again to accept). The editor does not ask.
 
-`python3 tools/scenes.py backup FOLDER` copies the scenes and the audio
-files to the computer, but there is no command to put them back yet.
+### Save a copy
+
+The page has buttons to save all your patches, with their scenes, and the audio
+files in a file, and to put them all back ("Copia en un archivo"); also
+`python3 tools/scenes.py backup FILE` and `restore FILE`. A restore replaces
+all the patches and scenes in the pedal; before, it saves a copy of them in
+`work/scenes-copies/`. The global settings of the pedal are not in the copy.
+It has been tried on one pedal only: save your patches with the editor too.
 
 The scene mode uses free space of the pedal's memory. Its code takes the
-place of a 20-second sound that comes with the firmware and that, as far as
-we could find, nothing plays. It includes the Opus decoder (libopus, BSD
+place of a sound that comes with the firmware, and part of the audio files the
+place of the other five. As far as we could find, nothing plays them. It includes the Opus decoder (libopus, BSD
 licence: `arm/scenes/opus-COPYING.txt`). How it works: `docs/scenes.md`.
 
 ## Writing your own effect

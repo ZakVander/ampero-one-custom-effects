@@ -16,6 +16,7 @@ import time
 CLIENTS = "/proc/asound/seq/clients"
 DUPLEX, NONBLOCK = 3, 1
 READ, WRITE, SUBS_READ, SUBS_WRITE, NO_EXPORT = 1, 2, 32, 64, 128
+INACTIVE = 256                          # not in the lists, from Linux 6.5
 MIDI_GENERIC, APPLICATION = 2, 1 << 20
 SYSEX, VARIABLE, DIRECT = 130, 1 << 2, 253
 SUBSCRIBERS, ANY_PORT = 254, 253
@@ -73,12 +74,14 @@ def find_port(pattern, path=CLIENTS):
 
 
 class SeqPort:
-    def __init__(self, address=None, name="Ampero scenes"):
+    def __init__(self, address=None, name="Scene page"):
         """address: (client, port) to connect to; None waits for others."""
         self.lib, self.seq = library(), None
         # Other programs must not connect to ours: the Ampero Editor took it
-        # for the pedal, and its changes got lost.
-        access = NO_EXPORT if address else SUBS_READ | SUBS_WRITE
+        # for the pedal, and its changes got lost. NO_EXPORT is not enough:
+        # Wine lists it, the first one, and the editor opened after the page
+        # did not find the pedal. Nor does our name say "Ampero".
+        access = NO_EXPORT | INACTIVE if address else SUBS_READ | SUBS_WRITE
         seq = c.c_void_p()
         self._check(self.lib.snd_seq_open(c.byref(seq), b"default", DUPLEX,
                                           NONBLOCK))

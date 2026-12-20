@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 import zlib
 from http.server import ThreadingHTTPServer
 
@@ -28,6 +29,32 @@ class FakeLink:
     def __init__(self):
         self.sectors = {}
         self.reloads = 0
+        self.area = bytearray(b"".join(
+            f"P{slot}".encode().ljust(st.RECORD, b"\0")
+            for slot in range(st.USER_PATCHES)).ljust(
+                st.PATCH_SECTORS * st.SECTOR, b"\x77"))
+        self.loads, self.left = 0, None     # writes until it is cut
+
+    def write(self):
+        if self.left is not None:
+            self.left -= 1
+            if self.left < 0:
+                raise st.StoreError("cut")
+
+    def patch_area(self):
+        return bytes(self.area)
+
+    def write_patch_sector(self, n, data):
+        assert len(data) == st.SECTOR and 0 <= n < st.PATCH_SECTORS
+        self.write()
+        self.area[n * st.SECTOR:(n + 1) * st.SECTOR] = data
+
+    def set_patch(self, slot, data):
+        self.area[slot * st.RECORD:(slot + 1) * st.RECORD] = \
+            data.ljust(st.RECORD, b"\0")
+
+    def load_patch(self):
+        self.loads += 1
 
     def read_sector(self, n):
         return self.sectors.get(n, b"\xff" * st.SECTOR)
@@ -35,7 +62,14 @@ class FakeLink:
     def write_sector(self, n, data):
         st.physical(n)
         assert len(data) == st.SECTOR
+        self.write()
         self.sectors[n] = data
+
+    def sector_crc(self, n):
+        return zlib.crc32(self.read_sector(n))
+
+    def patch(self, slot):
+        return bytes(self.area[slot * st.RECORD:(slot + 1) * st.RECORD])
 
     def read_end(self, n, end):
         return self.read_sector(n)[end - 256:end]
@@ -54,8 +88,17 @@ class FakeLink:
         self.scene = scene
 
 
-def audio(size):
-    return st.Audio(b"\x05" * size, 44100, 312, 2, 0.0, -3.0)
+def audio(size, seed=5):
+    data = bytes((i * seed + i // 4096) % 251 for i in range(size))
+    return st.Audio(data, 44100, 312, 2, 0.0, -3.0)
+
+
+def erase(link, why):
+    """As an update of the firmware or a factory reset."""
+    for first, n, what in st.FILE_RUNS:
+        if what == why:
+            for k in range(first, first + n):
+                link.sectors[k] = b"\x20" * st.SECTOR
 
 
 class SharedPort(unittest.TestCase):
@@ -92,6 +135,29 @@ class SharedPort(unittest.TestCase):
             stop.set()
             t.join()
 
+    def test_other_programs_do_not_see_it(self):
+        """As Wine lists them: the editor took ours for the pedal."""
+        try:
+            pedal = alsa_midi.SeqPort(name="fake pedal")
+        except (OSError, AttributeError) as e:
+            self.skipTest(f"no ALSA sequencer: {e}")
+        self.addCleanup(pedal.close)
+        page = alsa_midi.SeqPort(pedal.address)
+        self.addCleanup(page.close)
+        lib, c = pedal.lib, alsa_midi.c
+        info = c.create_string_buffer(lib.snd_seq_port_info_sizeof())
+
+        def ports(client):
+            lib.snd_seq_port_info_set_client(info, client)
+            lib.snd_seq_port_info_set_port(info, -1)
+            n = 0
+            while lib.snd_seq_query_next_port(pedal.seq, info) >= 0:
+                n += 1
+            return n
+
+        self.assertEqual(ports(pedal.address[0]), 1)
+        self.assertEqual(ports(page.address[0]), 0)
+
     def test_find_port(self):
         with tempfile.NamedTemporaryFile("w") as f:
             f.write('Client  14 : "Midi Through" [Kernel Legacy]\n'
@@ -106,13 +172,20 @@ class SharedPort(unittest.TestCase):
 
 class Store(unittest.TestCase):
     def test_gaps(self):
-        self.assertEqual(st.SECTORS, 347)
-        self.assertEqual([st.physical(n) for n in (0, 240, 241, 346, 347, 452)],
-                         [0x56F000, 0x65F000, 0x70E000, 0x777000, 0x786000,
-                          0x7EF000])
-        for n in (-1, 453):
+        self.assertEqual(st.SECTORS, 697)
+        self.assertEqual(
+            [st.physical(n) for n in (0, 240, 241, 346, 347, 590, 591, 696)],
+            [0x56F000, 0x65F000, 0x70E000, 0x777000, 0x45C000, 0x54F000,
+             0x786000, 0x7EF000])
+        for n in (-1, 697):
             with self.assertRaises(ValueError):
                 st.physical(n)
+        runs = sorted((a, a + n) for a, n, _ in st.FILE_RUNS)
+        used = [n for a, b in runs for n in range(a, b)]
+        self.assertEqual(len(used), len(set(used)))
+        self.assertEqual(
+            set(range(st.SECTORS)) - set(used),
+            {st.DIRECTORY, *range(st.COPY, st.CONFIGS + st.CONFIG_SECTORS)})
 
     def test_pack7(self):
         for n in (0, 1, 7, 8, 224):
@@ -136,57 +209,272 @@ class Store(unittest.TestCase):
             self.assertEqual(c.pack()[8 + 3], byte)
             self.assertEqual(st.unpack_config(c.pack()).scenes[0].times,
                              times)
-        f = st.File("á" * 30, 26, 5000, 44100, 312, 2)
+        # The low-pass; a patch stored before version 24 has zeros there.
+        self.assertEqual(c.pack()[-36:-4], bytes(32))
+        c.scenes[1].lowpass, c.scenes[1].cutoff = True, 20000
+        c.scenes[2].cutoff = 20                 # off, and remembered
+        self.assertEqual(st.unpack_config(c.pack()), c)
+        self.assertEqual(c.pack()[-34:-30], struct.pack("<2H", 20000, 20))
+        c.scenes[3].lowpass = True
+        self.assertEqual(c.pack()[-30:-28], struct.pack("<H", st.CUTOFF))
+        self.assertEqual(c.pack()[5], 0)        # in the centre, as before 24
+        c.balance = -100
+        self.assertEqual(st.unpack_config(c.pack()), c)
+        # The high-pass, and the filters for all the scenes.
+        self.assertEqual(c.pack()[-72:-36], bytes(36))
+        self.assertEqual(c.pack()[6:8], bytes(2))
+        c.scenes[1].highpass, c.scenes[1].high_cutoff = True, 20000
+        c.scenes[15].high_cutoff = 20
+        c.master = st.Master(True, 30, False, 9000)
+        self.assertEqual(st.unpack_config(c.pack()), c)
+        self.assertEqual(c.pack()[-72:-68], struct.pack("<2H", 30, 9000))
+        self.assertEqual(c.pack()[-66:-64], struct.pack("<H", 20000))
+        self.assertEqual(c.pack()[6:8], b"\x08\0")
+        # One of version 24 to 28, with values where the high-pass is now.
+        old = bytearray(st.Config().pack())
+        full = b"\x23\xff\x7f" * 614
+        struct.pack_into("<H", old, 8 + 8, len(full))
+        old[168:168 + len(full)] = full
+        old[-4:] = struct.pack("<I", zlib.crc32(old[:-4]))
+        got = st.unpack_config(old)
+        self.assertEqual(got.scenes[0].values, full[:1806])
+        self.assertEqual(got.master, st.Master())
+        self.assertEqual({(s.highpass, s.high_cutoff, s.cutoff)
+                          for s in got.scenes}, {(False, 100, 5000)})
+        self.assertEqual(st.unpack_config(got.pack()), got)
+        c.scenes[4].values = bytes(st.VALUES)
+        with self.assertRaises(ValueError):
+            c.pack()
+        f = st.File("á" * 12, ((26, 2), (591, 3)), 20000, 44100, 312, 2, 77)
         self.assertEqual(len(f.pack()), st.FILE_SIZE)
-        self.assertEqual(st.unpack_file(f.pack()).name, "á" * 19)
+        self.assertEqual(st.unpack_file(f.pack()), f)
+        self.assertEqual(f.numbers, [26, 27, 591, 592, 593])
+        self.assertEqual(f.erased_by, [st.FACTORY])
+        self.assertEqual(st.cut("á" * 30, st.NAME), "á" * 12)
+        damaged = bytearray(f.pack())
+        damaged[9] ^= 1
+        self.assertIsNone(st.unpack_file(damaged))
 
-    def test_files_and_scenes_of_version_5(self):
-        link, c = FakeLink(), st.Config(40)
-        c.scenes[3] = st.Scene(True, 1, False, 60, 4, 4, b"\x23\7")
-        sector = st.OLD_CONFIGS + 2
-        link.sectors[sector] = b"\xff" * 2048 + c.pack()
-        files = [st.File("a", 26, 3 * 4096, 1, 0, 1),
-                 st.File("b", 186, 8000 * 4, 1, 0, 1)]
-        data = bytes(i % 253 for i in range(8 * 4096))
-        for k in range(8):
-            link.sectors[186 + k] = data[k * 4096:(k + 1) * 4096]
-        link.sectors[st.DIRECTORY] = b"".join(
-            f.pack() for f in files).ljust(4096, b"\xff")
-        s = st.Store(link)
-        self.assertTrue(s.upgrade())
-        s = st.Store(link)
-        self.assertEqual(s.config(5), c)
-        self.assertIsNone(s.config(4))
-        self.assertEqual(s.files[0], files[0])
-        f = s.files[1]
-        self.assertFalse(range(max(f.sector, st.COPY),
-                               min(f.sector + 8, st.UNSAFE)))
-        self.assertEqual(b"".join(link.read_sector(f.sector + k)
-                                  for k in range(8)), data)
-        self.assertEqual(link.read_sector(sector), b"\xff" * 4096)
-        self.assertFalse(s.upgrade())
-        s.set_config(5, 0, None)                # they do not come back
-        self.assertFalse(s.upgrade())
-        self.assertIsNone(s.config(5))
+    def test_files_stored_before_version_23(self):
+        old = st.File("á" * 30, ((26, 2),), 5000, 44100, 312, 2)
+        self.assertEqual(old.pack()[:4], b"ASCF")
+        got = st.unpack_file(old.pack())
+        self.assertEqual((got.name, got.pieces, got.check),
+                         ("á" * 19, ((26, 2),), None))
+        self.assertEqual(got.pack(), old.pack())
 
-    def test_space_is_reused_and_files_do_not_overlap(self):
+    def test_the_order_in_which_the_space_is_filled(self):
         s = st.Store(FakeLink())
-        for n in (100, 50, 50):
+        for n in (100, 80, 100, 100, 240, 10):
             s.add("x", audio(n * st.SECTOR))
-        s.delete(1)
-        self.assertEqual(s.free_runs(), [(0, 25), (126, 62), (291, 56)])
-        s.add("y", audio(56 * st.SECTOR))       # first where it is safe
-        self.assertEqual(s.files[1].sector, 126)
-        self.assertFalse(s.lost(2))
-        s.link.sectors[s.files[2].sector] = b"\xff" * st.SECTOR
-        self.assertTrue(s.lost(2))
-        s.add("w", audio(5 * st.SECTOR))
-        self.assertEqual(s.files[3].sector, 182)
-        with self.assertRaises(st.StoreError):
-            s.add("z", audio(57 * st.SECTOR))
-        taken = [n for f in s.files if f
-                 for n in range(f.sector, f.sector + f.sectors)]
+        self.assertEqual([f.pieces for f in s.files[:6]], [
+            ((26, 100),),
+            ((126, 62), (0, 18)),       # split, but in the safe gap
+            ((591, 100),), ((241, 100),), ((347, 240),),
+            ((18, 7), (691, 3))])       # split: it does not fit whole
+        self.assertEqual([f.erased_by for f in s.files[:6]],
+                         [[], [], ["factory"], ["update"], ["update"],
+                          ["factory"]])
+        for i, n in enumerate((100, 80, 100, 100, 240, 10)):
+            self.assertEqual(s.read_file(i), audio(n * st.SECTOR).data)
+            self.assertFalse(s.lost(i))
+        taken = [n for f in s.files if f for n in f.numbers]
         self.assertEqual(len(taken), len(set(taken)))
+        erase(s.link, "factory")
+        self.assertEqual([s.lost(i) for i in range(6)],
+                         [False, False, True, False, False, True])
+        with self.assertRaisesRegex(st.StoreError, "No queda espacio"):
+            s.add("z", audio(40 * st.SECTOR))
+
+    def test_all_the_space_can_be_used(self):
+        s = st.Store(FakeLink())
+        for _ in range(4):
+            s.add("x", audio(160 * st.SECTOR))
+        self.assertEqual(sum(n for _, n, _ in s.free_runs()), 3)
+        s.add("y", audio(3 * st.SECTOR))
+        self.assertEqual(s.free_runs(), [])
+        for i in range(4):
+            self.assertEqual(s.read_file(i), audio(160 * st.SECTOR).data)
+
+    def test_too_many_small_gaps(self):
+        s = st.Store(FakeLink())
+        for n in (12, 12, *[10] * 53):
+            s.add("x", audio(n * st.SECTOR))
+        for i in (3, 10, 20, 30, 40, 50):
+            s.delete(i)
+        free = sum(n for _, n, _ in s.free_runs())
+        self.assertGreater(free, 55)
+        with self.assertRaisesRegex(st.StoreError, "trozos"):
+            s.add("y", audio(free * st.SECTOR))
+
+    def test_copy_in_a_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.escenas")
+            s = st.Store(FakeLink())
+            sizes = (187, 106, 100)     # safe, factory, update
+            for i, n in enumerate(sizes):
+                s.add(f"audio {i}", audio(n * st.SECTOR - 7, i + 3))
+            for slot in (4, 5, 98):
+                s.set_config(slot, slot, [
+                    (i < 3, i if i < 3 else None, False, 50, i)
+                    for i in range(16)])
+            want = {n: s.config(n) for n in (4, 5, 98)}
+            self.assertEqual(st.save_copy(s, path), (99, 3, []))
+            area = s.link.patch_area()
+            # An update: only what is missing is written, in its place.
+            erase(s.link, "update")
+            s.set_config(4, 99, None)
+            s.set_config(5, 77, [(True, 2, False, 50)] * 16)
+            kept = s.config(5)
+            got = st.restore_copy(s, path, scenes=False)
+            self.assertEqual(got, dict(files=["audio 2"], patches=[],
+                                       scenes=[]))
+            self.assertEqual([s.read_file(i) for i in range(3)], [
+                audio(n * st.SECTOR - 7, i + 3).data
+                for i, n in enumerate(sizes)])
+            self.assertFalse(any(map(s.lost, range(3))))
+            self.assertEqual(s.config(5), kept)
+            self.assertIsNone(s.config(4))
+            # All: also the patches, and a new one loses its scenes.
+            s.link.set_patch(98, b"other")
+            s.link.set_patch(20, b"new")
+            s.set_config(98, 1, None)
+            s.set_config(20, 1, [(True, 1, False, 50)] * 16)
+            got = st.restore_copy(s, path)
+            self.assertEqual(got, dict(files=[], patches=["21 P20", "99 P98"],
+                                       scenes=["5 P4", "6 P5", "99 P98"]))
+            self.assertEqual((s.link.patch_area(), s.link.loads), (area, 1))
+            self.assertEqual(s.config(4), want[4])
+            self.assertEqual(s.config(5), want[5])
+            self.assertEqual(s.config(98), want[98])
+            self.assertIsNone(s.config(20))
+            s.link.left = 0                 # again: nothing to write
+            self.assertEqual(st.restore_copy(s, path)["patches"], [])
+            s.link.left = None
+            # Another pedal: the files have other numbers.
+            t = st.Store(FakeLink())
+            t.add("mine", audio(50, 9))
+            self.assertEqual(len(st.restore_copy(t, path)["scenes"]), 3)
+            c = t.config(98)
+            self.assertEqual([x.file for x in c.scenes[:4]], [1, 2, 3, None])
+            self.assertEqual(t.read_file(3), s.read_file(2))
+            self.assertEqual(t.files[0].name, "mine")
+            # Without space nothing is changed.
+            t = st.Store(FakeLink())
+            t.add("big", audio(243 * st.SECTOR))
+            t.add("big", audio(106 * st.SECTOR))
+            before = dict(t.link.sectors)
+            with self.assertRaisesRegex(st.StoreError, "No hay espacio"):
+                st.restore_copy(t, path)
+            self.assertEqual(t.link.sectors, before)
+
+    def test_a_restore_that_is_cut(self):
+        """No patch is left with the scenes of another one, at any point, and
+        doing it again ends it."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.escenas")
+            s = st.Store(FakeLink())
+            used = range(0, 99, 9)
+            for slot in used:
+                s.set_config(slot, slot, [(True, None, False, 50)] * 16)
+            st.save_copy(s, path)
+            good = s.link.patch_area(), s.configs()
+            for slot in range(0, 99, 2):
+                s.link.set_patch(slot, f"other {slot}".encode())
+                s.set_config(slot, 100, [(True, None, True, 9)] * 16)
+            now = bytes(s.link.area), dict(s.link.sectors), s.configs()
+            cut = 0
+            while True:
+                s.link.area[:], s.link.sectors = now[0], dict(now[1])
+                s.link.left = cut
+                try:
+                    st.restore_copy(s, path)
+                    break
+                except st.StoreError:
+                    pass
+                for slot, c in enumerate(s.configs()):
+                    if c is None:
+                        continue
+                    r = s.link.patch(slot)
+                    at = slot * st.RECORD
+                    self.assertIn((r, c), [
+                        (a[at:at + st.RECORD], cs[slot])
+                        for a, cs in (good, (now[0], now[2]))], (cut, slot))
+                s.link.left = None
+                st.restore_copy(s, path)
+                self.assertEqual((s.link.patch_area(), s.configs()), good)
+                cut += 1
+            self.assertGreater(cut, 60)
+            self.assertEqual((s.link.patch_area(), s.configs()), good)
+
+    def test_a_copy_of_before(self):
+        """Version 1: only the patches with scenes; the others stay."""
+        with tempfile.TemporaryDirectory() as d:
+            path, s = os.path.join(d, "a"), st.Store(FakeLink())
+            s.set_config(4, 70, [(True, None, False, 50)] * 16)
+            want = s.config(4), s.link.patch(4)
+            st.save_copy(s, path)
+            with zipfile.ZipFile(path) as z:
+                info = json.loads(z.read("escenas.json"))
+            info.update(version=1, patches=info["patches"][4:5])
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("escenas.json", json.dumps(info))
+            for slot in (4, 5):
+                s.link.set_patch(slot, b"other")
+                s.set_config(slot, 1, [(True, None, False, 5)] * 16)
+            kept = s.config(5), s.link.patch(5)
+            st.restore_copy(s, path)
+            self.assertEqual((s.config(4), s.link.patch(4)), want)
+            self.assertEqual((s.config(5), s.link.patch(5)), kept)
+
+    def test_a_copy_without_what_is_lost(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.escenas")
+            s = st.Store(FakeLink())
+            s.add("big", audio(187 * st.SECTOR))
+            s.add("gone", audio(9000))
+            s.set_config(0, 70, [(True, 1, False, 50)] * 16)
+            erase(s.link, "factory")
+            self.assertEqual(st.save_copy(s, path), (99, 1, ["gone"]))
+            t = st.Store(FakeLink())
+            st.restore_copy(t, path)
+            self.assertIsNone(t.config(0).scenes[0].file)
+
+    def test_files_that_are_not_a_copy(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, s = os.path.join(d, "a"), st.Store(FakeLink())
+            s.add("x", audio(5000))
+            s.set_config(0, 70, [(True, 0, False, 50)] * 16)
+            st.save_copy(s, path)
+            with zipfile.ZipFile(path) as z:
+                info = json.loads(z.read("escenas.json"))
+                sound = z.read("audio/00.bin")
+            cases = [lambda i: i.update(format="x"),
+                     lambda i: i.update(version=3),
+                     lambda i: i.pop("files"),
+                     lambda i: i["files"][0].update(crc=1),
+                     lambda i: i["files"][0].update(channels=3),
+                     lambda i: i["files"][0].update(id=7),
+                     lambda i: i["patches"][0].update(slot=99),
+                     lambda i: i["patches"][0].update(scenes="AAAA"),
+                     lambda i: i["patches"][0].update(patch="?"),
+                     lambda i: i["patches"][0].update(patch="AAAA"),
+                     lambda i: i["patches"][1].update(slot=0)]
+            for n, change in enumerate(cases):
+                bad = json.loads(json.dumps(info))
+                change(bad)
+                with zipfile.ZipFile(path, "w") as z:
+                    z.writestr("escenas.json", json.dumps(bad))
+                    z.writestr("audio/00.bin", sound)
+                before = dict(s.link.sectors)
+                with self.subTest(n), self.assertRaises(st.StoreError):
+                    st.restore_copy(s, path)
+                self.assertEqual(s.link.sectors, before)
+            for data in (b"", b"PK\3\4 no", sound):
+                with open(path, "wb") as f:
+                    f.write(data)
+                with self.assertRaises(st.StoreError):
+                    st.restore_copy(s, path)
 
     def test_neighbour_patches_are_kept(self):
         s = st.Store(FakeLink())
@@ -235,12 +523,32 @@ class Page(unittest.TestCase):
         self.assertFalse(patch["exists"])
         self.assertEqual(patch["name"], "P3")
         self.assertEqual({s["times"] for s in patch["scenes"]}, {1})
-        patch["scenes"][1].update(used=True, mono=True, volume=30, times=32)
+        patch["scenes"][1].update(used=True, mono=True, volume=30, times=32,
+                                  lowpass=True, cutoff=20000,
+                                  highpass=True, high_cutoff=20)
+        patch["master"] = dict(highpass=True, high_cutoff=40,
+                               lowpass=False, cutoff=7000)
         status, data = self.ask("POST", "/save?slot=3", json.dumps(patch))
         self.assertEqual(status, 200)
         got = json.loads(data)
         self.assertTrue(got["exists"])
         self.assertEqual(got["scenes"], patch["scenes"])
+        self.assertEqual(got["balance"], 0)
+        self.assertEqual(got["master"], patch["master"])
+        for balance, status in ((-100, 200), (101, 400), (35, 200)):
+            patch["balance"] = balance
+            self.assertEqual(self.ask("POST", "/save?slot=3",
+                                      json.dumps(patch))[0], status)
+        self.assertEqual(self.app.store.config(3).balance, 35)
+        for wrong in (19, 20001):
+            for where in (patch["scenes"][1], patch["master"]):
+                for key in ("cutoff", "high_cutoff"):
+                    good, where[key] = where[key], wrong
+                    status, data = self.ask("POST", "/save?slot=3",
+                                            json.dumps(patch))
+                    where[key] = good
+                    self.assertEqual(status, 400)
+                    self.assertIn("20 a 20000 Hz", json.loads(data)["error"])
         self.assertEqual(json.loads(self.ask(
             "POST", "/save?slot=3", "null")[1])["exists"], False)
 
@@ -262,12 +570,80 @@ class Page(unittest.TestCase):
         for i in (0, 1):
             c.scenes[i] = st.Scene(True, 2, True, 44, 0x1FF, 5, b"\x23\7")
         self.app.store._write_config(3, c.pack())
-        self.assertEqual(self.ask("POST", "/copy?slot=3&scene=2")[0], 200)
+        self.assertEqual(
+            self.ask("POST", "/copy?slot=3&scene=2&source=0")[0], 200)
         got = self.app.store.config(3)
         self.assertEqual(got.scenes[0], c.scenes[0])
         self.assertEqual(got.scenes[1], st.Scene(True, 2, True, 44))
-        self.assertEqual(self.ask("POST", "/copy?slot=4&scene=2")[0], 400)
-        self.assertEqual(self.ask("POST", "/copy?slot=3&scene=0")[0], 400)
+        # From another scene: its effects, not its audio.
+        c.scenes[1] = st.Scene(True, 1, False, 20, lowpass=True, cutoff=300)
+        self.app.store._write_config(3, c.pack())
+        self.assertEqual(
+            self.ask("POST", "/copy?slot=3&scene=2&source=1")[0], 200)
+        c.scenes[1] = st.Scene(True, 1, False, 20, 0x1FF, 5, b"\x23\7",
+                               lowpass=True, cutoff=300)
+        self.assertEqual(self.app.store.config(3), c)
+        for wrong in ("slot=4&scene=2&source=0", "slot=3&scene=0&source=1",
+                      "slot=3&scene=2&source=2", "slot=3&scene=2&source=17",
+                      "slot=3&scene=2&source=-1"):
+            self.assertEqual(self.ask("POST", "/copy?" + wrong)[0], 400)
+        self.assertEqual(self.app.store.config(3), c)
+        c.scenes[0].values = bytes(st.VALUES // 2 + 2)      # no room for two
+        c.scenes[1].values = b""
+        self.app.store._write_config(3, c.pack())
+        status, data = self.ask("POST", "/copy?slot=3&scene=2&source=1")
+        self.assertEqual(status, 400)
+        self.assertIn("No caben", json.loads(data)["error"])
+        self.assertEqual(self.app.store.config(3), c)
+
+    def test_the_pedal_does_not_reply(self):
+        told, link = [], self.app.link
+        link.heard, link.there, link.replies = 0.0, True, True
+        link.connect_again = lambda: link.there
+        state = link.state
+
+        def ask_state():
+            if not link.replies:
+                raise st.StoreError("La pedalera dejó de responder")
+            return state()
+
+        link.state = ask_state
+        with tempfile.TemporaryDirectory() as d:
+            journal = scenes.Journal(d)
+            guard = scenes.Guard(self.app, journal, told.append)
+
+            def alive():
+                return json.loads(self.ask("POST", "/alive")[1])["trouble"]
+
+            self.assertIsNone(alive())                  # no guard
+            self.app.guard = guard
+            guard.look()
+            self.assertIsNone(alive())
+            link.replies = False
+            guard.look()
+            guard.look()
+            self.assertTrue(alive()["frozen"])
+            self.assertEqual(len(told), 1)              # only once
+            link.there = False                          # turned off...
+            guard.look()
+            self.assertFalse(alive()["frozen"])
+            link.there = True                           # ... starting...
+            guard.look()
+            self.assertEqual(len(told), 1)
+            link.replies = True                         # ... and on
+            guard.look()
+            self.assertIsNone(alive())
+            link.replies, link.there = False, False     # off is no alarm
+            guard.look()
+            self.assertEqual(len(told), 1)
+            link.heard = scenes.time.monotonic()        # it has just replied
+            guard.trouble = None
+            guard.look()
+            self.assertIsNone(alive())
+            with open(journal.path, encoding="utf-8") as f:
+                text = f.read()
+        self.assertEqual([text.count(x) for x in (
+            "NO RESPONDE", "APAGADA", "RESPONDE OTRA VEZ")], [2, 2, 1])
 
     def test_all_is_written_in_the_log(self):
         with tempfile.TemporaryDirectory() as d:
@@ -275,13 +651,15 @@ class Page(unittest.TestCase):
             self.server.RequestHandlerClass = scenes.handler(
                 self.app, "key", journal)
             patch = json.loads(self.ask("POST", "/patch?slot=3")[1])
-            patch["scenes"][1].update(used=True, mono=True, volume=30)
+            patch["scenes"][1].update(used=True, mono=True, volume=30,
+                                      lowpass=True, cutoff=800)
+            patch["balance"] = -40
             self.ask("POST", "/log", "botón: Guardar\nen".encode())
             self.ask("POST", "/log", b"foreign", token="other")
             self.ask("POST", "/save?slot=3", json.dumps(patch))
             for _ in range(3):
                 self.ask("POST", "/watch?slot=3")       # nothing new: once
-                self.ask("POST", "/copy?slot=4&scene=2")
+                self.ask("POST", "/copy?slot=4&scene=2&source=0")
             self.app.link.state = lambda: dict(
                 scene=2, enabled=True, playing=True, patch=3, general=70,
                 volume=30)
@@ -292,7 +670,8 @@ class Page(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(lines[0], "página    botón: Guardar en")
         self.assertIn("acción    empieza: guardar el patch 4: volumen general "
-                      "70; escena 2: sin audio, 1 vez, volumen 30, mono", lines)
+                      "70, balance 40 a la izquierda; escena 2: sin audio, 1 vez, volumen 30, mono, "
+                      "filtro de agudos 800 Hz", lines)
         self.assertRegex(text, r"acción    hecho en [\d.]+ s: guardar el "
                                "patch 4\n")
         self.assertIn("pedalera  patch 4, escena 0, con escenas sí, audio "
@@ -311,6 +690,42 @@ class Page(unittest.TestCase):
                     contextlib.redirect_stderr(null):
                 journal.write("página", "x")
             journal.write("página", "x")
+
+    def test_copy_and_restore(self):
+        self.app.store.add("x", audio(5000))
+        patch = json.loads(self.ask("POST", "/patch?slot=3")[1])
+        patch["scenes"][1].update(used=True, file=0)
+        self.ask("POST", "/save?slot=3", json.dumps(patch))
+        status, copy = self.ask("POST", "/backup")
+        self.assertEqual((status, copy[:2]), (200, b"PK"))
+        self.ask("POST", "/save?slot=3", "null")
+        self.ask("POST", "/delete?id=0")
+        self.app.link.set_patch(7, b"other")
+        with tempfile.TemporaryDirectory() as d:
+            self.app.copies = os.path.join(d, "copies")
+            status, data = self.ask("POST", "/restore?scenes=1", copy)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(data), dict(
+                files=["x"], patches=["8 P7"], scenes=["4 P3"]))
+            # What there was is kept first.
+            [before] = os.listdir(self.app.copies)
+            _, patches = st.read_copy(os.path.join(self.app.copies, before))
+            self.assertEqual(patches[7][1], "other")
+            self.assertIsNone(patches[3][3])
+            # If it cannot be, nothing is changed.
+            self.app.link.set_patch(7, b"other")
+            self.app.copies = os.path.join(d, "copies", before)
+            status, data = self.ask("POST", "/restore?scenes=1", copy)
+            self.assertEqual(status, 400)
+            self.assertIn("No se ha cambiado nada", json.loads(data)["error"])
+            self.assertEqual(self.app.link.patch(7)[:5], b"other")
+            self.app.copies = None
+        got = json.loads(self.ask("POST", "/patch?slot=3")[1])
+        self.assertEqual(got["scenes"], patch["scenes"])
+        info = json.loads(self.ask("POST", "/overview")[1])
+        self.assertEqual(info["files"][0]["erased_by"], [])
+        self.assertFalse(info["files"][0]["lost"])
+        self.assertEqual(self.ask("POST", "/restore?scenes=1", b"no")[0], 400)
 
     def test_errors_are_explained(self):
         patch = json.loads(self.ask("POST", "/patch?slot=3")[1])

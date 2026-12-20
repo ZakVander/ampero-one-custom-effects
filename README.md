@@ -235,8 +235,8 @@ stored in the pedal**, such as a backing track, while you play live.
   scene stops it.
 - Each scene can have a **high-pass and a low-pass filter** for its audio, from
   20 to 20000 Hz (12 dB per octave, as the Low Cut and Hi Cut of the CAB).
-  Each patch can have two more for the audio of all its scenes, and a
-  **balance** between left and right. The guitar does not change.
+  Each patch can have two more for the audio of all its scenes, a switch to make
+  it all **mono**, and a **balance** between left and right. The guitar does not change.
 - In those patches, the encoder on the home screen changes the volume of the
   audio, and the screen shows the scene (`E1`, `E2`...) before the name.
 - Everything is stored in the pedal: the computer is only needed to set it

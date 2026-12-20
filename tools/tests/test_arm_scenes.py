@@ -1432,6 +1432,44 @@ class Emulated(unittest.TestCase):
         self.assertEqual(self.link.player()[1], 0)
 
     @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_mono_for_all(self):
+        """Left 220 Hz, right 331: half of both on each side, also filtered
+        and with the balance, which goes after."""
+        a, part = self.add(self.stereo), slice(8192, 8192 + 13230)
+        levels = lambda got: [[tone(side[part], f) for f in (220, 331)]
+                              for side in got]
+        (low, _), (_, high) = levels(self.through(a))
+        own, f = st.Master(lowpass=True, cutoff=200), st.Master
+        filtered = levels(self.through(a, own, f(True, 331)))
+        for name, got, want in (
+                ("alone", self.through(a, master=f(mono=True)),
+                 (low / 2, high / 2)),
+                ("filtered", self.through(a, own, f(True, 331, mono=True)),
+                 (filtered[0][0] / 2, filtered[1][1] / 2))):
+            with self.subTest(name):
+                self.assertEqual(got[0], got[1])
+                for x, y in zip(levels(got)[0], want):
+                    self.assertAlmostEqual(x / y, 1, delta=0.03)
+        # Only the right: it has the left too. And so in the next scene.
+        self.store.set_config(0, 70, [
+            (i < 2, a, False, 70, 1, False, 5000, False, 100)
+            for i in range(16)], balance=100, master=f(mono=True))
+        self.load(self.scenes, 1)
+        self.blocks(2)
+        for s in (1, 2):
+            self.press(self.scenes)
+            self.blocks(1)
+            left, right = self.blocks(420)
+            with self.subTest(scene=s):
+                self.assertEqual(max(map(abs, left[part])), 0)
+                self.assertAlmostEqual(tone(right[part], 220) / (low / 2), 1,
+                                       delta=0.03)
+        self.save()
+        self.save(2)
+        self.assertEqual([self.store.config(s).master for s in (0, 2)],
+                         [f(mono=True)] * 2)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
     def test_filters_for_all_are_kept(self):
         a, all_ = self.add(self.stereo), st.Master(True, 1000, False, 60)
         p = self.scenes

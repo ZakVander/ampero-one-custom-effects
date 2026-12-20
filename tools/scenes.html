@@ -1,48 +1,153 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Escenas - Ampero One</title>
 <style>
-:root { color-scheme: light dark; --line: #8884; --accent: #2a7; }
-body { font: 15px/1.45 system-ui, sans-serif; max-width: 1200px;
-       margin: 1.5rem auto; padding: 0 1rem; }
-h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 2rem; }
+/* As the Ampero Editor: its colours, read from its images. Everything is drawn
+   here; nothing of Hotone's is copied. */
+:root { color-scheme: dark; --dark: #0c0c0c; --key: #161717; --text: #e8e4da;
+        /* These change with the theme (THEMES, below). */
+        --main: #d9b776; --ink: #d9b776; --on: #000; --warm: #3d372a;
+        --dim: #6b5a3a; --line: #35322b; --panel: #181817;
+        --edge: color-mix(in srgb, var(--main) 85%, #000);
+        --soft: color-mix(in srgb, var(--warm) 35%, var(--panel));
+        accent-color: var(--main); }
+* { box-sizing: border-box; }
+body { font: 15px/1.45 "Exo 2", "Exo", system-ui, sans-serif; margin: 0;
+       padding: 1.2rem; color: var(--text);
+       background: #2b2b2b repeating-linear-gradient(0deg, #fff0 0 2px,
+         #ffffff06 2px 3px); }
+main { max-width: 1280px; min-width: min-content; margin: auto; background: var(--panel);
+       border: 2px solid var(--edge); border-radius: 12px;
+       box-shadow: 0 0 0 3px #020202, 0 0 0 5px #3a3a3a, 0 8px 24px #000a; }
+header { display: flex; justify-content: space-between; align-items: center;
+         flex-wrap: wrap; gap: .5rem 1rem; padding: .9rem 1.4rem; border-bottom: 2px solid var(--edge);
+         border-radius: 10px 10px 0 0; background:
+           linear-gradient(90deg, var(--panel), var(--warm) 50%, var(--panel)); }
+h1 { font-size: 1.35rem; font-weight: 500; letter-spacing: .14em; margin: 0;
+     text-transform: uppercase; color: var(--ink); }
+h1 b { font-weight: 700; color: var(--on); background: var(--main);
+       padding: 0 .35em; border-radius: 4px; letter-spacing: .08em; }
+section { padding: .4rem 1.4rem 1rem; }
+section + section { border-top: 1px solid var(--dim); }
+h2 { font-size: 1rem; font-weight: 600; letter-spacing: .1em;
+     text-transform: uppercase; color: var(--ink); margin: .8rem 0 .6rem; }
 table { border-collapse: collapse; width: 100%; }
-th, td { text-align: left; padding: .35rem .5rem;
+th, td { text-align: left; padding: .4rem .5rem;
          border-bottom: 1px solid var(--line); }
+th { color: var(--ink); font-weight: 500; font-size: .87em;
+     border-bottom-color: var(--dim); }
 tr.off td:nth-child(n+3) { opacity: .4; }
-tr.now { background: #2a72; }
+tr.now { background: var(--warm); }
+tr.now td:first-child { box-shadow: inset 3px 0 var(--main);
+                        color: var(--ink); font-weight: 700; }
 select, button, input { font: inherit; }
-select { max-width: 17rem; }
+
+button, ::file-selector-button { color: var(--ink); cursor: pointer;
+  background: var(--key); border: 1px solid var(--edge); border-radius: 3px;
+  box-shadow: inset 0 0 0 2px #000; padding: .38rem .9rem; }
+button:hover, ::file-selector-button:hover { background: var(--warm); }
+button:active, ::file-selector-button:active, #save.dirty {
+  background: var(--main); color: var(--on); }
+#save.dirty { font-weight: 600; }
+#save.dirty:hover { background: color-mix(in srgb, var(--main) 80%, #fff); }
+button:disabled { opacity: .45; cursor: default; }
+::file-selector-button { font: inherit; margin-right: .8rem; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+select, input[type=number] { color: var(--text); background-color: var(--dark);
+  border: 1px solid var(--dim); border-radius: 3px; padding: .25rem .5rem; }
+select { max-width: 17rem; appearance: none; padding-right: 1.6rem;
+  background-image: conic-gradient(from -45deg at 50% 100%, var(--main) 90deg,
+    #0000 0); background-size: 10px 5px;
+  background-repeat: no-repeat; background-position: right 8px center; }
+select:hover, input[type=number]:hover { border-color: var(--edge); }
+option { background: var(--dark); color: var(--text); }
+
+input[type=checkbox] { appearance: none; width: 1.15rem; height: 1.15rem;
+  margin: 0; border: 1px solid #cfcfcf; border-radius: 3px; cursor: pointer;
+  vertical-align: -.2rem; }
+input[type=checkbox]:checked { background: #fff linear-gradient(#0000, #0000);
+  border-color: #fff; }
+input[type=checkbox]:checked::before { content: ""; display: block;
+  width: .34rem; height: .68rem; margin: .06rem auto 0; rotate: 42deg;
+  border: solid #222; border-width: 0 2px 2px 0; }
+/* The lamp of a block: on or off. */
+input.lamp { border-radius: 50%; border: 2px solid #8a8a8a;
+  background: radial-gradient(circle, #5d5d5d 38%, #111 44%); }
+input.lamp:checked { border-color: var(--edge);
+  background: radial-gradient(circle, color-mix(in srgb, var(--main) 45%, #fff) 20%, var(--main) 42%,
+    color-mix(in srgb, var(--main) 45%, #000) 48%);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--main) 60%, #0000); }
+input.lamp:checked::before { content: none; }
+
+input[type=range] { appearance: none; background: none; height: 1.5rem;
+  vertical-align: middle; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 8px;
+  border-radius: 4px; background: #070707; border: 1px solid #33302a; }
+input[type=range]::-moz-range-track { height: 8px; border-radius: 4px;
+  background: #070707; border: 1px solid #33302a; }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px;
+  height: 22px; margin-top: -8px; border-radius: 4px; border: 1px solid #000;
+  background: linear-gradient(var(--main), var(--main)) center / 2px 14px
+    no-repeat, linear-gradient(90deg, #454545, #232323 35%, #1a1a1a);
+  box-shadow: 0 0 0 1px #4a4a4a, 0 2px 4px #000; }
+input[type=range]::-moz-range-thumb { width: 12px; height: 20px;
+  border-radius: 4px; border: 1px solid #000;
+  background: linear-gradient(var(--main), var(--main)) center / 2px 14px
+    no-repeat, linear-gradient(90deg, #454545, #232323 35%, #1a1a1a);
+  box-shadow: 0 0 0 1px #4a4a4a, 0 2px 4px #000; }
+input:disabled { opacity: .4; cursor: default; }
+output { color: var(--ink); display: inline-block; min-width: 1.8em; }
+.volume { white-space: nowrap; }
+.volume input { width: 7rem; }
+.times { width: 4.4rem; }
+.actions button { margin-bottom: .3rem; }
+
 .row { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap;
        margin: .6rem 0; }
 .filter { white-space: nowrap; display: flex; gap: .4rem;
           align-items: center; }
-.filter label { width: 3.6rem; }
+.filter + .filter { margin-top: .3rem; }
+.filter label { width: 4rem; }
 .filter input[type=range] { width: 8rem; }
 .filter input[type=number] { width: 5rem; }
-.small { font-size: .85em; opacity: .75; }
-#message { position: sticky; top: 0; padding: .5rem .8rem; border-radius: 6px;
-           background: #2a73; backdrop-filter: blur(8px); min-height: 1.4em; }
-#message.error { background: #d436; }
-#patch { font-size: 1.25rem; font-weight: 600; margin: .6rem 0; }
-#away { padding: .5rem .8rem; border-radius: 6px; background: #da25; }
+.small { font-size: .85em; color: #a9a498; }
+tr.now .small { color: var(--text); }
+#message { position: sticky; top: 0; z-index: 1; padding: .5rem 1.4rem;
+           background: var(--soft); border-bottom: 1px solid var(--dim);
+           min-height: 2.4em; }
+#message.error { background: #5c1c20; color: #fff; }
+/* As the screen with the name of the preset. */
+#patch { font-size: 1.3rem; font-weight: 600; margin: .6rem 0;
+         color: var(--ink); padding: .45rem 1rem; display: inline-block;
+         min-width: 20rem; border: 1px solid var(--edge); border-radius: 3px;
+         box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 4px #000;
+         background: radial-gradient(var(--warm), var(--soft)); }
+#away { padding: .5rem .8rem; border-radius: 3px; background: var(--warm);
+        border: 1px solid var(--main); }
 #away[hidden] { display: none; }
-#trouble { position: sticky; top: 0; z-index: 2; padding: .8rem 1rem;
-           margin-bottom: .6rem; border-radius: 6px; background: #b3202c;
-           color: #fff; font-weight: 600; }
+#trouble { position: sticky; top: 0; z-index: 2; padding: .8rem 1.4rem;
+           background: #b3202c; color: #fff; font-weight: 600; }
 #trouble.off { background: #765300; }
-#save.dirty { background: var(--accent); color: #fff; }
-meter { width: 16rem; }
+/* Drawn in its background: each browser has other parts inside. */
+meter { width: 16rem; height: 12px; appearance: none; border-radius: 6px;
+        border: 1px solid var(--dim); overflow: hidden; background:
+          linear-gradient(90deg, var(--main) var(--used, 0%), #070707 0); }
+meter::-webkit-meter-inner-element { visibility: hidden; }
+meter::-moz-meter-bar { background: none; }
 </style>
 </head>
 <body>
-<h1>Escenas de la Ampero One</h1>
+<main>
+<header><h1>Escenas · Ampero <b>One</b></h1>
+  <label>Colores <select id="theme"></select></label></header>
 <div id="trouble" role="alert" hidden></div>
 <div id="message" role="status">Leyendo la pedalera…</div>
 
+<section>
 <h2>Escenas del patch</h2>
 <p id="patch"></p>
 <div id="away" class="row" role="alert" hidden>
@@ -65,7 +170,9 @@ meter { width: 16rem; }
   <button id="balanceCentre">Centrar</button>
 </div>
 <div class="row"><span>Filtros de los audios de todas las escenas:</span>
-  <div id="master"></div></div>
+  <div id="master"></div>
+  <label title="En todas las escenas de este patch">
+    <input id="monoAll" type="checkbox"> Mono en todas las escenas</label></div>
 <table>
   <thead><tr><th>Escena</th><th>Usar</th><th>Audio</th><th>Veces</th>
     <th>Mono</th><th>Volumen</th><th>Filtros del audio</th><th>Efectos guardados con SAVE</th><th></th></tr></thead>
@@ -88,8 +195,11 @@ suman a los de cada una. Cada escena es independiente: lo que guardes en una, ta
 0, no afecta a las demás. La escena 0 es el patch normal, sin audio.
 El balance vale para todas las escenas del patch: en el centro suenan igual los
 dos lados, y hacia un lado va bajando el otro hasta callarlo. Si el audio es
-estéreo y usas un solo lado, marca «Mono» para no perder lo del otro.</p>
+estéreo y usas un solo lado, marca «Mono» en la escena, o «Mono en todas las
+escenas», para no perder lo del otro: junta los dos lados antes del balance.</p>
+</section>
 
+<section>
 <h2>Audios</h2>
 <div class="row"><meter id="space" min="0" max="1"></meter>
   <span id="spaceText"></span></div>
@@ -111,7 +221,9 @@ estéreo y usas un solo lado, marca «Mono» para no perder lo del otro.</p>
 <p class="small">Los audios que se borran al actualizar el firmware o al
 restablecer la pedalera de fábrica se recuperan desde una copia. Las escenas no
 se borran.</p>
+</section>
 
+<section>
 <h2>Copia en un archivo</h2>
 <div class="row">
   <button id="backup">Guardar una copia</button>
@@ -124,6 +236,8 @@ audios. «Restaurar todo» deja esos patches y sus escenas como estaban al
 guardarla, y antes guarda sola otra copia de lo que haya ahora en la
 carpeta work/scenes-copies. Los ajustes globales de la pedalera no están en la
 copia.</p>
+</section>
+</main>
 
 <script>
 const token = new URLSearchParams(location.search).get("token");
@@ -158,7 +272,7 @@ function nameOf(e) {
   const row = e.closest("#scenes tr"), file = e.closest("#files tr");
   const text = e.tagName === "BUTTON" ? e.textContent :
     {file: "Archivo", volume: "Volumen general", balance: "Balance", kbps: "Calidad",
-     copy: "Copia", fileMono: "Almacenar en mono"}[e.id] || e.ariaLabel || "Audio";
+     copy: "Copia", monoAll: "Mono en todas las escenas", theme: "Colores", fileMono: "Almacenar en mono"}[e.id] || e.ariaLabel || "Audio";
   return (row ? "escena " + row.cells[0].textContent + ", " : "") +
     (file ? "«" + file.cells[0].textContent + "», " : "") +
     text.replace(/ (de )?la escena \d+$/, "").replace(/^Escena \d+ /, "");
@@ -207,6 +321,41 @@ const time = s => Math.floor(s / 60) + ":" +
   String(Math.round(s % 60)).padStart(2, "0");
 const size = n => (n / 1024).toFixed(0) + " KB";
 
+// The pedal's own themes (GLOBAL, Display, COLOR), read from its firmware:
+// main colour, its text, text over it, highlight, borders, lines, background.
+// The text is lighter where the main colour would be hard to read.
+const THEMES = {
+  editor: ["Dorado del editor", "#d9b776", "#d9b776", "#000", "#3d372a", "#6b5a3a",
+    "#35322b", "#181817"],
+  gold: ["Dorado", "#a2865a", "#c0ad8f", "#000", "#4b4030", "#706758",
+    "#292724", "#131212"],
+  red: ["Rojo", "#df4646", "#eb8c8c", "#000", "#5a3131", "#4e3939",
+    "#302626", "#1a1516"],
+  blue: ["Azul", "#3b4fe7", "#9da7f3", "#fff", "#3b3f5d", "#373a4f",
+    "#242429", "#18191c"],
+  purple: ["Morado", "#865cbf", "#b9a0da", "#fff", "#453956", "#635671",
+    "#262329", "#1a181c"],
+  cyan: ["Cian", "#49afd9", "#a8d9ed", "#000", "#415e6a", "#45565d",
+    "#272d2f", "#181b1c"],
+  green: ["Verde", "#65c367", "#8ad18b", "#000", "#3b553c", "#587059",
+    "#242924", "#181c19"],
+  orange: ["Naranja", "#d98d43", "#eabf96", "#000", "#664f3b", "#5d5146",
+    "#2f2720", "#1b1815"],
+};
+function setTheme(id) {
+  if (!Object.hasOwn(THEMES, id)) id = "editor";
+  ["main", "ink", "on", "warm", "dim", "line", "panel"].forEach((name, i) =>
+    document.documentElement.style.setProperty("--" + name, THEMES[id][i + 1]));
+  $("theme").value = id;
+}
+$("theme").append(...Object.entries(THEMES).map(([value, [textContent]]) =>
+  make("option", {value, textContent})));
+// Kept by the program: some browsers forget in a week what a page stores.
+setTheme(document.documentElement.dataset.theme);
+$("theme").onchange = e => {
+  setTheme(e.target.value);
+  ask("/theme", {id: e.target.value}).catch(() => {});
+};
 function drawPatch() {
   const now = info.state.patch, away = dirty && now !== slot;
   $("patch").textContent = slot === null ? "Patch de fábrica" :
@@ -236,12 +385,14 @@ function drawFiles() {
         say("Audio borrado");
       })})))));
   $("space").value = info.used / info.total;
+  $("space").style.setProperty("--used", 100 * info.used / info.total + "%");
   $("spaceText").textContent = size(info.used) + " de " + size(info.total) +
     " ocupados";
 }
 function drawBalance() {
   $("master").replaceChildren(...drawFilters(patch.master,
     "de todas las escenas"));
+  $("monoAll").checked = patch.master.mono;
   const b = patch.balance, side = b < 0 ? "izquierda" : "derecha";
   $("balance").value = b;
   $("balanceText").textContent = !b ? "centro" : Math.abs(b) === 100 ?
@@ -319,7 +470,8 @@ function drawScenes() {
       ...info.files.map(f => make("option",
         {value: f.id, textContent: f.name})));
     file.value = s.file ?? "";
-    const times = make("select", {ariaLabel: "Veces que suena",
+    const times = make("select", {className: "times",
+      ariaLabel: "Veces que suena",
       title: "Veces que suena el audio antes de quedar solo la guitarra",
       onchange: e => { s.times = +e.target.value; touched(); }},
       ...Array.from({length: 33}, (_, n) => make("option",
@@ -337,6 +489,7 @@ function drawScenes() {
     row.append(
       make("td", {textContent: i + 1}),
       make("td", {}, make("input", {type: "checkbox", checked: s.used,
+        className: "lamp",
         ariaLabel: "Usar la escena " + (i + 1), onchange: e => {
           s.used = e.target.checked; touched(); drawScenes(); }})),
       make("td", {}, file),
@@ -344,14 +497,15 @@ function drawScenes() {
       make("td", {}, make("input", {type: "checkbox", checked: s.mono,
         ariaLabel: "Escena " + (i + 1) + " en mono", onchange: e => {
           s.mono = e.target.checked; touched(); }})),
-      make("td", {}, make("input", {type: "range", min: 0, max: 100, step: 2,
+      make("td", {className: "volume"}, make("input", {type: "range",
+        min: 0, max: 100, step: 2,
         value: s.volume, ariaLabel: "Volumen de la escena " + (i + 1),
         oninput: e => { s.volume = +e.target.value;
           text.textContent = s.volume; touched(); }}), " ", text),
       make("td", {}, ...drawFilters(s, "de la escena " + (i + 1))),
       make("td", {textContent: changes.join(", ") || "igual que el patch",
                   className: "small"}),
-      make("td", {}, here && patch.exists && s.used ? make("button",
+      make("td", {className: "actions"}, here && patch.exists && s.used ? make("button",
         {textContent: "Probar", onclick: () => run(async () => {
           if (dirty) throw new Error("Guarda primero los cambios");
           info.state = await ask("/state");
@@ -396,6 +550,8 @@ $("drop").onclick = () => run(async () => {
 });
 $("volume").oninput = e => { patch.volume = +e.target.value;
   $("volumeText").textContent = patch.volume; touched(); };
+$("monoAll").onchange = e => { patch.master.mono = e.target.checked;
+  touched(); };
 $("balance").oninput = e => { patch.balance = +e.target.value;
   drawBalance(); touched(); };
 $("balanceCentre").onclick = () => { patch.balance = 0;

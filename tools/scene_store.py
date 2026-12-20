@@ -201,11 +201,12 @@ class Scene:
 
 @dataclass
 class Master:
-    """Filters for all the scenes, after their own."""
+    """For all the scenes: filters, after their own, and then mono."""
     highpass: bool = False
     high_cutoff: int = HIGH_CUTOFF
     lowpass: bool = False
     cutoff: int = CUTOFF
+    mono: bool = False
 
 
 def chosen(cutoff, default):
@@ -242,7 +243,8 @@ class Config:
     def pack(self):
         m = self.master
         data = struct.pack("<4sBbH", CONFIG_MAGIC, self.volume, self.balance,
-                           m.lowpass * LOWPASS | m.highpass * HIGHPASS)
+                           m.lowpass * LOWPASS | m.highpass * HIGHPASS |
+                           m.mono * MONO)
         for s in self.scenes:
             data += struct.pack(
                 "<4B3H",
@@ -278,7 +280,8 @@ def unpack_config(data):
            for i in range(SCENES)) > VALUES:    # of versions 24 to 28
         high, low, cutoffs[:SCENES] = 0, 0, [0] * SCENES
     master = Master(bool(all_ & HIGHPASS), chosen(high, HIGH_CUTOFF),
-                    bool(all_ & LOWPASS), chosen(low, CUTOFF))
+                    bool(all_ & LOWPASS), chosen(low, CUTOFF),
+                    bool(all_ & MONO))
     end = at + VALUES
     for i in range(SCENES):
         flags, file, level, times, mask, power, n = struct.unpack_from(

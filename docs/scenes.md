@@ -1055,3 +1055,31 @@ file, like those of version 24, and they also change when the next file starts.
   reserved, and 18 numbers of 16 bits before the cutoffs of the low-pass. The
   values of the scenes go from 1844 bytes to 1808. A patch that had more than
   that would lose the last ones; the fullest of the user had 82.
+
+### The page looks like the editor, with the themes of the pedal (2026-12-20)
+
+Only `tools/scenes.html`; the firmware is the same. The colours were read from
+the images of the Ampero Editor, and none of them is copied. "Colores" has that
+one and the 7 themes of the pedal (GLOBAL, Display, COLOR). The program keeps
+it in `work/scenes-theme.txt`: Brave forgets in 7 days what a page stores.
+
+In the firmware, the theme in use is the 16-bit number at `STATE + 0x2B4` (read
+by `FUN_00018ae0`, set by `FUN_0002b258`) and each theme is 32 colours of 32 bits
+(`0x00BBGGRR`) at `0x8000484C + 128 * theme`, read by `FUN_0002b844`. The menu
+goes from 0 to 6. The names of two more, "Sakura Pink" and "Sonic Blue", are in
+the texts, but they have no colours.
+
+## Version 30: mono for all the scenes (2026-12-20)
+
+Asked by the user. "Mono en todas las escenas", on the page, joins both sides of
+the audio in every scene of the patch, half of each, just before the balance:
+
+    file -> mono of the scene -> HPF, LPF of the scene -> HPF, LPF for all
+         -> mono for all -> volumes and balance -> mix with the USB audio
+
+So, with the balance to one side, nothing of the other is lost. It is flag 2
+(`MONO`) of the 16 bits with the filters for all; earlier versions ignore it, and
+their patches have it off. As the filters, it changes when the next file starts.
+
+To hear it with one cable, use the RIGHT output: the manual calls the left one
+"L (MONO)", and alone it may join both sides by itself.

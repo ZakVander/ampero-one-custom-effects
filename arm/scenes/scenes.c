@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 29
+#define VERSION 30
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -652,7 +652,7 @@ typedef struct {
     uint32_t magic;             /* CONFIG_MAGIC */
     uint8_t volume;             /* general volume */
     int8_t balance;             /* -100: only left, 100: only right */
-    uint16_t flags;             /* LOWPASS and HIGHPASS, for all of them */
+    uint16_t flags;             /* LOWPASS, HIGHPASS, MONO: for all of them */
     scene_t scene[SCENES - 1];
     /* What is not as in the stored patch, scene after scene: a byte with
      * module << 4 | parameter (or THE_EFFECT), and the value, 7 bits per
@@ -800,6 +800,8 @@ typedef struct {
 } filter_t;
 static filter_t filter[FILTERS];
 static volatile uint32_t filters;       /* in use */
+static volatile int mono_all;   /* after them, and before the balance */
+static int wanted_mono_all;
 static struct { uint32_t on, high, hz; } wanted_filter[FILTERS];
 
 static int32_t q31(double v)
@@ -838,6 +840,7 @@ static void set_filters(void)
             set_filter(&filter[n++], wanted_filter[i].high,
                        wanted_filter[i].hz);
     filters = n;
+    mono_all = wanted_mono_all;
 }
 
 /* Sample of a channel, with EXTRA bits more. What each division leaves is
@@ -1019,6 +1022,7 @@ static void open_file(uint32_t f)
 int scenes_audio(int32_t *out, uint32_t n)
 {
     uint32_t many = filters;
+    int mono = mono_all;
     int32_t *usb = USB_BLOCK, g[2], goal[2], step[2];
     uint32_t have, count;
     int ending = stop;
@@ -1039,13 +1043,18 @@ int scenes_audio(int32_t *out, uint32_t n)
         out[i] = 0;
         if (i >= count)
             continue;
+        int32_t v[2];
+        for (uint32_t c = 0; c < 2; c++) {
+            v[c] = ring[2 * ((read + i) % RING) + c] * (1 << EXTRA);
+            for (uint32_t k = 0; k < many; k++)
+                v[c] = filtered(&filter[k], c, v[c]);
+        }
+        if (mono)               /* each up to 2^28: the sum fits */
+            v[0] = v[1] = (v[0] + v[1]) / 2;
         for (uint32_t c = 0; c < 2; c++) {
             g[c] += step[c];
-            int32_t v = ring[2 * ((read + i) % RING) + c] * (1 << EXTRA);
-            for (uint32_t k = 0; k < many; k++)
-                v = filtered(&filter[k], c, v);
             int64_t sum = usb[2 * i + c] +
-                (((int64_t)v * g[c]) >> (8 + EXTRA));
+                (((int64_t)v[c] * g[c]) >> (8 + EXTRA));
             usb[2 * i + c] = sum > 0x7ffff0 ? 0x7ffff0
                 : sum < -0x7ffff0 ? -0x7ffff0 : sum;
         }
@@ -1069,6 +1078,7 @@ static void start_audio(void)
         return;
     }
     set_gain();
+    wanted_mono_all = (config.flags & MONO) != 0;
     for (uint32_t i = 0; i < FILTERS; i++) {
         uint32_t high = !(i & 1), all = i >= 2;
         wanted_filter[i].high = high;

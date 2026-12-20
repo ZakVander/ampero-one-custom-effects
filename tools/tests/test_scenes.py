@@ -225,11 +225,11 @@ class Store(unittest.TestCase):
         self.assertEqual(c.pack()[6:8], bytes(2))
         c.scenes[1].highpass, c.scenes[1].high_cutoff = True, 20000
         c.scenes[15].high_cutoff = 20
-        c.master = st.Master(True, 30, False, 9000)
+        c.master = st.Master(True, 30, False, 9000, True)
         self.assertEqual(st.unpack_config(c.pack()), c)
         self.assertEqual(c.pack()[-72:-68], struct.pack("<2H", 30, 9000))
         self.assertEqual(c.pack()[-66:-64], struct.pack("<H", 20000))
-        self.assertEqual(c.pack()[6:8], b"\x08\0")
+        self.assertEqual(c.pack()[6:8], b"\x0a\0")
         # One of version 24 to 28, with values where the high-pass is now.
         old = bytearray(st.Config().pack())
         full = b"\x23\xff\x7f" * 614
@@ -517,6 +517,25 @@ class Page(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"Escenas", page)
 
+    def test_the_colours_are_kept(self):
+        def shown():
+            return self.ask("GET", "/?token=key")[1].split(
+                b'data-theme="')[1].split(b'"')[0]
+        self.assertEqual(shown(), b"")              # no file to keep it
+        self.assertEqual(self.ask("POST", "/theme?id=red")[0], 200)
+        with tempfile.TemporaryDirectory() as d:
+            self.app.theme = os.path.join(d, "theme.txt")
+            self.assertEqual(shown(), b"")
+            self.ask("POST", "/theme?id=red")
+            self.assertEqual(shown(), b"red")
+            for wrong in ("", "%22%3E", "../x", "a" * 21):
+                self.ask("POST", "/theme?id=" + wrong)
+            self.ask("POST", "/theme?id=blue", token="other")
+            self.assertEqual(shown(), b"red")
+            with open(self.app.theme, "w") as f:
+                f.write('"><script>')
+            self.assertEqual(shown(), b"")
+
     def test_save_and_read(self):
         _, data = self.ask("POST", "/patch?slot=3")
         patch = json.loads(data)
@@ -527,7 +546,7 @@ class Page(unittest.TestCase):
                                   lowpass=True, cutoff=20000,
                                   highpass=True, high_cutoff=20)
         patch["master"] = dict(highpass=True, high_cutoff=40,
-                               lowpass=False, cutoff=7000)
+                               lowpass=False, cutoff=7000, mono=True)
         status, data = self.ask("POST", "/save?slot=3", json.dumps(patch))
         self.assertEqual(status, 200)
         got = json.loads(data)
@@ -654,6 +673,7 @@ class Page(unittest.TestCase):
             patch["scenes"][1].update(used=True, mono=True, volume=30,
                                       lowpass=True, cutoff=800)
             patch["balance"] = -40
+            patch["master"]["mono"] = True
             self.ask("POST", "/log", "botón: Guardar\nen".encode())
             self.ask("POST", "/log", b"foreign", token="other")
             self.ask("POST", "/save?slot=3", json.dumps(patch))
@@ -670,7 +690,7 @@ class Page(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(lines[0], "página    botón: Guardar en")
         self.assertIn("acción    empieza: guardar el patch 4: volumen general "
-                      "70, balance 40 a la izquierda; escena 2: sin audio, 1 vez, volumen 30, mono, "
+                      "70, balance 40 a la izquierda, todo en mono; escena 2: sin audio, 1 vez, volumen 30, mono, "
                       "filtro de agudos 800 Hz", lines)
         self.assertRegex(text, r"acción    hecho en [\d.]+ s: guardar el "
                                "patch 4\n")

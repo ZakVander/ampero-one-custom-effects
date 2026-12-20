@@ -47,26 +47,13 @@ desde" works. The order of each scene (version 26) works. The rest, only tested 
 4. (Done 2026-12-20, version 29.) Save a copy, and restore it.
 5. Which gaps an update erases, and get the files back from the copy.
 6. (Done 2026-12-20.) The filters of version 29.
+7. (Done 2026-12-20.) Mono for all the scenes (version 30).
 
 ## 3. Import all the patches on the pedal
 
 That an import drops the scenes of the patches it replaces (version 19) is
 tested in the emulator only, with 99 patches in a row. To be tried on the
 pedal, after saving a copy of its scenes.
-
-## Asked by the user, not started
-
-**Mono for all the scenes** (2026-12-20): a button on the page, for the whole
-patch, that makes the audio mono in every scene, as the filters and the balance
-for all. In the chain it goes just before the balance, which is the last step:
-
-    file -> "Mono" of the scene -> HPF and LPF of the scene
-         -> HPF and LPF for all -> MONO FOR ALL -> volume and balance -> mix
-
-The volumes and the balance are a single gain per side (`set_gain`), applied in
-`scenes_audio` after the filters: the mono goes between both. With it, a
-stereo file with the balance to one side loses nothing of the other. It needs a
-new firmware; a free bit of `config_t.flags` can store it.
 
 ## Smaller things
 

@@ -19,6 +19,7 @@ import dataclasses
 import json
 import locale
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -34,12 +35,13 @@ import alsa_midi
 import scene_probe
 import scene_store as st
 
-VERSION = 29                     # arm/scenes/scenes.c
+VERSION = 30                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "scenes.html")
 LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work",
                     "scenes-log")
 COPIES = os.path.join(os.path.dirname(LOGS), "scenes-copies")
+THEME = os.path.join(os.path.dirname(LOGS), "scenes-theme.txt")
 USER_PATCHES, RECORD = 0x778000, 0x22C
 # Bytes per upload message. The pedal takes 256 bytes per USB packet, 192 of
 # MIDI: messages from 208 bytes on arrive damaged. This makes 144.
@@ -331,6 +333,7 @@ class App:
     def __init__(self, link, copies=None):
         self.link, self.lock = link, threading.Lock()
         self.copies = copies        # folder for what a restore replaces
+        self.theme = None           # file with the colours of the page
         self.store = st.Store(link)
         self.progress = self.guard = None
 
@@ -423,13 +426,21 @@ class App:
 
 def filters_of(d):
     return st.Master(bool(d["highpass"]), int(d["high_cutoff"]),
-                     bool(d["lowpass"]), int(d["cutoff"]))
+                     bool(d["lowpass"]), int(d["cutoff"]), bool(d["mono"]))
 
 
 def filters_text(d):
     return f", filtro de graves {d['high_cutoff']} Hz" * bool(
         d["highpass"]) + f", filtro de agudos {d['cutoff']} Hz" * bool(
         d["lowpass"])
+
+
+def read_theme(path):
+    try:
+        with open(path, encoding="ascii") as f:
+            return re.fullmatch(r"[a-z]{1,20}", f.read().strip())[0]
+    except (OSError, TypeError, ValueError):    # None: not chosen yet
+        return ""
 
 
 def keep_copy(store, folder, progress):
@@ -465,6 +476,7 @@ def describe(app, path, q, body):
             return f"guardar el {patch}: volumen general {data['volume']}" + \
                 (f", balance {abs(b)} a la {'derecha' if b > 0 else 'izquierda'}"
                  if b else "") + filters_text(data["master"]) + \
+                ", todo en mono" * bool(data["master"]["mono"]) + \
                 "".join(f"; escena {i + 1}: " + (
                     "sin audio" if s["file"] is None else audio(s["file"])) +
                     f", {s['times']} {'vez' if s['times'] == 1 else 'veces'}"
@@ -514,7 +526,9 @@ def handler(app, token, journal=None):
             q = urllib.parse.parse_qs(url.query)
             if url.path == "/" and q.get("token") == [token]:
                 with open(PAGE, "rb") as f:
-                    self.reply(200, f.read(), "text/html")
+                    self.reply(200, f.read().replace(
+                        b'data-theme=""', b'data-theme="%s"' %
+                        read_theme(app.theme).encode(), 1), "text/html")
             else:
                 self.reply(404, {"error": "Abre la dirección que muestra la "
                                           "terminal"})
@@ -530,6 +544,14 @@ def handler(app, token, journal=None):
             if size > MAX_UPLOAD:
                 return self.reply(413, {"error": "Archivo demasiado grande"})
             body = self.rfile.read(size)
+            if url.path == "/theme":
+                if app.theme and re.fullmatch(r"[a-z]{1,20}", q.get("id", "")):
+                    try:
+                        with open(app.theme, "w", encoding="ascii") as f:
+                            f.write(q["id"])
+                    except OSError:         # only the colours: they are not kept
+                        pass
+                return self.reply(200, {})
             if url.path == "/progress":
                 return self.reply(200, {"progress": app.progress})
             if url.path == "/alive":        # without waiting for the pedal
@@ -612,6 +634,7 @@ def gui(link, browser=True):
     journal = Journal(LOGS)
     journal.write("programa", f"abierto, versión {VERSION}")
     app, token = App(link, COPIES), secrets.token_urlsafe(16)
+    app.theme = THEME
     app.guard = Guard(app, journal)
     threading.Thread(target=app.guard.run, daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", 0),

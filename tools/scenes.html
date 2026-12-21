@@ -133,6 +133,15 @@ tr.now .small { color: var(--text); }
            background: #b3202c; color: #fff; font-weight: 600; }
 #trouble.off { background: #765300; }
 /* Drawn in its background: each browser has other parts inside. */
+/* The switch of the monitor: as a key of the pedal, with its lamp. */
+.monitor { display: flex; align-items: center; gap: .6rem; padding: .3rem .8rem;
+  border: 1px solid var(--edge); border-radius: 3px; background: var(--key);
+  box-shadow: inset 0 0 0 2px #000; cursor: pointer; }
+.monitor b { color: var(--ink); letter-spacing: .08em; }
+.monitor.off { background: #3a1416; border-color: #b3202c; }
+.monitor.off b { color: #fff; }
+#monitorOff { padding: .5rem 1.4rem; background: #765300; color: #fff;
+  font-weight: 600; }
 meter { width: 16rem; height: 12px; appearance: none; border-radius: 6px;
         border: 1px solid var(--dim); overflow: hidden; background:
           linear-gradient(90deg, var(--main) var(--used, 0%), #070707 0); }
@@ -143,9 +152,17 @@ meter::-moz-meter-bar { background: none; }
 <body>
 <main>
 <header><h1>Escenas · Ampero <b>One</b></h1>
-  <label>Colores <select id="theme"></select></label></header>
+  <div class="row" style="margin:0">
+  <label class="monitor" id="monitor" title="Con MONITOR OFF la cadena sigue
+yendo por USB a la compu, pero la pedalera no la saca por sus salidas"><input
+    type="checkbox" class="lamp" id="monitorLamp" checked>
+    <span><b>MONITOR</b> <span id="monitorText">ON</span></span></label>
+  <label>Colores <select id="theme"></select></label></div></header>
 <div id="trouble" role="alert" hidden></div>
 <div id="message" role="status">Leyendo la pedalera…</div>
+<div id="monitorOff" role="status" hidden>Monitor apagado: la guitarra solo
+  se oye a través de la compu (REAPER). Vuelve a encenderse al apagar la
+  pedalera.</div>
 
 <section>
 <h2>Escenas del patch</h2>
@@ -517,7 +534,20 @@ function drawScenes() {
     return row;
   }));
 }
-function draw() { drawPatch(); drawFiles(); drawScenes(); }
+function drawMonitor() {
+  const off = !!(info && info.state && info.state.monitor_off);
+  $("monitorLamp").checked = !off;
+  $("monitorText").textContent = off ? "OFF" : "ON";
+  $("monitor").classList.toggle("off", off);
+  $("monitorOff").hidden = !off;
+}
+$("monitorLamp").onchange = async e => {
+  await run(async () => {
+    info.state = await ask("/monitor", {off: e.target.checked ? 0 : 1});
+  });
+  drawMonitor();                    // also if it failed: as the pedal is
+};
+function draw() { drawPatch(); drawFiles(); drawScenes(); drawMonitor(); }
 function clean() { dirty = false; $("save").className = ""; }
 async function goToLoaded() {
   const now = info.state.patch, mine = now < info.patches;
@@ -671,6 +701,7 @@ async function follow() {
   const moved = now.state.patch !== info.state.patch ||
     now.state.scene !== info.state.scene;
   info.state = now.state;
+  drawMonitor();
   if (fresh && dirty) {             // keeps what is not saved on the page
     patch.mark = fresh.mark;
     patch.name = fresh.name;

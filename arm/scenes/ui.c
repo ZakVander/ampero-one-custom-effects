@@ -52,6 +52,7 @@ typedef struct { int32_t x, y; uint8_t pressed, layer; } touch_t;
 #define GLOBAL      8u
 #define OURS        12u
 #define SCENES_BUTTON 0x80au
+#define MONITOR_BUTTON 0x80bu
 
 #define F20 0x8048a48cu
 #define F24 0x8048622cu
@@ -59,16 +60,80 @@ typedef struct { int32_t x, y; uint8_t pressed, layer; } touch_t;
 #define F34 0x8029b5fcu
 #define F42 0x80139fc4u
 
-static const struct {
+typedef struct {
     uint16_t width, height, bytes_per_line, bits;
     const uint8_t *data;
     const void *palette;
     uint32_t methods;
-} icon = {ICON_W, ICON_H, 2 * ICON_W, 16, icon_scenes, 0, 0x80488a34u};
+} bitmap_t;
+/* The icons of icon.h, made the firmware's runs of RGB 565 the first time
+ * GLOBAL opens: between the colours of the other icons (make_icon.py). */
+enum { I_SCENES, I_MONITOR_ON, I_MONITOR_OFF, ICONS };
+static const uint8_t *const packed_icons[ICONS] = {
+    icon_scenes, icon_monitor_on, icon_monitor_off};
+static const uint16_t packed_sizes[ICONS] = {
+    sizeof icon_scenes, sizeof icon_monitor_on, sizeof icon_monitor_off};
+static uint8_t icon_runs[ICONS][ICON_RUNS] BIG;
+static bitmap_t icons[ICONS] BIG;
+static uint8_t icons_made;
+#define ICON_BG 0x1062u
+#define ICON_INK 0xffffu
+#define LEVELS 15u
+
+static uint32_t mix_level(uint32_t a)
+{
+    static const uint8_t shift[3] = {11, 5, 0}, bits[3] = {5, 6, 5};
+    uint32_t out = 0;
+    for (uint32_t f = 0; f < 3; f++) {
+        uint32_t m = (1u << bits[f]) - 1, lo = ICON_BG >> shift[f] & m,
+            hi = ICON_INK >> shift[f] & m;
+        out |= (lo + ((hi - lo) * a * 2 + LEVELS) / (2 * LEVELS)) << shift[f];
+    }
+    return out;
+}
+
+static void unpack(const uint8_t *in, uint32_t n, uint8_t *out)
+{
+    for (uint32_t i = 0; i < n;) {
+        uint32_t colour = mix_level(in[i] >> 4), length = (in[i] & 15) + 1;
+        if (length == 16)
+            length += in[++i];
+        i++;
+        while (length) {
+            uint32_t c = length > 255 ? 255 : length;
+            *out++ = c;
+            *out++ = colour & 0xff;
+            *out++ = colour >> 8;
+            length -= c;
+        }
+    }
+}
+
+static void make_icons(void)
+{
+    if (icons_made)
+        return;
+    for (uint32_t k = 0; k < ICONS; k++) {
+        unpack(packed_icons[k], packed_sizes[k], icon_runs[k]);
+        icons[k] = (bitmap_t){ICON_W, ICON_H, 2 * ICON_W, 16, icon_runs[k],
+                              0, 0x80488a34u};
+    }
+    icons_made = 1;
+}
 
 /* --- GLOBAL --- */
 
 static uint8_t open_ours;       /* asked in GLOBAL, done in its update */
+
+/* The tenth button: MONITOR ON or OFF, with its icon and text. */
+static void show_monitor(uint32_t window)
+{
+    uint32_t b = child_of(window, MONITOR_BUTTON);
+    const bitmap_t *i = &icons[monitor_off ? I_MONITOR_OFF : I_MONITOR_ON];
+    button_bitmap(b, 0, i);
+    button_bitmap(b, 1, i);
+    button_text(b, monitor_off ? "Monitor OFF" : "Monitor ON");
+}
 
 void scenes_global(const message_t *m)
 {
@@ -77,13 +142,24 @@ void scenes_global(const message_t *m)
             open_ours = 1;
         return;
     }
+    if (m->id == 0x26 && id_of(m->from) == MONITOR_BUTTON) {
+        if (m->code == 2) {
+            set_monitor(!monitor_off);
+            show_monitor(m->window);
+        }
+        return;
+    }
     global_screen(m);
     if (m->id == 0x1d) {        /* the screen opens */
         uint32_t b = child_of(m->window, SCENES_BUTTON);
-        button_bitmap(b, 0, &icon);
-        button_bitmap(b, 1, &icon);
+        make_icons();
+        button_bitmap(b, 0, &icons[I_SCENES]);
+        button_bitmap(b, 1, &icons[I_SCENES]);
         button_text(b, "Scenes");
         button_skin(b, icon_skin);
+        b = child_of(m->window, MONITOR_BUTTON);
+        button_skin(b, icon_skin);
+        show_monitor(m->window);
     }
 }
 
@@ -345,6 +421,25 @@ static int has_value(uint32_t k)
 {
     return !(view == V_LIST && side == 1 && k == 2);
 }
+
+/* What the value k of the row is: its bar and how far the finger slides
+ * for each step of the knob. */
+enum { K_NONE, K_TOGGLE, K_FILE, K_LEVEL, K_BALANCE, K_TIMES, K_HPF, K_LPF };
+
+static uint32_t kind(uint32_t k)
+{
+    static const uint8_t list[2][3] = {{K_LEVEL, K_BALANCE, K_TOGGLE},
+                                       {K_HPF, K_LPF, K_NONE}};
+    static const uint8_t one[2][3] = {{K_FILE, K_TIMES, K_LEVEL},
+                                      {K_TOGGLE, K_HPF, K_LPF}};
+    if (k > 2 || side > 1)
+        return K_NONE;
+    if (view == V_LIST)
+        return list[side][k];
+    return view == V_SCENE ? one[side][k] : K_NONE;
+}
+
+static const uint8_t slide_px[] = {0, 0, 24, 4, 5, 6, 2, 2};
 
 static void turn(uint32_t k, int dir)
 {
@@ -662,6 +757,67 @@ static void tiles(void)
     }
 }
 
+/* Steps of the knob from 20 Hz: the bars of the filters go as it does, as
+ * the ear hears (an octave is always as wide). */
+static uint32_t hz_steps(uint32_t hz)
+{
+    uint32_t n = 0;
+    for (uint32_t f = LOWEST; f < hz && f < HIGHEST; f = step_hz(f, 1))
+        n++;
+    return n;
+}
+
+static uint32_t filter_part(uint32_t hz, uint16_t usual)
+{
+    return 1000 * hz_steps(hz >= LOWEST && hz <= HIGHEST ? hz : usual) /
+        hz_steps(HIGHEST);
+}
+
+/* Thousandths of the bar of value k, NO_BAR if it has none; the balance
+ * from -1000 (all left) to 1000. An HPF that is OFF is empty, an LPF that
+ * is OFF full: the end the knob turns them off at. */
+#define NO_BAR (-2000)
+
+static int bar_part(uint32_t k)
+{
+    const scene_t *s = view == V_SCENE ? this_scene() : 0;
+    uint16_t flags = s ? s->flags : edit.flags;
+    switch (kind(k)) {
+    case K_LEVEL:
+        return 10 * (s ? s->volume : edit.volume);
+    case K_BALANCE:
+        return 10 * edit.balance;
+    case K_TIMES:
+        return 1000 * times_of(s) / MOST_TIMES;
+    case K_HPF:
+        return flags & HIGHPASS ? (int)filter_part(
+            s ? edit.high[chosen - 1] : edit.all_high, USUAL_HIGH) : 0;
+    case K_LPF:
+        return flags & LOWPASS ? (int)filter_part(
+            s ? edit.low[chosen - 1] : edit.all_low, USUAL_LOW) : 1000;
+    }
+    return NO_BAR;
+}
+
+/* As the parameters of the effects on the home screen: dark, filled with
+ * the colour of the theme, the value in the middle (work/preview). The one
+ * the knob turns has a white edge. */
+static void bar(int x, int y, int w, int h, int part, int balance, int lit)
+{
+    box(x, y, w, h, PANEL, lit ? WHITE : PANEL, 2);
+    gui_color(MAIN);
+    if (balance) {
+        int c = x + w / 2, n = (w / 2 - 3) * (part < 0 ? -part : part) / 1000;
+        if (n)
+            gui_fill(part < 0 ? c - n : c, y + 3, part < 0 ? c - 1 :
+                     c + n - 1, y + h - 4);
+        gui_color(GREY);
+        gui_fill(c - 1, y + 3, c, y + h - 4);
+    } else if (part > 0) {
+        gui_fill(x + 3, y + 3, x + 2 + (w - 6) * part / 1000, y + h - 4);
+    }
+}
+
 static void values_row(const char *const *labels)
 {
     char v[32];
@@ -674,9 +830,15 @@ static void values_row(const char *const *labels)
         value_text(v, view == V_SCENE ? side * 3 + k : k);
         text(x - 10, 370, 200, 44, labels[side * 3 + k], F24,
              focus == k ? MAIN : GREY, CENTRE);
-        box(x, 418, 180, 50, focus == k ? MAIN : PANEL, MAIN, 2);
-        text(x, 418, 180, 50, fit(v, 14), F30, focus == k ? 0 : WHITE,
-             CENTRE);
+        int part = bar_part(k);
+        if (part != NO_BAR) {
+            bar(x, 418, 180, 50, part, kind(k) == K_BALANCE, focus == k);
+            text(x, 418, 180, 50, fit(v, 14), F30, WHITE, CENTRE);
+        } else {
+            box(x, 418, 180, 50, focus == k ? MAIN : PANEL, MAIN, 2);
+            text(x, 418, 180, 50, fit(v, 14), F30, focus == k ? 0 : WHITE,
+                 CENTRE);
+        }
     }
     for (uint32_t a = 0; a < 2; a++) {
         int on = a ? side == 0 : side == 1, x = a ? 703 : 11;
@@ -875,18 +1037,43 @@ static void act(uint32_t what)
     }
 }
 
+/* A finger on a value slides it sideways as the knob turns it: a step each
+ * slide_px pixels, to the right up (the finger may leave the box). */
+static int slide_from;
+static uint8_t slid;
+
+static void slide(int x)
+{
+    uint32_t k = held - T_VALUE0;
+    int px = slide_px[kind(k)];
+    if (!px)
+        return;
+    while (x - slide_from >= px || slide_from - x >= px) {
+        int dir = x > slide_from ? 1 : -1;
+        slid = 1;
+        focus = k;
+        turn(k, dir);
+        slide_from += dir * px;
+    }
+}
+
 static void read_touch(void)
 {
     uint32_t pressed = TOUCH->pressed != 0;
     uint32_t at = hit(TOUCH->x, TOUCH->y);
     if (pressed && !was_pressed) {
         held = at;
+        slid = 0;
+        slide_from = TOUCH->x;
         redraw = 1;
+    } else if (pressed && !question && held >= T_VALUE0 &&
+               held <= T_VALUE2 && has_value(held - T_VALUE0)) {
+        slide(TOUCH->x);
     } else if (!pressed && was_pressed) {
         uint32_t h = held;
         held = NONE;
         redraw = 1;
-        if (h != NONE && h == at)
+        if (h != NONE && (h == at || slid))
             act(h);
     }
     was_pressed = pressed;

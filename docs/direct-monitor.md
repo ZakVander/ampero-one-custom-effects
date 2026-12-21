@@ -98,15 +98,37 @@ waited (`FUN_00027664`) and answered (`FUN_000274a0`). For `0x3001002D` it is
 `FUN_00004298(value)`; for `0x3001001E` the one that ends at `0x442C`. The
 scene mode can send its own id the same way.
 
-## To do
+## Done (scenes version 34)
 
-1. Confirm which input is the ARM (USB playback plus scenes): it should be the
-   one added at `0x1257ED`, and whether it is added before or after the copy
-   to SPORT4.
-2. Find the point where only the chain goes to SPORT4, and put a gain there
-   (1 or 0, with a short ramp so it does not click).
-3. How the ARM tells the DSP: a message of the parameters the base program
-   already reads (a free global one), or a word the ARM can write.
-4. The button in GLOBAL (`0x80B`), as "Scenes" (`docs/pedal-scene-menu.md`).
-5. Risk: a change in the base program that does not boot leaves the DSP
-   silent; recovery as in `docs/custom-effects.md` (official firmware).
+1. **Cut point.** At `0x125788` the USB recording (SPORT4, `0x98A86`) is
+   already written from `0x98C46` (the chain), and nothing has been added to
+   it yet: then the chain gets processed and the ARM audio (USB playback and
+   scenes, `0x1257ED`) and the drums (`0x125819`) are added to the same
+   buffer, which goes to the outputs. The 6 bytes there, `R2 = DM(0x9905A)`,
+   become `CALL fade` (`core/monitor.asm`), which does that load again before
+   `RTS`.
+2. **fade** multiplies the 128 words of `0x98C46` by a gain that goes to 0
+   (OFF) or 1 (ON) in steps of 1/256 per sample (256 samples, about 5 ms):
+   no click. At 1 it returns without touching them. The gain starts at 0, so
+   at power on it fades in.
+3. **Message `0x30010020`** (its entry `0x99029` pointed to `0x127A42`):
+   `message` keeps the first nibble of the value (1 OFF) and jumps to the
+   common return `0x127A62`.
+4. **Room.** The code goes at 48-bit `0x8F000` (normal words `0x96800`...,
+   no references to `0x95EFE`-`0x97FFF` in the program) and its data at
+   `0x97FF0`. `tools/sharc_core.py` adds them as two new blocks before the
+   FINAL_INIT block of block 1: block 1 grows 276 bytes, the header says so
+   (`size1`, `start2`), the library and the table after it move as much and
+   the same number of zeros at the end of the section go away. The program
+   finds the library through the header (`0x124C45`); its sum does not
+   change. `build_firmware.py --scenes` installs it.
+5. **ARM.** `tell_monitor()` (scenes.c), in the main loop, sends the message
+   as `FUN_00004298` does. ON at power on. Button `0x80B` of GLOBAL (it was
+   hidden at `0x4715E`, now a nop) shows `Monitor ON`/`Monitor OFF` with its
+   icon; the page sends op 16 and reads the state in op 0.
+6. Tests: `tools/tests/test_sharc_core.py` (the fade in `sharc_sim`, the
+   message, the structure of the firmware) and
+   `test_arm_scenes.PedalMenu.test_monitor_in_global_and_from_the_page`.
+
+Risk: a change in the base program that does not boot leaves the DSP
+silent; recovery as in `docs/custom-effects.md` (official firmware).

@@ -115,23 +115,71 @@ def runs(img):
     return bytes(out)
 
 
-# In icon.h: those the firmware uses (the monitor ones, for the button still
-# to be made, docs/direct-monitor.md, only in the preview for now).
-ICONS = (("icon_scenes", scenes()),)
+# In icon.h: "Scenes" and the two states of "Monitor" (docs/direct-monitor.md).
+ICONS = (("icon_scenes", scenes()), ("icon_monitor_on", monitor(True)),
+         ("icon_monitor_off", monitor(False)))
+
+
+LEVELS = 15     # of the coverage, as the pedal mixes it (ui.c, unpack)
+
+
+def mix_level(c0, c1, a):
+    """mix() as ui.c does it, a of LEVELS: whole numbers, c1 above c0."""
+    out = 0
+    for shift, bits in ((11, 5), (5, 6), (0, 5)):
+        m = (1 << bits) - 1
+        lo, hi = c0 >> shift & m, c1 >> shift & m
+        out |= lo + ((hi - lo) * a * 2 + LEVELS) // (2 * LEVELS) << shift
+    return out
+
+
+def packed(levels):
+    """Runs of a level, a byte each: the level and the length - 1 in its
+    nibbles; a length of 16 or more, nibble 15 and a byte with length - 16.
+    About half the size of the runs of the firmware, which the pedal makes
+    from them when it starts (scenes.bin has 128 KB)."""
+    out, i = bytearray(), 0
+    while i < len(levels):
+        n = 1
+        while (i + n < len(levels) and levels[i + n] == levels[i] and
+               n < 16 + 255):
+            n += 1
+        out += bytes((levels[i] << 4 | (n - 1),)) if n < 16 else \
+            bytes((levels[i] << 4 | 15, n - 16))
+        i += n
+    return bytes(out)
+
+
+def unpacked_size(data):
+    """Bytes of the runs that ui.c makes: 3 for each 255 pixels or less of
+    each run here."""
+    n = i = 0
+    while i < len(data):
+        length = (data[i] & 15) + 1
+        if length == 16:
+            i += 1
+            length += data[i]
+        i += 1
+        n += 3 * -(-length // 255)
+    return n
 
 
 def main():
-    text = ("/* Made by make_icon.py: icons of GLOBAL, %d x %d, RGB 565 in runs of a\n"
-            " * count and a pixel (the firmware's own format). */\n"
+    text = ("/* Made by make_icon.py: icons of GLOBAL, %d x %d: coverage in runs,\n"
+            " * which ui.c makes RGB 565 in runs of a count and a pixel (the\n"
+            " * firmware's own format), of ICON_RUNS bytes at most. */\n"
             "#define ICON_W %d\n#define ICON_H %d\n" % (W, H, W, H))
+    most = 0
     for name, shape in ICONS:
-        data = runs([[mix(BG, WHITE, k) for k in row]
-                     for row in coverage(shape)])
+        levels = [round(k * LEVELS) for row in coverage(shape) for k in row]
+        data = packed(levels)
+        most = max(most, unpacked_size(data))
         lines = [", ".join("0x%02x" % b for b in data[i:i + 12])
                  for i in range(0, len(data), 12)]
         text += "static const uint8_t %s[%d] = {\n    %s\n};\n" % (
             name, len(data), ",\n    ".join(lines))
         print(name, len(data), "bytes")
+    text += "#define ICON_RUNS %d\n" % most
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.h")
     with open(path, "w") as f:
         f.write(text)

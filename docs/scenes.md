@@ -1132,3 +1132,26 @@ Asked or found by the user on version 31:
   an effect that the scene does not turn on or off (its bit of `power_mask`)
   stays as it was in scene 0 (`zero`). SAVE in a scene still gives it its own
   state of all of them; `keep_scenes` still reads them as stored.
+
+## Version 34: monitor, bars, sliding and tap tempo (2026-12-20)
+
+- **MONITOR ON/OFF** in GLOBAL (button `0x80B`) and on the page (op 16; op 0
+  tells it in byte 8): the chain is not heard from the outputs, but still
+  goes to the computer over USB. A change in the SHARC base program; see
+  `docs/direct-monitor.md`. ON at power on.
+- **Bars:** the values of screen 12 are drawn as the parameters of the
+  effects on the home screen. Filters go as the knob does (an octave is
+  always as wide); an LPF that is OFF is full, an HPF that is OFF empty; the
+  balance fills from the centre. Audio and mono keep their boxes.
+- **Sliding:** a finger on a value box turns it as the knob does, one step
+  each few pixels (4 the volume, 5 the balance, 6 the times, 2 the filters,
+  24 the audio; mono does not slide).
+- **Tap tempo:** holding a CTRL does what it does without scenes (events 6-9
+  of `FUN_00009344`: bit `ctrl` of `STATE + 0x4D4`, 1 tap tempo); while it is
+  set, its presses go to `FUN_00009344` and set the tempo of the patch
+  (`STATE + 0x4F2`, as the scenes do not keep it). Held again, it changes
+  scenes, and its light shows the scene again.
+- **Room:** scenes.bin has 128 KB (the flash after it keeps the audio files).
+  The icons are now coverage in runs (`make_icon.py`), made RGB 565 runs of
+  the firmware in RAM the first time GLOBAL opens: 2137 bytes instead of
+  5220. scenes.bin: 130720 bytes.

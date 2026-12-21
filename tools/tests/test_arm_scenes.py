@@ -1049,6 +1049,31 @@ class Emulated(unittest.TestCase):
         self.press(p, 2)                                        # 0
         self.assertEqual(self.press(p, 2), own)                 # 1
 
+    def test_held_ctrl_taps_the_tempo(self):
+        """Version 34: held, CTRL 3 taps the tempo (as without scenes, the
+        light blinks blue); the presses that follow set it and do not change
+        the scene; held again, it goes to the next scene again."""
+        p, ST = self.scenes, 0x200091A0
+        self.load(p, 1)
+        self.use(1, 2)
+        self.reload(p)
+        self.press(p, 2)
+        self.assertEqual(self.scene(), 1)
+        p.call(0x9344, 6 + 2, 2000)             # held
+        p.loop()
+        self.assertEqual(p.u16(ST + 0x4D4) >> 2 & 1, 1)
+        for t in (3000, 3500, 4000):            # 120 bpm
+            p.call(0x9344, 2 + 2, t)
+            p.loop()
+            self.assertEqual(self.scene(), 1)
+        self.assertEqual(p.u32(ST + 0x4F2), 500)
+        p.call(0x9344, 6 + 2, 5000)             # held again
+        p.loop()
+        self.assertEqual(p.u16(ST + 0x4D4) >> 2 & 1, 0)
+        self.press(p, 2)
+        self.assertEqual(self.scene(), 2)
+        self.assertEqual(p.u32(ST + 0x4F2), 500)
+
     def test_sixteen_scenes_survive_a_new_patch(self):
         self.use(*range(1, 17))
         p = self.scenes
@@ -2339,6 +2364,7 @@ class PedalMenu(unittest.TestCase):
     ON_OFF, TEST, COPY = (198, 317), (400, 317), (602, 317)
     PATCH = (58, 223)
     SCENES_ICON = (556, 290)                    # in GLOBAL
+    MONITOR_ICON = (712, 290)
 
     @staticmethod
     def tile(n):
@@ -2416,6 +2442,47 @@ class PedalMenu(unittest.TestCase):
         theirs = self.raw()
         p.flash[:] = mine
         return theirs
+
+    def test_monitor_in_global_and_from_the_page(self):
+        """The tenth button of GLOBAL and op 16 send message 0x30010020 to
+        the DSP (core/monitor.asm), from the main loop, as the firmware
+        sends its settings; the icon and the text follow (version 34)."""
+        p, sent = self.p, []
+
+        def header(buf, size, ident, n):
+            sent.append((ident, size, n, bytes(p.uc.mem_read(buf + 0x11, 4))))
+            return 0
+        p.stub(0x27408, header)
+        for a in (0x27570, 0x27664):
+            p.stub(a, lambda *_: 0)
+        p.stub(0x274A0, lambda *_: 1)
+
+        def icon():
+            rows = p.pixels()
+            return [r[636:789] for r in rows[228:350]]
+        self.assertFalse(self.link.state()["monitor_off"])
+        p.go_screen(8)
+        on = icon()
+        self.assertGreater(sum(v != on[0][0] for r in on for v in r), 300)
+        self.touch(self.MONITOR_ICON)
+        p.draw()
+        self.assertEqual(p.screen_number(), 8)
+        self.assertTrue(self.link.state()["monitor_off"])
+        self.assertEqual(sent, [(0x30010020, 0x11, 0x60, bytes((1, 0, 0, 0)))])
+        off = icon()
+        self.assertNotEqual(off, on)
+        p.go_screen(1)
+        p.go_screen(8)                          # it stays as it was
+        self.assertEqual(icon(), off)
+        p.loop()
+        self.assertEqual(len(sent), 1)          # sent once
+        self.link.set_monitor(False)            # from the page
+        p.loop()
+        self.assertEqual(sent[-1], (0x30010020, 0x11, 0x60, bytes(4)))
+        self.assertFalse(self.link.state()["monitor_off"])
+        p.go_screen(1)
+        p.go_screen(8)
+        self.assertEqual(icon(), on)
 
     def test_global_has_the_icon_that_opens_the_menu(self):
         p = self.p
@@ -2562,6 +2629,37 @@ class PedalMenu(unittest.TestCase):
         self.touch(self.STORE)
         c = self.store.config(0)
         self.assertEqual((c.volume, c.balance, c.master.mono), (70, 5, True))
+
+    def test_a_finger_slides_the_values(self):
+        """Version 34: the values are bars as those of the effects, and a
+        finger sliding on one turns it as the knob: a step each 4 pixels of
+        the volume, 5 of the balance; it may leave the box."""
+        p = self.p
+        self.open_menu()
+        x, y = self.value(0)
+        p.drag(y, x, x + 15, x + 40)            # 10 steps: 70 -> 90
+        x, y = self.value(1)
+        p.drag(y, x, x - 25, x - 25)            # 5 steps: L 25
+        rows = p.pixels()
+        filled = rows[425][113]
+        self.assertNotEqual(rows[425][280], filled)     # 90 of 100
+        self.assertEqual(rows[425][390], filled)        # left of the centre
+        self.assertNotEqual(rows[425][370], filled)
+        self.assertNotEqual(rows[425][420], filled)
+        x, y = self.value(0)
+        p.drag(y, x, x - 3)                     # less than a step
+        self.touch(self.STORE)
+        c = self.store.config(0)
+        self.assertEqual((c.volume, c.balance), (90, -25))
+
+    def test_a_short_touch_still_chooses_the_value(self):
+        p = self.p
+        self.open_menu()
+        x, y = self.value(1)
+        p.drag(y, x, x + 2)
+        p.encoder(1)
+        self.touch(self.STORE)
+        self.assertEqual(self.store.config(0).balance, 5)
 
     def test_footswitches_work_in_the_menu(self):
         """They go where GLOBAL sends them, and CTRL changes the scene: the

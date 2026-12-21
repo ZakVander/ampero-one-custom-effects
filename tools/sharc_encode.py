@@ -394,6 +394,8 @@ _MEM_FORMS = [
     (re.compile(rf"(DM|PM)\(({_NUM})\)"), "abs"),
 ]
 _MODIFY_RX = re.compile(r"MODIFY\((I\d+),(M\d+)\)")
+# 214xx: the destination in bits 26-24, as destination XOR source.
+_MODIFY_TO_RX = re.compile(r"(I\d+)=MODIFY\((I\d+),(M\d+)\)")
 Move = collections.namedtuple(
     "Move", "kind space mode a b d other lw", defaults=(None,) * 8)
 
@@ -412,6 +414,9 @@ def parse_move(p):
     m = _MODIFY_RX.fullmatch(p)
     if m:
         return Move("modify", a=m[1], b=m[2])
+    m = _MODIFY_TO_RX.fullmatch(p.replace(" ", ""))
+    if m:
+        return Move("modify", a=m[2], b=m[3], d=m[1])
     if "<->" in p:
         r, s = p.split("<->")
         return Move("swap", a=r, b=s)
@@ -489,8 +494,14 @@ def _mem_im(cond, comp, mv):
 def _single(cond, comp, mv):
     if mv.kind == "modify":
         g, i, m = _idx("PM" if _regnum(mv.a, "I") >= 8 else "DM", mv.a, mv.b)
+        d = i
+        if mv.d:
+            d = _regnum(mv.d, "I")
+            if d // 8 != g:
+                raise AsmError(f"{mv.d} and {mv.a} are of other DAGs")
+            d %= 8
         return ((0x04 << 40) | (g << 38) | (cond << 33) | (i << 30) |
-                (m << 27) | encode_compute(comp))
+                (m << 27) | ((d ^ i) << 24) | encode_compute(comp))
     if mv.kind in ("copy", "swap"):
         return _type5(cond, comp, mv)
     if mv.mode in ("im", "mi"):

@@ -216,6 +216,9 @@ class Machine:
             (r"TRUNC (F\d+)", lambda a: (self._trunc(g(a)), "alu")),
             (r"LSHIFT (R\d+) BY (-?\d+)",
              lambda a, n: (self._lshift(g(a), int(n)), "shift")),
+            (r"FEXT (R\d+) BY (\d+):(\d+)",
+             lambda a, pos, n: (g(a) >> int(pos) & ((1 << int(n)) - 1),
+                                "shift")),
             (r"(I\d+|M\d+)", lambda a: (g(a), "move")),
         ]
         for pat, fn in pats:

@@ -45,6 +45,8 @@ from build_firmware import (BZ_DEFAULTS, BZ_EFFECT, BZ_PARAMS, BZ_REPLACES,
                             BZ_SLOT, FF_DEFAULTS, FF_EFFECT, FF_PARAMS,
                             FF_REPLACES, FF_SLOT, GATE_DEFAULTS, GATE_EFFECT,
                             GATE_PARAMS, GATE_REPLACES, GATE_SLOT,
+                            LS_DEFAULTS, LS_EFFECT, LS_PARAMS, LS_REPLACES,
+                            LS_SLOT,
                             TB_DEFAULTS, TB_EFFECT, TB_PARAMS, TB_REPLACES,
                             TB_SLOT, WS_EFFECT, WS_PARAMS, WS_REPLACES,
                             WS_SLOT)
@@ -65,6 +67,7 @@ OLD_CONTROLS = {
     BZ_REPLACES: ("Threshold",),
     FF_REPLACES: ("Gain", "Master", "Bass", "Middle", "Mid Freq", "Treble"),
     TB_REPLACES: ("Gain", "Master", "Bass", "Middle", "Mid Freq", "Treble"),
+    LS_REPLACES: ("Oct 1", "Oct 2", "Dry"),         # the FX3 one
 }
 # Like Screamood: 3 knobs on top and 2 switches below.
 GATE_POSITIONS = ((83, 70), (228, 70), (373, 70), (156, 188), (302, 188))
@@ -83,6 +86,10 @@ BZ_POSITIONS = ((83, 70), (228, 70), (156, 188), (302, 188))
 BZ_KINDS = ("knob", "knob", "switch", "switch")
 FF_POSITIONS = ((83, 70), (228, 70), (373, 70), (156, 188), (302, 188))
 TB_POSITIONS = ((83, 133), (228, 133), (373, 133))  # like Green Drive
+# Leslie: 9 small knobs (52 px, like Dual Eko), 5 on top and 4 below.
+LS_POSITIONS = ((52, 70), (139, 70), (226, 70), (313, 70), (400, 70),
+                (95, 188), (182, 188), (269, 188), (356, 188))
+LS_KNOB_SIZE = 52
 # Custom thumbnails (140 px, like the factory ones), by effect name.
 THUMBNAILS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
                           "effects", "thumbnails", "140px")
@@ -168,6 +175,25 @@ DESCRIPTION_TB = (
     "second to settle." + HEAVY_NOTE)
 
 
+DESCRIPTION_LS = (
+    "Leslie is a custom rotary speaker (it replaces Dirty Octa in FX3, "
+    "the stereo block): a horn for the highs and a drum for the lows "
+    "spin, and the sound swirls and moves from side to side. Based on "
+    "setBfree's rotary speaker.\r\n\r\n"
+    "Controls:\r\n\r\n"
+    "Speed: Rotation speed: 0 stopped, about 25 slow (chorale), about 85 "
+    "fast (tremolo). Put it on the expression pedal\r\n"
+    "Ramp: How long the rotors take to speed up and slow down (left "
+    "almost instant, middle like a real cabinet, right very slow)\r\n"
+    "Balance: Drum (left) to horn (right); both in the middle\r\n"
+    "Depth: Amount of swirl\r\n"
+    "Drive: Overdrive of the cabinet's amplifier\r\n"
+    "Level: Output level\r\n"
+    "Width: Stereo width (0 = mono)\r\n"
+    "Mix: Dry signal (left) to effect (right)\r\n"
+    "Tone: Darker (left) or brighter (right) horn")
+
+
 class Target:
     """An editor effect to change: blocks, old and new names."""
 
@@ -182,13 +208,14 @@ class Target:
         self.new_name, self.description = new_name, description
         self.new_params, self.knobs = new_params, knobs
         self.defaults = defaults or {}
+        self.knob_size = 83
 
 
 def _target(slot, replaces, name, description, params, defaults,
-            positions, display=None, kinds=None):
+            positions, display=None, kinds=None, slots=None):
     n = len(params)
-    return Target(_slots(slot), replaces, OLD_CONTROLS[replaces], name,
-                  description, params,
+    return Target(slots or _slots(slot), replaces, OLD_CONTROLS[replaces],
+                  name, description, params,
                   tuple(zip(params, defaults, display or ((0.0, 100.0),) * n,
                             positions, kinds or ("knob",) * n)))
 
@@ -203,6 +230,9 @@ FUZZ = _target(FF_SLOT, FF_REPLACES, FF_EFFECT, DESCRIPTION_FF, FF_PARAMS,
                FF_DEFAULTS, FF_POSITIONS)
 TONE_BENDER = _target(TB_SLOT, TB_REPLACES, TB_EFFECT, DESCRIPTION_TB,
                       TB_PARAMS, TB_DEFAULTS, TB_POSITIONS)
+LESLIE = _target(None, LS_REPLACES, LS_EFFECT, DESCRIPTION_LS, LS_PARAMS,
+                 LS_DEFAULTS, LS_POSITIONS, slots=(("FX3", str(LS_SLOT)),))
+LESLIE.knob_size = LS_KNOB_SIZE
 
 # Opening tag; the quoted values may contain ">".
 _TAG = re.compile(r'<(Algorithm|Catalog)\b((?:[^>"]|"[^"]*")*)>')
@@ -275,8 +305,8 @@ def patch_algorithms(xml, target=GATE):
                            target.new_name)
         rest = block[head_end:]
         if target.knobs is not None:
-            xml = xml[:start] + new + _knob_lines(rest, target.knobs,
-                                                  module) + xml[end:]
+            xml = xml[:start] + new + _knob_lines(
+                rest, target.knobs, module, target.knob_size) + xml[end:]
             continue
         for old, name in zip(target.old_params, target.new_params):
             m = re.search(r'<(?:Knob|Switch)\b[^>]*Name\s*=\s*"'
@@ -297,7 +327,7 @@ def _set_default(tag, old, new):
     return tag[:m.start()] + m.group(1) + str(new) + '"' + tag[m.end():]
 
 
-def _knob_lines(rest, knobs, module="FX1"):
+def _knob_lines(rest, knobs, module="FX1", size=83):
     """Replaces the knobs of `rest` (the block without its opening tag)
     with `knobs`, with the original format and indentation."""
     m = re.match(r'(\r\n)([ \t]*)<Knob\b', rest)
@@ -316,7 +346,7 @@ def _knob_lines(rest, knobs, module="FX1"):
             continue
         lines.append(f'{indent}<Knob Name     ="{name}" DefaultValue='
                      f'"{default}"  ID="{k + 1}" CenterX="{x}" CenterY="{y}" '
-                     f'SizeW="83" SizeH= "83" DisplayMax="{hi:.1f}" '
+                     f'SizeW="{size}" SizeH= "{size}" DisplayMax="{hi:.1f}" '
                      f'DisplayMin="{lo:.1f}" Max="100.0" Min="0.0" '
                      f'Image="Knob/{module}.png" Frames="101"/>')
     return nl + nl.join(lines) + rest[close:]
@@ -352,13 +382,14 @@ def _write(out, rel, text):
 
 
 def build(originals, out, wave_shaper=True, fuzz=False, bazz=False,
-          tone_bender=False, gate=True):
+          tone_bender=False, gate=True, leslie=False):
     """Writes the changed files to `out` (File/ and Image/); originals:
     {ALGORITHMS: text, DESCRIPTIONS: text} (editor_installer). Returns the
     written paths, relative to `out`."""
     targets = tuple(t for t, on in ((GATE, gate), (WAVE_SHAPER, wave_shaper),
                                     (BAZZ, bazz), (FUZZ, fuzz),
-                                    (TONE_BENDER, tone_bender)) if on)
+                                    (TONE_BENDER, tone_bender),
+                                    (LESLIE, leslie)) if on)
     algorithms, descriptions = originals[ALGORITHMS], originals[DESCRIPTIONS]
     for target in targets:
         algorithms = patch_algorithms(algorithms, target)
@@ -404,11 +435,13 @@ def main():
                     help="also the Bazz Fuss")
     ap.add_argument("--tone-bender", action="store_true",
                     help="also the Tone Bender")
+    ap.add_argument("--leslie", action="store_true",
+                    help="also the Leslie (FX3)")
     a = ap.parse_args()
     try:
         originals = read_originals(a.editor)
         written = build(originals, a.output, not a.no_wave_shaper, a.fuzz,
-                        a.bazz, a.tone_bender, not a.no_gate)
+                        a.bazz, a.tone_bender, not a.no_gate, a.leslie)
     except (EditorError, InstallerError, OSError) as e:
         sys.exit(f"error: {e}")
     for rel in written:

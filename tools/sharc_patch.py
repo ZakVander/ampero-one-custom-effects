@@ -173,28 +173,33 @@ def place_module(fw, slot_name, number, img, at):
     return _finish(out)
 
 
-def relocate(fw, modules):
+def relocate(fw, modules, hosts=None):
     """New firmware with the modules [(block, number, source text, name)]
     assembled and placed in the space freed by the Sound Clones of their
     block (share_clones); each one takes the kernel and the header of its
-    original module. Returns (firmware, {block: free bytes left})."""
+    original module. hosts: {block: other block} for blocks without Sound
+    Clones (FX3): their modules go in the space freed in the other block
+    (the library is one; only the table entry says where a module is).
+    Returns (firmware, {block: free bytes left})."""
     free = {}
+    hosts = hosts or {}
     for slot_name, number, text, name in modules:
         slot_name = slot_name.upper()
-        if slot_name not in free:
-            fw, span = share_clones(fw, slot_name)
-            free[slot_name] = list(span)
+        host = hosts.get(slot_name, slot_name).upper()
+        if host not in free:
+            fw, span = share_clones(fw, host)
+            free[host] = list(span)
         slot = sd.TYPES.index(slot_name)
         start, size = sd.module_table(fw)[slot][number]
         prog = asm.assemble(text, name)
         img = ldr.module_image(prog, fw[start:start + size],
                                ldr.read_zones(fw, slot))
-        at, end = free[slot_name]
+        at, end = free[host]
         if at + len(img) > end:
             raise AsmError(f"{name}: does not fit in the free space of "
-                           f"{slot_name} ({end - at} bytes)")
+                           f"{host} ({end - at} bytes)")
         fw = place_module(fw, slot_name, number, img, at)
-        free[slot_name][0] = at + len(img)
+        free[host][0] = at + len(img)
     return fw, {k: e - s for k, (s, e) in free.items()}
 
 

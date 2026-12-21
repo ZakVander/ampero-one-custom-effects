@@ -16,21 +16,27 @@ tests fail.
 | Bazz Fuss | Single-transistor fuzz (Gain, Volume, R1 and Transistor switches) instead of Smart Gate (FX1 9, FX2 31) | `effects/bazz-fuss/model.md` |
 | Fuzz Factory | 5-knob germanium fuzz instead of Basshammer 1 (FX1 and FX2 83) | `effects/fuzz-factory/description.md` |
 | Tone Bender | Tone Bender MK III (4x variant) instead of Basshammer 2 (FX1 and FX2 84) | `effects/tone-bender-4x/model.md` |
+| Leslie | Stereo rotary speaker (9 controls) instead of Dirty Octa (FX3 28) | `effects/leslie/description.md` |
+| Scene mode | Version 35: up to 16 scenes per patch with audio files, set up on the pedal or from the page (`tools/scenes.py`) | `docs/scenes.md` |
 
 Screamood and the Sound Clones are left as shipped (`docs/slots.md`).
 
-Tested on the pedal: 2026-12-17 (all five effects in FX1 and FX2, from the
-pedal and from the editor; Screamood and the Sound Clones as shipped: a
-clone imported earlier stays in its position). The pedal change was tested
+Tested on the pedal: 2026-12-21, this exact build (scene mode version 35
+and the Leslie). The five effects in FX1 and FX2 were tested on 2026-12-17,
+from the pedal and from the editor (Screamood and the Sound Clones as
+shipped: a clone imported earlier stays in its position); the pedal change
 on 2026-12-05.
 
 ## Building it
 
 ```bash
 python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
-    -o work/patched/ampero_cfw.bin --bazz --fuzz --tone-bender
+    -o work/patched/ampero_cfw.bin --bazz --fuzz --tone-bender --leslie --scenes
 sha256sum work/patched/ampero_cfw.bin
 ```
+
+Without `--scenes` (no scene mode) the result is different: its fingerprint
+is the last row of the table below.
 
 ## Fingerprint
 
@@ -38,9 +44,10 @@ sha256sum work/patched/ampero_cfw.bin
 |---|---|
 | Base | Official Ampero One V3.1 |
 | Base SHA-256 | `75b8d19728dcd89e506bef6080edd6f617028e9d5478ad98099e5c08de26aea3` |
-| Firmware SHA-256 | `97ca611953ad358677721774d4a55a0ba00cb2eb367e554d1d4a58819e5e0c86` |
-| Checksum (byte `0x0E`) | `0x82` |
+| Firmware SHA-256 | `62b90da73eb053457929bb7ad6344ebd3c306345778068dad5084476adec304b` |
+| Checksum (byte `0x0E`) | `0xC5` |
 | Size | 10750288 bytes |
+| Firmware SHA-256 without `--scenes` | `8fa164f074aecd200232ec74088b52e63bda2eb57490cfe12e0302cd2d0d2a27` |
 
 When updating: change the contents, the date and the fingerprint (the test
 prints the new values when they do not match).

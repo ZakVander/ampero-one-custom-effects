@@ -37,20 +37,24 @@ def recorded():
     return {"base": value("Base SHA-256"),
             "sha256": value("Firmware SHA-256"),
             "checksum": value("Checksum (byte `0x0E`)"),
-            "size": value("Size")}
+            "size": value("Size"),
+            "without_scenes": value("Firmware SHA-256 without `--scenes`")}
 
 
-# The tested version: all five custom effects (like build_firmware.py
-# --bazz --fuzz --tone-bender).
-OPTIONS = {"bazz": True, "fuzz": True, "tone_bender": True}
+# The tested version: all the custom effects and the scene mode (like
+# build_firmware.py --bazz --fuzz --tone-bender --leslie --scenes).
+OPTIONS = {"bazz": True, "fuzz": True, "tone_bender": True, "leslie": True,
+           "scenes": True}
 
 
 def actual(fw):
     new = bf.build(fw, **OPTIONS)
+    plain = bf.build(fw, **dict(OPTIONS, scenes=False))
     return {"base": hashlib.sha256(fw).hexdigest(),
             "sha256": hashlib.sha256(new).hexdigest(),
             "checksum": f"0x{new[patch.CHECKSUM_OFFSET]:02X}",
-            "size": f"{len(new)} bytes"}
+            "size": f"{len(new)} bytes",
+            "without_scenes": hashlib.sha256(plain).hexdigest()}
 
 
 class Recorded(unittest.TestCase):

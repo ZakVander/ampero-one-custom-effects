@@ -38,6 +38,9 @@ step 1 is instead the low-pass with a dead zone of D counts without a
 counter (--pedal-zone D, default 3; --pedal-filter, default two
 2nd-order sections in cascade at ~3.5 Hz; docs/pedal-lpf.md).
 
+With --scenes the scene mode is installed: up to 16 scenes per patch, each
+with its audio, loaded with scenes.py (arm_scenes.py, docs/scenes.md).
+
 Each step checks that the bytes it changes are those of the official
 firmware.
 
@@ -48,6 +51,7 @@ Usage:
   build_firmware.py ... --pedal-counter 63 | --pedal-counts 4
   build_firmware.py ... --pedal-lpf [--pedal-zone 4] [--pedal-filter 2nd-4hz]
   build_firmware.py ... --load
+  build_firmware.py ... --scenes
 """
 
 import argparse
@@ -56,8 +60,10 @@ import os
 import sys
 
 import arm_pedal
+import arm_scenes
 import arm_slots
 import pedal_lpf_model as lpf
+import sharc_core
 import sharc_patch as patch
 import wave_shaper_model
 from sharc_encode import AsmError
@@ -101,6 +107,16 @@ TB_MODULES = _modules("tone-bender-4x", *TB_SLOT, "tb4")
 TB_EFFECT = "Tone Bender"
 TB_PARAMS = ("Tone", "Volume", "Fuzz")  # tb_sharc_model.P_*
 TB_DEFAULTS = (50, 50, 50)
+# The Leslie (rotary speaker) in FX3, the stereo block, in place of Dirty
+# Octa (FX3 28). FX3 has no Sound Clones: its module goes in the space freed
+# in FX2's (sharc_patch.relocate, hosts).
+LS_SLOT, LS_REPLACES = 28, "Dirty Octa"
+LS_MODULE = ("FX3", LS_SLOT, os.path.join(ROOT, "effects", "leslie",
+                                          "leslie_fx3.asm"))
+LS_EFFECT = "Leslie"
+LS_PARAMS = ("Speed", "Ramp", "Balance", "Depth", "Drive", "Level", "Width",
+             "Mix", "Tone")             # leslie_model.PARAMS
+LS_DEFAULTS = (25, 50, 50, 60, 20, 50, 100, 100, 50)
 CPU_LOAD_MODULE = (("FX1", 89, os.path.join(ROOT, "effects", "cpu-load",
                                              "load.asm")),)   # Sound Clone 4
 # Tested on the pedal: stable with the pedal at rest and with less latency
@@ -144,7 +160,8 @@ def _sources(modules):
 
 def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
           counts=None, lowpass=False, deadband=None, lpf_filter=None,
-          cpu_load=False, fuzz=False, bazz=False, tone_bender=False):
+          cpu_load=False, fuzz=False, bazz=False, tone_bender=False,
+          scenes=False, leslie=False):
     """Applies the chosen modifications; returns the new firmware.
     confirm: pedal confirmation counter (None = PEDAL_CONFIRM).
     counts: pedal threshold in counts (None = PEDAL_COUNTS).
@@ -154,7 +171,9 @@ def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
     lpf_filter: filter name in pedal_lpf_model.FILTERS (None = the
     model's, pedal_lpf_model.FILTER).
     cpu_load: installs the load module in FX1's Sound Clone 4.
-    gate, wave_shaper, bazz, fuzz, tone_bender: the custom effects."""
+    gate, wave_shaper, bazz, fuzz, tone_bender: the custom effects.
+    scenes: the scene mode, with the monitor of GLOBAL.
+    leslie: the Leslie in FX3 (instead of Dirty Octa)."""
     if (confirm is not None or counts is not None or lowpass) and not pedal:
         raise AsmError("the pedal variants require the pedal "
                        "patch")
@@ -178,10 +197,20 @@ def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
     modules = [m for _, mods in chosen for m in mods]
     if cpu_load:
         modules += list(CPU_LOAD_MODULE)
+    if leslie:
+        modules.append(LS_MODULE)
     if modules:
-        fw, _ = patch.relocate(fw, _sources(modules))
-    if chosen:
-        fw = arm_slots.install(fw, [e for e, _ in chosen])
+        fw, _ = patch.relocate(fw, _sources(modules), hosts={"FX3": "FX2"})
+    fx3 = arm_slots.Fx3Effect(LS_EFFECT, LS_SLOT, LS_PARAMS,
+                              LS_DEFAULTS) if leslie else None
+    if chosen or fx3:
+        fw = arm_slots.install(fw, [e for e, _ in chosen], fx3)
+    if scenes:
+        fw = arm_scenes.install(fw)
+        # MONITOR ON/OFF of GLOBAL needs its part in the base program of the
+        # SHARC (docs/direct-monitor.md); the last change, as it moves the
+        # library.
+        fw = sharc_core.install_monitor(fw)
     return fw
 
 
@@ -241,6 +270,11 @@ def main():
                     help=f"install the Bazz Fuss (instead of {BZ_REPLACES})")
     ap.add_argument("--tone-bender", action="store_true",
                     help=f"install the Tone Bender (instead of {TB_REPLACES})")
+    ap.add_argument("--leslie", action="store_true",
+                    help=f"install the Leslie in FX3 (instead of "
+                    f"{LS_REPLACES})")
+    ap.add_argument("--scenes", action="store_true",
+                    help="install the scene mode (docs/scenes.md)")
     a = ap.parse_args()
     fw = read_official(a.firmware)
     try:
@@ -249,7 +283,8 @@ def main():
                     confirm=a.pedal_counter, counts=a.pedal_counts,
                     lowpass=a.pedal_lpf, deadband=a.pedal_zone,
                     lpf_filter=a.pedal_filter, cpu_load=a.load,
-                    fuzz=a.fuzz, bazz=a.bazz, tone_bender=a.tone_bender)
+                    fuzz=a.fuzz, bazz=a.bazz, tone_bender=a.tone_bender,
+                    scenes=a.scenes, leslie=a.leslie)
     except AsmError as e:
         sys.exit(f"error: {e}")
     os.makedirs(os.path.dirname(a.output) or ".", exist_ok=True)
@@ -270,7 +305,9 @@ def main():
                             ("load", a.load),
                             ("fuzz", a.fuzz),
                             ("bazz fuss", a.bazz),
-                            ("tone bender", a.tone_bender)) if on]
+                            ("tone bender", a.tone_bender),
+                            ("leslie", a.leslie),
+                            ("scenes", a.scenes)) if on]
     print(f"{a.output}: {', '.join(mods) or 'no changes'}, "
           f"checksum 0x{new[patch.CHECKSUM_OFFSET]:02X}")
 

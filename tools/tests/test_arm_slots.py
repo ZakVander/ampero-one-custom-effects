@@ -131,3 +131,54 @@ class Install(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Fx3(unittest.TestCase):
+    """The Leslie in FX3 (in place of Dirty Octa), checked by emulating the
+    pedal's own functions: GetPareNum, GetParaName, GetParaMaxVal, the
+    default values, SyncTab and the effect name."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import arm_emulator as emu
+        except ImportError as e:
+            raise unittest.SkipTest(f"no emulator: {e}")
+        with open(FW, "rb") as f:
+            cls.fw = f.read()
+        cls.fx3 = sl.Fx3Effect(bf.LS_EFFECT, bf.LS_SLOT, bf.LS_PARAMS,
+                               bf.LS_DEFAULTS)
+        cls.old = emu.Pedal(cls.fw)
+        cls.new = emu.Pedal(sl.install(cls.fw, EFFECTS, cls.fx3))
+
+    def info(self, p, alg):
+        n = p.call(0x18954, sl.FX3, alg)
+        table = p.u32(ap.DEFAULTS + 4 * sl.FX3)
+        values = p.u32(table + 4 * alg)
+        return (p.string(p.call(0x15A68, sl.FX3, alg)),
+                [p.string(p.call(0x1758C, sl.FX3, alg, k)) for k in range(n)],
+                [p.u16(values + 2 * k) for k in range(n)],
+                [p.call(0x168CC, sl.FX3, alg, k) for k in range(n)],
+                p.call(0x1B3F8, sl.FX3, alg, 0x2003F000))
+
+    def test_the_leslie(self):
+        name, params, values, maxima, links = self.info(self.new, 28)
+        self.assertEqual(name, "Leslie")
+        self.assertEqual(params, list(bf.LS_PARAMS))
+        self.assertEqual(values, list(bf.LS_DEFAULTS))
+        self.assertEqual(maxima, [100] * 9)
+        self.assertEqual(links, 0)
+        self.assertEqual(self.info(self.old, 28)[:2],
+                         ("Dirty Octa", ["Oct 1", "Oct 2", "Dry"]))
+
+    def test_the_other_fx3_effects_do_not_change(self):
+        for alg in range(sl.FX3_ALGORITHMS):
+            if alg != 28:
+                self.assertEqual(self.info(self.new, alg),
+                                 self.info(self.old, alg), alg)
+
+    def test_rejects(self):
+        with self.assertRaises(AsmError):
+            sl.install(self.fw, EFFECTS, self.fx3._replace(alg=37))
+        with self.assertRaises(AsmError):
+            sl.install(self.fw, EFFECTS, self.fx3._replace(defaults=(1,)))

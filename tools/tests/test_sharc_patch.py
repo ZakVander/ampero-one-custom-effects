@@ -167,3 +167,25 @@ class MergeSlots(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Fx3Host(unittest.TestCase):
+    """A FX3 module (no Sound Clones) placed in the space freed in FX2."""
+
+    def test_leslie_goes_in_fx2s_space(self):
+        import build_firmware as bf
+        import sharc_disasm as sd
+        with open(FW, "rb") as f:
+            fw = f.read()
+        with open(bf.LS_MODULE[2], encoding="utf-8") as f:
+            text = f.read()
+        new, free = patch.relocate(fw, [("FX3", 28, text, bf.LS_MODULE[2])],
+                                   hosts={"FX3": "FX2"})
+        self.assertEqual(set(free), {"FX2"})
+        self.assertEqual(patch.check_firmware(new), [])
+        old, now = sd.module_table(fw), sd.module_table(new)
+        for slot in range(9):
+            for k, (a, b) in enumerate(zip(old[slot], now[slot])):
+                if (slot, k) != (6, 28) and not (slot == 1 and k >= 87):
+                    self.assertEqual(fw[a[0]:a[0] + a[1]],
+                                     new[b[0]:b[0] + b[1]], (slot, k))

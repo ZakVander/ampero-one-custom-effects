@@ -360,10 +360,14 @@ def _group0(w, pc):
         return cond_prefix(bits(w, 37, 33)) + shift_imm(bits(w, 22, 0),
                                                         bits(w, 30, 27))
     if op == 0x04:
-        if bits(w, 26, 24):  # 214xx Id = MODIFY(Is,M): unconfirmed
-            return f"?0x{w:012X}"
+        # Type 7a/7b. In the 214xx, bits 26-24 ("IdIs" in the opcode table of
+        # the Programming Reference rev 2.4, p. 10-12) are the destination
+        # XOR the source: 0 is the old MODIFY(Ia,Mb). Checked against the
+        # base program, where the copies need exactly those registers.
         g, i, m = bits(w, 38, 38), bits(w, 32, 30), bits(w, 29, 27)
-        mod = f"MODIFY(I{i + 8 * g},M{m + 8 * g})"
+        d = i ^ bits(w, 26, 24)
+        mod = (f"I{d + 8 * g} = " if d != i else "") + \
+            f"MODIFY(I{i + 8 * g},M{m + 8 * g})"
         return cond_prefix(bits(w, 37, 33)) + _join(compute(bits(w, 22, 0)),
                                                     mod)
     if op in (0x06, 0x07):

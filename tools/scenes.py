@@ -35,7 +35,7 @@ import alsa_midi
 import scene_probe
 import scene_store as st
 
-VERSION = 33                     # arm/scenes/scenes.c
+VERSION = 34                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "scenes.html")
 LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work",
@@ -110,7 +110,8 @@ class Link(scene_probe.Link):
         if r is None:
             raise st.StoreError("La pedalera dejó de responder")
         return dict(scene=r[1], enabled=bool(r[2]), playing=bool(r[3]),
-                    patch=r[4] << 7 | r[5], general=r[6], volume=r[7])
+                    patch=r[4] << 7 | r[5], general=r[6], volume=r[7],
+                    monitor_off=len(r) > 8 and bool(r[8]))
 
     def flash(self, addr):
         return self.check(2, number(addr, 4), "No se pudo leer la memoria")
@@ -189,6 +190,11 @@ class Link(scene_probe.Link):
 
     def reload(self):
         self.check(6)
+
+    def set_monitor(self, off):
+        """MONITOR ON or OFF (docs/direct-monitor.md)."""
+        self.check(16, bytes((1 if off else 0,)), "La pedalera no pudo "
+                   "cambiar el monitor")
 
     def go_to(self, scene):
         self.check(3, bytes((scene,)), "Esa escena no está en uso en el "
@@ -488,6 +494,9 @@ def describe(app, path, q, body):
                     f"del {patch}")
         if path == "/scene":
             return f"ir a la escena {q['scene']}"
+        if path == "/monitor":
+            return ("apagar" if q.get("off") == "1" else "encender") + \
+                " el monitor"
         if path == "/delete":
             return f"borrar {audio(q['id'])}"
         if path == "/backup":
@@ -604,6 +613,9 @@ def handler(app, token, journal=None):
                 return app.patch(int(q["slot"]))
             if path == "/scene":
                 app.link.go_to(int(q["scene"]))
+                return app.link.state()
+            if path == "/monitor":
+                app.link.set_monitor(q["off"] == "1")
                 return app.link.state()
             if path == "/delete":
                 app.store.delete(int(q["id"]))

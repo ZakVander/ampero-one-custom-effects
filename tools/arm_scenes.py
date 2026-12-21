@@ -89,9 +89,12 @@ TITLE = ((0x800010B4 + 28 * 38 + 10, struct.pack("<h", 360),
           struct.pack("<h", 228)),
          (0x44C74, bytes.fromhex("0e21"), bytes.fromhex("0c21")))
 # GLOBAL hides its ninth button (0x80A) when it opens and when it writes its
-# texts again; it is "Scenes" now: the two calls become nothing (nop.w).
+# texts again; it is "Scenes" now: the two calls become nothing (nop.w). The
+# tenth (0x80B), "Monitor" (docs/direct-monitor.md), is only hidden when it
+# opens.
 SHOWN = ((0x47150, bytes.fromhex("ecf71cfb")),
-         (0x1962E, bytes.fromhex("1af0adf8")))
+         (0x1962E, bytes.fromhex("1af0adf8")),
+         (0x4715E, bytes.fromhex("ecf715fb")))
 NOP_W = bytes.fromhex("aff30080")
 # Calls to FUN_00015ec8, the name of a patch, changed to the last entry.
 NAME_CALLS = ((0x22500, bytes.fromhex("f3f7e2fc")),

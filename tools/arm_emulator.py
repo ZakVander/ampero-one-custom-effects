@@ -221,6 +221,14 @@ class Pedal:
                                    0x20))
             self.draw()
 
+    def drag(self, y, *xs):
+        """A finger down on (xs[0], y), sliding through the other xs, and
+        then up."""
+        for k, x in enumerate(xs + (xs[-1],)):
+            self.event(struct.pack("<HHBBBB", x, 480 - y, 0, 0,
+                                   int(k < len(xs)), 0x20))
+            self.draw()
+
     def encoder(self, turns):
         """MENU/VALUE: turns > 0 up, < 0 down, as many steps."""
         for _ in range(abs(turns)):

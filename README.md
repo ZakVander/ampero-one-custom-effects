@@ -319,7 +319,8 @@ In the patches that have scenes:
 
 | Control | What it does |
 |---|---|
-| **CTRL** | Next scene in use and, after the last one, scene 0. Every CTRL does this, whatever it was set to do: it never turns an effect on or off by itself. An effect the scene does not turn on or off stays as it was in scene 0. Changing scene stops the audio and starts that of the new one |
+| **CTRL** | Next scene in use and, after the last one, scene 0. Every CTRL does this: it never turns an effect on or off by itself. An effect the scene does not turn on or off stays as it was in scene 0. Changing scene stops the audio and starts that of the new one |
+| **CTRL held** | Tap tempo, as without scenes (the light blinks blue): the presses that follow set the tempo of the patch and do not change the scene. Hold it again and it changes scenes again. The tempo is the patch's, the same in all its scenes; SAVE stores it, and also that the CTRL is in tap tempo |
 | **MENU/VALUE**, turned on the home screen | Volume of the audio of the scene. In scene 0 it does what it does without scenes; the general volume is set on the page or in GLOBAL → Scenes |
 | **MENU/VALUE**, pressed on the home screen | In scenes 1-16, mutes the audio of the scene, or brings it back. It goes on in silence, so it does not lose its place. Changing scene also removes the mute |
 
@@ -343,9 +344,11 @@ patch, with or without scenes. Everything the page sets, except uploading audio:
   another scene, or those of the patch (E0); its audio does not change.
   **TEST** goes to that scene, as "Probar" on the page; it works only with
   everything stored and the scene on.
-- To change a value, touch its box below and turn **MENU/VALUE**; pressing
-  MENU/VALUE goes to the next box. A high-pass filter turns on when turned up
-  from OFF, a low-pass one when turned down.
+- To change a value, touch its box below and turn **MENU/VALUE**, or slide a
+  finger sideways on the box (right is up); pressing MENU/VALUE goes to the
+  next box. The boxes are bars that fill as the parameters of the effects on
+  the home screen. A high-pass filter turns on when turned up from OFF, a
+  low-pass one when turned down.
 - Nothing is written until **STORE** (lit when there are changes). **< BACK**
   with changes asks whether to store them.
   Volume, balance, mono and filters are heard while they change, before
@@ -353,6 +356,13 @@ patch, with or without scenes. Everything the page sets, except uploading audio:
   and effects change with STORE.
 - The footswitches work as on the home screen. CTRL changes the scene, and
   the screen of a scene follows it.
+
+**GLOBAL → Monitor** (the tenth icon) turns the pedal's outputs off for the
+guitar: with **Monitor OFF** the effects chain still goes to the computer over
+USB (to record or monitor it in REAPER, for example), but the outputs only
+play what comes back from the computer, the audio of the scenes and the drum
+machine. It fades in and out without a click, and it is ON again every time
+the pedal is turned on. The page has the same switch, **MONITOR**, at the top.
 
 The screens take the colours of the theme chosen in GLOBAL → Display. Factory
 patches cannot have scenes: save the patch in a user slot first.

@@ -63,6 +63,7 @@ import arm_pedal
 import arm_scenes
 import arm_slots
 import pedal_lpf_model as lpf
+import sharc_core
 import sharc_patch as patch
 import wave_shaper_model
 from sharc_encode import AsmError
@@ -161,7 +162,7 @@ def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
     model's, pedal_lpf_model.FILTER).
     cpu_load: installs the load module in FX1's Sound Clone 4.
     gate, wave_shaper, bazz, fuzz, tone_bender: the custom effects.
-    scenes: the scene mode."""
+    scenes: the scene mode, with the monitor of GLOBAL."""
     if (confirm is not None or counts is not None or lowpass) and not pedal:
         raise AsmError("the pedal variants require the pedal "
                        "patch")
@@ -191,6 +192,10 @@ def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
         fw = arm_slots.install(fw, [e for e, _ in chosen])
     if scenes:
         fw = arm_scenes.install(fw)
+        # MONITOR ON/OFF of GLOBAL needs its part in the base program of the
+        # SHARC (docs/direct-monitor.md); the last change, as it moves the
+        # library.
+        fw = sharc_core.install_monitor(fw)
     return fw
 
 

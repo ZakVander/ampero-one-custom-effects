@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 33
+#define VERSION 34
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -1638,16 +1638,43 @@ static int keep_scenes(const modules_t *patch)
 
 /* --- Entries from the firmware --- */
 
-/* CTRL footswitch. Events 2-5 are a press of CTRL 1-4, also when the CTRL
- * is set to tap tempo. Returns 1 if it has been handled. */
+/* Mode of each CTRL, a bit each at STATE + 0x4d4: 0 its modules (the next
+ * scene here), 1 tap tempo. Holding a CTRL changes it, as FUN_00009344
+ * does; the presses of [0x20004d10 + 0xc] and the time of the last one at
+ * + 0x10 start again with tap tempo. */
+#define ctrl_mode   FN(0x0001607c, void, uint16_t *, uint32_t)
+#define set_mode    FN(0x00029c64, void, uint32_t, uint32_t)
+#define TAPS        ((volatile uint32_t *)0x20004d1cu)
+
+/* CTRL footswitch. Events 2-5 are a press of CTRL 1-4, 6-9 holding it.
+ * Returns 1 if it has been handled. With scenes a press goes to the next
+ * scene; held, the CTRL taps the tempo, as without them, until it is held
+ * again (version 34). */
 int scenes_button(uint32_t event)
 {
-    uint32_t ctrl = event - 2;
+    uint32_t ctrl = event - 2, held_down = event >= 6 && event <= 9;
+    uint16_t mode = 0;
+    if (held_down)
+        ctrl = event - 6;
     if (ctrl > 3)
         return 0;
     refresh();
     if (!enabled)
         return 0;
+    ctrl_mode(&mode, ctrl);
+    if (held_down) {
+        if (mode) {
+            set_mode(0, ctrl);
+            set_ctrl(scene != 0, ctrl);         /* its light, as it was */
+        } else {
+            set_mode(1, ctrl);
+            TAPS[0] = 0;
+            TAPS[1] = 0;
+        }
+        return 1;
+    }
+    if (mode)
+        return 0;               /* a tap: FUN_00009344 measures it */
     next_scene();
     set_ctrl(scene != 0, ctrl);
     return 1;
@@ -1920,6 +1947,43 @@ static void no_stray_fetches(void)
                      : "memory");
 }
 
+/* --- MONITOR ON/OFF (docs/direct-monitor.md) ---
+ * With it OFF the chain still goes to the PC over USB but not to the outputs:
+ * the SHARC base program takes message 0x30010020 (core/monitor.asm). It is
+ * sent as the firmware sends its own settings, as FUN_00004298 does for
+ * 0x3001002D: both buffers cleared, the value in nibbles from byte 0x11, the
+ * header, sent, and the answer waited for. ON at power on, as in the DSP. */
+#define dsp_clear   FN(0x00000f28, void, void *, uint32_t)
+#define dsp_header  FN(0x00027408, void, void *, uint32_t, uint32_t, uint32_t)
+#define dsp_send    FN(0x00027570, void, void *, uint32_t, uint32_t)
+#define dsp_wait    FN(0x00027664, void, void *, uint32_t, uint32_t)
+#define dsp_answer  FN(0x000274a0, uint32_t, void *, uint32_t, uint32_t)
+#define DSP_OUT     ((uint8_t *)0x20014958)
+#define MONITOR_ID  0x30010020u
+static volatile uint8_t monitor_off, monitor_told;
+
+static void set_monitor(int off)
+{
+    monitor_off = off != 0;
+}
+
+/* Main loop: the DSP messages are not sent from the USB or the GUI. */
+static void tell_monitor(void)
+{
+    uint8_t *out = DSP_OUT, *in = DSP_OUT - 0x60;
+    uint8_t off = monitor_off;
+    if (off == monitor_told)
+        return;
+    dsp_clear(out, 0x60);
+    dsp_clear(in, 0x60);
+    out[0x11] = off;
+    dsp_header(out, 0x11, MONITOR_ID, 0x60);
+    dsp_send(out, 0x60, 1);
+    dsp_wait(in, 0x60, 1);
+    dsp_answer(in, MONITOR_ID, 0x60);
+    monitor_told = off;
+}
+
 /* Each turn of the main loop, on the decoder's stack. */
 void scenes_tick(void)
 {
@@ -1939,6 +2003,7 @@ void scenes_tick(void)
     refresh();
     show_scene();
     tell_editor();
+    tell_monitor();
     if (wanted && !active && !stop) {
         uint32_t f = wanted - 1;
         wanted = 0;
@@ -1995,7 +2060,7 @@ static void put32(uint32_t i, uint32_t v) { memcpy(raw + i, &v, 4); }
  * is ours. Numbers go top bits first. The first byte of the reply is 1 if
  * it went well (op 0: the version); the rest, in packed 8-bit bytes.
  *   0: -> version, scene, scenes on, playing, patch, general volume,
- *         volume (7 bits each, not packed)
+ *         volume, monitor off (7 bits each, not packed)
  *   1: <address, 4> -> CRC-32 and bytes other than 0xFF of a flash sector
  *   2: <address, 4> -> 256 bytes of the flash
  *   3: <scene, 1> goes to a scene of the loaded patch
@@ -2008,7 +2073,9 @@ static void put32(uint32_t i, uint32_t v) { memcpy(raw + i, &v, 4); }
  *   11: <address, 5> -> 256 bytes of the SDRAM
  *   6: reads the scenes again, after changing them
  *   7: -> cycles of the slowest frame, blocks without data, cycle counter,
- *         milliseconds (and starts measuring again) */
+ *         milliseconds (and starts measuring again)
+ *   16: <0 or 1, 1> MONITOR ON or OFF (version 34); op 0 tells it after the
+ *       volume */
 int scenes_sysex(const uint8_t *const *message)
 {
     const uint8_t *d = *message;
@@ -2031,7 +2098,8 @@ int scenes_sysex(const uint8_t *const *message)
         reply[5] = SLOT & 0x7f;
         reply[6] = general;
         reply[7] = levels[scene];
-        n = 8;
+        reply[8] = monitor_off;
+        n = 9;
     } else if (op == 1 && length >= 4) {
         uint32_t addr = number(d, 4), crc = 0, used = 0;
         if (addr <= FLASH_SIZE - SECTOR) {
@@ -2099,6 +2167,9 @@ int scenes_sysex(const uint8_t *const *message)
                 trace(11);
             }
         }
+    } else if (op == 16 && length >= 1) {
+        set_monitor(d[0]);
+        reply[0] = 1;
     } else if (op == 9 && length >= 1) {
         options = d[0];
         tracing = options & TRACE ? TRACE_LOOPS : 0;

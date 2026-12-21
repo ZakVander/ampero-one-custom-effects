@@ -283,7 +283,7 @@ class Store(unittest.TestCase):
         erase(s.link, "factory")
         self.assertEqual([s.lost(i) for i in range(6)],
                          [False, False, True, False, False, True])
-        with self.assertRaisesRegex(st.StoreError, "No queda espacio"):
+        with self.assertRaisesRegex(st.StoreError, "No space left"):
             s.add("z", audio(40 * st.SECTOR))
 
     def test_all_the_space_can_be_used(self):
@@ -304,12 +304,12 @@ class Store(unittest.TestCase):
             s.delete(i)
         free = sum(n for _, n, _ in s.free_runs())
         self.assertGreater(free, 55)
-        with self.assertRaisesRegex(st.StoreError, "trozos"):
+        with self.assertRaisesRegex(st.StoreError, "small pieces"):
             s.add("y", audio(free * st.SECTOR))
 
     def test_copy_in_a_file(self):
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "a.escenas")
+            path = os.path.join(d, "a.scenes")
             s = st.Store(FakeLink())
             sizes = (187, 106, 100)     # safe, factory, update
             for i, n in enumerate(sizes):
@@ -364,7 +364,7 @@ class Store(unittest.TestCase):
             t.add("big", audio(243 * st.SECTOR))
             t.add("big", audio(106 * st.SECTOR))
             before = dict(t.link.sectors)
-            with self.assertRaisesRegex(st.StoreError, "No hay espacio"):
+            with self.assertRaisesRegex(st.StoreError, "There is no space"):
                 st.restore_copy(t, path)
             self.assertEqual(t.link.sectors, before)
 
@@ -372,7 +372,7 @@ class Store(unittest.TestCase):
         """No patch is left with the scenes of another one, at any point, and
         doing it again ends it."""
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "a.escenas")
+            path = os.path.join(d, "a.scenes")
             s = st.Store(FakeLink())
             used = range(0, 99, 9)
             for slot in used:
@@ -415,9 +415,9 @@ class Store(unittest.TestCase):
             want = s.config(4), s.link.patch(4)
             st.save_copy(s, path)
             with zipfile.ZipFile(path) as z:
-                info = json.loads(z.read("escenas.json"))
+                info = json.loads(z.read("scenes.json"))
             info.update(version=1, patches=info["patches"][4:5])
-            with zipfile.ZipFile(path, "w") as z:
+            with zipfile.ZipFile(path, "w") as z:      # the old name
                 z.writestr("escenas.json", json.dumps(info))
             for slot in (4, 5):
                 s.link.set_patch(slot, b"other")
@@ -429,7 +429,7 @@ class Store(unittest.TestCase):
 
     def test_a_copy_without_what_is_lost(self):
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "a.escenas")
+            path = os.path.join(d, "a.scenes")
             s = st.Store(FakeLink())
             s.add("big", audio(187 * st.SECTOR))
             s.add("gone", audio(9000))
@@ -447,7 +447,7 @@ class Store(unittest.TestCase):
             s.set_config(0, 70, [(True, 0, False, 50)] * 16)
             st.save_copy(s, path)
             with zipfile.ZipFile(path) as z:
-                info = json.loads(z.read("escenas.json"))
+                info = json.loads(z.read("scenes.json"))
                 sound = z.read("audio/00.bin")
             cases = [lambda i: i.update(format="x"),
                      lambda i: i.update(version=3),
@@ -464,7 +464,7 @@ class Store(unittest.TestCase):
                 bad = json.loads(json.dumps(info))
                 change(bad)
                 with zipfile.ZipFile(path, "w") as z:
-                    z.writestr("escenas.json", json.dumps(bad))
+                    z.writestr("scenes.json", json.dumps(bad))
                     z.writestr("audio/00.bin", sound)
                 before = dict(s.link.sectors)
                 with self.subTest(n), self.assertRaises(st.StoreError):
@@ -515,7 +515,7 @@ class Page(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/overview", token=None)[0], 403)
         status, page = self.ask("GET", "/?token=key")
         self.assertEqual(status, 200)
-        self.assertIn(b"Escenas", page)
+        self.assertIn(b"Scenes", page)
 
     def test_the_colours_are_kept(self):
         def shown():
@@ -567,7 +567,7 @@ class Page(unittest.TestCase):
                                             json.dumps(patch))
                     where[key] = good
                     self.assertEqual(status, 400)
-                    self.assertIn("20 a 20000 Hz", json.loads(data)["error"])
+                    self.assertIn("20 to 20000 Hz", json.loads(data)["error"])
         self.assertEqual(json.loads(self.ask(
             "POST", "/save?slot=3", "null")[1])["exists"], False)
 
@@ -612,7 +612,7 @@ class Page(unittest.TestCase):
         self.app.store._write_config(3, c.pack())
         status, data = self.ask("POST", "/copy?slot=3&scene=2&source=1")
         self.assertEqual(status, 400)
-        self.assertIn("No caben", json.loads(data)["error"])
+        self.assertIn("do not fit", json.loads(data)["error"])
         self.assertEqual(self.app.store.config(3), c)
 
     def test_the_pedal_does_not_reply(self):
@@ -623,7 +623,7 @@ class Page(unittest.TestCase):
 
         def ask_state():
             if not link.replies:
-                raise st.StoreError("La pedalera dejó de responder")
+                raise st.StoreError("The pedal stopped replying")
             return state()
 
         link.state = ask_state
@@ -662,7 +662,7 @@ class Page(unittest.TestCase):
             with open(journal.path, encoding="utf-8") as f:
                 text = f.read()
         self.assertEqual([text.count(x) for x in (
-            "NO RESPONDE", "APAGADA", "RESPONDE OTRA VEZ")], [2, 2, 1])
+            "NOT REPLYING", "OFF OR", "REPLIES AGAIN")], [2, 2, 1])
 
     def test_all_is_written_in_the_log(self):
         with tempfile.TemporaryDirectory() as d:
@@ -674,7 +674,7 @@ class Page(unittest.TestCase):
                                       lowpass=True, cutoff=800)
             patch["balance"] = -40
             patch["master"]["mono"] = True
-            self.ask("POST", "/log", "botón: Guardar\nen".encode())
+            self.ask("POST", "/log", "button: Store\nin".encode())
             self.ask("POST", "/log", b"foreign", token="other")
             self.ask("POST", "/save?slot=3", json.dumps(patch))
             for _ in range(3):
@@ -688,18 +688,18 @@ class Page(unittest.TestCase):
             with open(journal.path, encoding="utf-8") as f:
                 lines = [x[14:].rstrip("\n") for x in f]
         text = "\n".join(lines)
-        self.assertEqual(lines[0], "página    botón: Guardar en")
-        self.assertIn("acción    empieza: guardar el patch 4: volumen general "
-                      "70, balance 40 a la izquierda, todo en mono; escena 2: sin audio, 1 vez, volumen 30, mono, "
-                      "filtro de agudos 800 Hz", lines)
-        self.assertRegex(text, r"acción    hecho en [\d.]+ s: guardar el "
+        self.assertEqual(lines[0], "page      button: Store in")
+        self.assertIn("action    starts: save patch 4: general volume "
+                      "70, balance 40 to the left, all in mono; scene 2: no audio, 1 time, volume 30, mono, "
+                      "low-pass 800 Hz", lines)
+        self.assertRegex(text, r"action    done in [\d.]+ s: save "
                                "patch 4\n")
-        self.assertIn("pedalera  patch 4, escena 0, con escenas sí, audio "
-                      "sonando no, volumen general 70, volumen de la escena "
+        self.assertIn("pedal     patch 4, scene 0, with scenes yes, audio "
+                      "playing no, general volume 70, scene volume "
                       "0", lines)
-        self.assertIn("pedalera  escena 2, audio sonando sí, volumen de la "
-                      "escena 30", lines)
-        self.assertIn("ERROR     copiar la escena 0 a la 2 del patch 5: ",
+        self.assertIn("pedal     scene 2, audio playing yes, scene volume "
+                      "30", lines)
+        self.assertIn("ERROR     copy scene 0 to 2 of patch 5: ",
                       text)
         self.assertNotIn("foreign", text)
 
@@ -708,8 +708,8 @@ class Page(unittest.TestCase):
             journal = scenes.Journal(f.name)            # not a folder
             with open(os.devnull, "w") as null, \
                     contextlib.redirect_stderr(null):
-                journal.write("página", "x")
-            journal.write("página", "x")
+                journal.write("page", "x")
+            journal.write("page", "x")
 
     def test_copy_and_restore(self):
         self.app.store.add("x", audio(5000))
@@ -737,7 +737,7 @@ class Page(unittest.TestCase):
             self.app.copies = os.path.join(d, "copies", before)
             status, data = self.ask("POST", "/restore?scenes=1", copy)
             self.assertEqual(status, 400)
-            self.assertIn("No se ha cambiado nada", json.loads(data)["error"])
+            self.assertIn("Nothing has been changed", json.loads(data)["error"])
             self.assertEqual(self.app.link.patch(7)[:5], b"other")
             self.app.copies = None
         got = json.loads(self.ask("POST", "/patch?slot=3")[1])

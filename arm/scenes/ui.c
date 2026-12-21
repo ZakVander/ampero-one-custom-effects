@@ -1,6 +1,6 @@
 /* The scene settings on the pedal's own screen (docs/pedal-scene-menu.md),
- * included at the end of scenes.c. The same as "Guardar en la pedalera",
- * "Copiar desde" and "Quitar las escenas" on the side: what is chosen here
+ * included at the end of scenes.c. The same as "Store in the pedal",
+ * "Copy from" and "Remove the scenes" on the side: what is chosen here
  * is written as the side writes it (config_t), and then read again as after
  * op 6.
  *
@@ -358,7 +358,7 @@ static void remove_all(void)
 }
 
 /* Gives scene `to` the effects stored in `from` (0: the patch), as
- * "Copiar desde" (copy_effects of the side). 0 if they do not fit. */
+ * "Copy from" (copy_effects of the side). 0 if they do not fit. */
 static int copy_effects(uint32_t to, uint32_t from)
 {
     static uint8_t values[VALUES] BIG;
@@ -659,7 +659,7 @@ static void tile_place(uint32_t i, int *x, int *y)
     *y = 92 + (i - 1) / 4 * 66;
 }
 
-/* TEST, as "Probar" on the page: the scene is stored, on, and of the patch
+/* TEST, as "Test" on the page: the scene is stored, on, and of the patch
  * that sounds; with changes not stored it would not be what is heard. */
 static int can_test(void)
 {
@@ -1023,7 +1023,7 @@ static void act(uint32_t what)
     case T_COPY:
         view = V_COPY_FROM;
         break;
-    case T_TEST:                    /* as "Probar" on the page (op 3) */
+    case T_TEST:                    /* as "Test" on the page (op 3) */
         if (can_test())
             go_to(chosen);
         break;

@@ -52,7 +52,7 @@ firmware (`fwtool.py extract`); nothing tried on the pedal yet.
    widgets, made with the firmware's create functions (buttons, texts, the
    row of three knobs below as in GLOBAL). It works on the loaded patch, and
    "< BACK" goes back to GLOBAL.
-4. What it changes is stored as "Guardar en la pedalera" does now
+4. What it changes is stored as "Store in the pedal" (then "Guardar en la pedalera") does now
    (`config_t`, same code), so the page and the pedal agree.
 
 Open questions: the format of the icons (or use one of the firmware's to

@@ -17,6 +17,7 @@ Needs the unicorn and capstone packages; only for tests (tools/tests/test_arm_sc
 """
 
 import struct
+import zlib
 
 import arm_names as an
 import fwtool
@@ -98,7 +99,8 @@ class Pedal:
         self.stubs = {}
         self.disasm = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB
                                   | capstone.CS_MODE_MCLASS)
-        uc.hook_add(UC_HOOK_CODE, self._code, begin=0, end=0x7FFFF)
+        self._stub_hook = uc.hook_add(UC_HOOK_CODE, self._code, begin=0,
+                                      end=0x7FFFF)
         uc.hook_add(UC_HOOK_MEM_UNMAPPED, self._unmapped)
         self.error = None
         self.stub(0x3328, self._module)
@@ -148,7 +150,111 @@ class Pedal:
 
     def stub(self, addr, f):
         """f(r0, r1, r2, r3) instead of the function at addr."""
+        if self._stub_hook is None and addr not in self.stubs:
+            self.uc.hook_add(UC_HOOK_CODE, self._code, begin=addr, end=addr)
         self.stubs[addr] = f
+
+    # --- The screen (emWin), for gui() ---
+    # Of the calls of main() before its loop, those the screen needs; the
+    # rest would start the USB again, which the emulator does without them.
+    GUI_INIT = (0x1F050, 0x18C48, 0x20E04)
+    SCREEN = STATE + 0x538              # number of the screen shown
+    FRAMES = 0x81D00000                 # RGB 565, 480 x 800 each (portrait)
+    FRAME = 800 * 480 * 2
+    EVENT = 0x2007F000                  # free: events built by the tests
+
+    def gui(self):
+        """Starts the screen as main() does. Then stubs are only looked up
+        at their own addresses (much faster: a hook over all the code would
+        run on every instruction), and stub() adds the hook."""
+        uc = self.uc
+        uc.hook_del(self._stub_hook)
+        self._stub_hook = None
+        for a in self.stubs:
+            uc.hook_add(UC_HOOK_CODE, self._code, begin=a, end=a)
+
+        def locked(uc, access, addr, *_):       # the PLLs
+            v = struct.unpack("<I", uc.mem_read(addr & ~3, 4))[0]
+            uc.mem_write(addr & ~3, struct.pack("<I", v | 1 << 31))
+        uc.hook_add(UC_HOOK_MEM_READ, locked, begin=0x400D8000,
+                    end=0x400D80FF)
+
+        def vsync(uc, *_):                      # the LCD has shown a frame
+            if uc.reg_read(UC_ARM_REG_PC) == 0x1CCC8:
+                v = struct.unpack("<I", uc.mem_read(0x20005360, 4))[0]
+                uc.mem_write(0x20005360, struct.pack("<I", v | 1 << 31))
+        uc.hook_add(UC_HOOK_MEM_READ, vsync, begin=0x20005360,
+                    end=0x20005363)
+        self.stub(0x1F06C, lambda *a: 0)        # waits
+        self.stub(0x2AE28, lambda *a: 0)        # uses the FPU
+        self.stub(0xBD20, lambda *a: 0)         # waits for a peripheral
+        for c in self.GUI_INIT:
+            c, *a = c if isinstance(c, tuple) else (c,)
+            self.call(c, *a, limit=100_000_000)
+
+    def screen_number(self):
+        return self.u32(self.SCREEN)
+
+    def go_screen(self, n):
+        self.call(0x2B92C, n, limit=2_000_000_000)
+        self.draw()
+
+    def draw(self):
+        """The main loop of the scene mode, the update of the screen shown
+        and the painting of what has changed."""
+        self.loop()
+        f = self.u32(0x80000014 + 4 * self.screen_number())
+        if f:
+            self.call(f, limit=2_000_000_000)
+        self.call(0x125B8, limit=2_000_000_000)
+
+    def event(self, data):
+        """An event of the pedal (8 bytes) to the screen shown."""
+        self.uc.mem_write(self.EVENT, bytes(data))
+        f = self.u32(0x800000D8 + 4 * self.screen_number())
+        return self.call(f, self.EVENT, limit=2_000_000_000) if f else 0
+
+    def touch(self, x, y):
+        """A finger on (x, y) of the screen, and then up."""
+        for pressed in (1, 0):
+            self.event(struct.pack("<HHBBBB", x, 480 - y, 0, 0, pressed,
+                                   0x20))
+            self.draw()
+
+    def encoder(self, turns):
+        """MENU/VALUE: turns > 0 up, < 0 down, as many steps."""
+        for _ in range(abs(turns)):
+            self.event((0,) * 6 + (int(turns > 0), 0x30))
+            self.draw()
+
+    def encoder_click(self):
+        self.event((0,) * 6 + (0, 0x44))
+        self.draw()
+
+    def pixels(self):
+        """What the LCD shows: rows of 800 RGB 565 values, 480 rows."""
+        at = self.u32(0x402B8050)
+        if not self.FRAMES <= at < self.FRAMES + 4 * self.FRAME:
+            at = self.FRAMES
+        px = struct.unpack("<384000H", self.uc.mem_read(at, self.FRAME))
+        return [[px[x * 480 + 479 - y] for x in range(800)]
+                for y in range(480)]
+
+    def png(self, path):
+        """Writes what the LCD shows."""
+        rows = b"".join(b"\0" + bytes(
+            c for p in row for c in ((p >> 11) * 255 // 31,
+                                     (p >> 5 & 63) * 255 // 63,
+                                     (p & 31) * 255 // 31))
+            for row in self.pixels())
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(
+                ">I", zlib.crc32(kind + data))
+        with open(path, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(
+                ">IIBBBBB", 800, 480, 8, 2, 0, 0, 0)) + chunk(
+                b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
     def _code(self, uc, addr, size, _):
         f = self.stubs.get(addr)

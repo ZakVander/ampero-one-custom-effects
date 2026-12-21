@@ -1083,3 +1083,52 @@ their patches have it off. As the filters, it changes when the next file starts.
 
 To hear it with one cable, use the RIGHT output: the manual calls the left one
 "L (MONO)", and alone it may join both sides by itself.
+
+## Version 31: the encoder as before in scene 0 (2026-12-20)
+
+Asked by the user: scene 0 has no audio, so there the MENU/VALUE encoder, turned
+or pressed, does again what it does without scenes. In scenes 1-16 nothing
+changes.
+
+Delivered with the scene settings on the pedal: GLOBAL → Scenes, the same as the
+page except uploading audio. How it is done: `docs/pedal-scene-menu.md`.
+
+## Version 32: the footswitches in the scene settings (2026-12-20)
+
+Found by the user on version 31: in GLOBAL → Scenes, CTRL did not change the
+scene. Screen 12 kept the events of the footswitches; now it passes on what it
+does not use as GLOBAL does (`FUN_0001a1ac`): the expression pedals to
+`FUN_0000266e`, and every event to `FUN_0000c62e` and `FUN_0000ed28`, which
+calls the function given to each footswitch (CTRL is `FUN_00009344`, from the
+table at `0x20004D24`, filled when the program unpacks its data). On the
+screen of a scene, the screen follows the scene CTRL goes to; on scene 0, it
+goes back to the list. The new icon of "Scenes" (thin lines, as the firmware's)
+comes in this version too.
+
+
+## Version 33: TEST, filters at once, and CTRL only changes the scene (2026-12-20)
+
+Asked or found by the user on version 31:
+
+- **TEST** in the screen of a scene, between SCENE ON and COPY FROM...: the
+  same as "Probar" on the page (op 3, `go_to`). Only with nothing to store,
+  the scene on and the patch that sounds.
+- **The filters and mono change at once.** A STORE (`reread`) only changed
+  the volume; the filters waited for the next file. Now `choose_filters` and
+  `retune` make the new ones while the audio sounds: a filter that stays
+  keeps its state, so it does not click, and the audio interrupt takes them
+  all at once (interrupts off for the copy). The page's writes still stop the
+  audio (unless op 9 says `NO_STOP`), so there it is heard on the next start.
+- **Heard before STORE.** In GLOBAL -> Scenes, while a value changes, the
+  audio takes the volumes, balance, mono and filters of the screen
+  (`heard` points to the copy being edited; `hear` and `stop_hearing` in
+  `ui.c`). Leaving without STORE puts back the volumes that were sounding,
+  also those changed with MENU/VALUE and not saved.
+- **CTRL only changes the scene.** The patch had CTRL 3 turning FX1 on and
+  off; turned on, not stored, and a scene added, CTRL went to scene 1 and
+  turned FX1 off. The assignment of CTRL is not what did it (`scenes_button`
+  takes the press before `FUN_00009344` uses it): a scene without its own
+  state of the effects took that of the stored patch. Now, while it sounds,
+  an effect that the scene does not turn on or off (its bit of `power_mask`)
+  stays as it was in scene 0 (`zero`). SAVE in a scene still gives it its own
+  state of all of them; `keep_scenes` still reads them as stored.

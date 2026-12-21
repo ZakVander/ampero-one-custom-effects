@@ -1,0 +1,994 @@
+/* The scene settings on the pedal's own screen (docs/pedal-scene-menu.md),
+ * included at the end of scenes.c. The same as "Guardar en la pedalera",
+ * "Copiar desde" and "Quitar las escenas" on the side: what is chosen here
+ * is written as the side writes it (config_t), and then read again as after
+ * op 6.
+ *
+ * GLOBAL gets a ninth button, "Scenes" (widget 0x80A, which the firmware
+ * hid: tools/arm_scenes.py, SHOWN), that opens screen 12, empty in the firmware. The screen is one
+ * window (emWin) that draws everything itself; touches are read as GLOBAL
+ * reads them, and the MENU/VALUE encoder changes the chosen value.
+ *
+ * In the emulator: tools/tests/test_arm_scenes.py, class PedalMenu. */
+
+#pragma GCC optimize("Os")
+
+#include "icon.h"
+
+/* emWin, as the firmware has it (found by its use, and tried in the
+ * emulator). */
+typedef struct { int16_t x0, y0, x1, y1; } box_t;
+#define gui_color   FN(0x00013b26, uint32_t, uint32_t)      /* 0x00BBGGRR */
+#define gui_fill    FN(0x00012648, void, int, int, int, int)
+#define gui_round   FN(0x000126a0, void, int, int, int, int, int)
+#define gui_font    FN(0x00013b60, uint32_t, uint32_t)
+#define gui_trans   FN(0x00013dbc, int, int)
+#define gui_text    FN(0x00011f50, void, const char *, const box_t *, int)
+#define gui_exec    FN(0x000125b8, int, void)
+#define invalidate  FN(0x000338d0, void, uint32_t)
+#define default_proc FN(0x00032f5c, void, const message_t *)
+#define make_dialog FN(0x00011a64, uint32_t, const void *, int, \
+                       void (*)(const message_t *), uint32_t, int, int)
+#define end_dialog  FN(0x00012594, void, uint32_t, int)
+#define button_bitmap FN(0x00006254, void, uint32_t, uint32_t, const void *)
+#define button_text FN(0x00006338, void, uint32_t, const char *)
+#define button_skin FN(0x000062ec, void, uint32_t, uint32_t)
+#define LEFT 0
+#define RIGHT 1
+#define CENTRE 14               /* horizontally and vertically */
+#define VCENTRE 12
+/* The firmware. */
+#define theme       FN(0x0002b844, uint32_t, uint32_t)      /* colour */
+#define go_screen   FN(0x0002b92c, uint32_t, uint32_t)
+#define touch_in    FN(0x0002dc60, void, const uint8_t *, void *)
+#define exp_event   FN(0x0000266e, uint32_t, const uint8_t *)
+#define common_event FN(0x0000c62e, void, const uint8_t *)
+#define footswitch_event FN(0x0000ed28, void, const uint8_t *)
+#define global_screen FN(0x00046fac, void, const message_t *)
+#define global_update FN(0x00019258, void, void)
+#define icon_skin   0x0003a899u
+typedef struct { int32_t x, y; uint8_t pressed, layer; } touch_t;
+#define TOUCH       ((volatile touch_t *)0x20013eccu)
+#define GLOBAL      8u
+#define OURS        12u
+#define SCENES_BUTTON 0x80au
+
+#define F20 0x8048a48cu
+#define F24 0x8048622cu
+#define F30 0x80272bb8u
+#define F34 0x8029b5fcu
+#define F42 0x80139fc4u
+
+static const struct {
+    uint16_t width, height, bytes_per_line, bits;
+    const uint8_t *data;
+    const void *palette;
+    uint32_t methods;
+} icon = {ICON_W, ICON_H, 2 * ICON_W, 16, icon_scenes, 0, 0x80488a34u};
+
+/* --- GLOBAL --- */
+
+static uint8_t open_ours;       /* asked in GLOBAL, done in its update */
+
+void scenes_global(const message_t *m)
+{
+    if (m->id == 0x26 && id_of(m->from) == SCENES_BUTTON) {
+        if (m->code == 2)       /* released */
+            open_ours = 1;
+        return;
+    }
+    global_screen(m);
+    if (m->id == 0x1d) {        /* the screen opens */
+        uint32_t b = child_of(m->window, SCENES_BUTTON);
+        button_bitmap(b, 0, &icon);
+        button_bitmap(b, 1, &icon);
+        button_text(b, "Scenes");
+        button_skin(b, icon_skin);
+    }
+}
+
+void scenes_global_update(void)
+{
+    if (open_ours) {
+        open_ours = 0;
+        go_screen(OURS);
+        return;
+    }
+    global_update();
+}
+
+/* --- What the screens change --- */
+
+enum { V_LIST, V_SCENE, V_COPY_FROM, V_FACTORY };
+enum { NO_QUESTION, ASK_REMOVE, ASK_COPY, ASK_BACK, TOLD_FULL };
+#define NONE 0xffu
+
+static config_t edit BIG;       /* what is shown, not stored yet */
+static char names[FILES][25] BIG;
+static uint8_t have_file[FILES];
+static uint32_t window, edit_slot;
+static uint8_t view, side, chosen, question, source, focus, dirty, redraw;
+static uint8_t held = NONE, was_pressed, leave, shown_scene;
+
+static void default_config(config_t *c)
+{
+    memset(c, 0, sizeof *c);
+    c->magic = CONFIG_MAGIC;
+    c->volume = 70;
+    for (uint32_t s = 0; s < SCENES - 1; s++)
+        c->scene[s].volume = 70;
+}
+
+static void read_files(void)
+{
+    static file_t d;
+    for (uint32_t f = 0; f < FILES; f++) {
+        const char *name = d.name;
+        have_file[f] = 0;
+        if (!store_read(DIRECTORY * SECTOR + f * sizeof d, &d, sizeof d) ||
+            d.crc != crc32(0, &d, sizeof d - 4))
+            continue;
+        if (d.magic == OLD_FILE)            /* its name is where piece is */
+            name = (const char *)d.piece;
+        else if (d.magic != FILE_MAGIC)
+            continue;
+        have_file[f] = 1;
+        memcpy(names[f], name, 24);
+        names[f][24] = 0;
+    }
+}
+
+static void load_edit(void)
+{
+    edit_slot = SLOT;
+    if (edit_slot >= USER_PATCHES)
+        return;
+    if (!store_read(config_pos(edit_slot), &edit, sizeof edit) ||
+        !config_ok(&edit))
+        default_config(&edit);
+    dirty = 0;
+}
+
+/* As tools/scene_store.py reads and packs a config, so that both write the
+ * same bytes: cutoffs out of range or not chosen, and the end of the
+ * values. */
+static uint16_t cutoff(uint16_t hz, uint32_t on, uint16_t usual)
+{
+    uint16_t c = hz >= LOWEST && hz <= HIGHEST ? hz : usual;
+    return !on && c == usual ? 0 : c;
+}
+
+#define USUAL_HIGH 100
+#define USUAL_LOW 5000
+
+/* Bytes of the whole values at the start of v (n bytes): a value ends below
+ * 0x80, and its first byte is not the end (whole_values of the side). */
+static uint32_t whole(const uint8_t *v, uint32_t n)
+{
+    uint32_t out = 0, start = 1;
+    for (uint32_t i = 0; i < n; i++) {
+        if (start)
+            start = 0;
+        else if (v[i] < 0x80)
+            start = 1, out = i + 1;
+    }
+    return out;
+}
+
+/* As unpack_config and then pack on the side. */
+static void tidy(config_t *c)
+{
+    static uint8_t values[VALUES] BIG;
+    uint32_t sum = 0, at = 0, n = 0;
+    for (uint32_t s = 0; s < SCENES - 1; s++)
+        sum += c->scene[s].bytes;
+    if (sum > VALUES) {         /* versions 24 to 28 */
+        c->all_high = c->all_low = 0;
+        memset(c->high, 0, sizeof c->high);
+    }
+    for (uint32_t s = 0; s < SCENES - 1; s++) {
+        uint32_t len = c->scene[s].bytes;
+        if (len > VALUES - at)
+            len = VALUES - at;
+        c->scene[s].bytes = whole(c->value + at, len);
+        memcpy(values + n, c->value + at, c->scene[s].bytes);
+        n += c->scene[s].bytes;
+        at += len;
+    }
+    memset(values + n, 0, VALUES - n);
+    memcpy(c->value, values, VALUES);
+    c->all_high = cutoff(c->all_high, c->flags & HIGHPASS, USUAL_HIGH);
+    c->all_low = cutoff(c->all_low, c->flags & LOWPASS, USUAL_LOW);
+    for (uint32_t s = 0; s < SCENES - 1; s++) {
+        uint32_t f = c->scene[s].flags;
+        c->high[s] = cutoff(c->high[s], f & HIGHPASS, USUAL_HIGH);
+        c->low[s] = cutoff(c->low[s], f & LOWPASS, USUAL_LOW);
+    }
+}
+
+/* Writes it, and the pedal reads it again as after op 6 of the side. */
+/* --- Heard before STORE ---
+ * While a value changes, the audio that sounds takes the volumes, balance,
+ * mono and filters of the screen. Leaving without STORE puts back what was
+ * sounding; STORE makes them the stored ones. Audio, times and effects only
+ * change with STORE. */
+static int listening;
+static uint8_t kept_general, kept_levels[SCENES];
+
+static void sound_again(void)
+{
+    set_gain();
+    if (scene) {
+        choose_filters();
+        wanted_mono = (heard->scene[scene - 1].flags & MONO) != 0;
+        retune();
+    }
+}
+
+static void hear(void)
+{
+    if (!enabled || edit_slot != SLOT || view == V_FACTORY)
+        return;
+    if (!listening) {
+        listening = 1;
+        kept_general = general;
+        memcpy(kept_levels, levels, sizeof levels);
+        heard = &edit;
+    }
+    general = min(edit.volume, FULL_VOLUME);
+    for (uint32_t s = 1; s < SCENES; s++)
+        levels[s] = min(edit.scene[s - 1].volume, FULL_VOLUME);
+    sound_again();
+}
+
+static void stop_hearing(int put_back)
+{
+    if (!listening)
+        return;
+    listening = 0;
+    heard = &config;
+    if (put_back) {
+        general = kept_general;
+        memcpy(levels, kept_levels, sizeof levels);
+        sound_again();
+    }                               /* else reread() does it */
+}
+
+static int put_config(config_t *c)
+{
+    int ok;
+    if (c->magic == CONFIG_MAGIC)
+        tidy(c);
+    ok = config_write(edit_slot, c);
+    stop_hearing(!ok);
+    reread();
+    load_edit();
+    return ok;
+}
+
+static void remove_all(void)
+{
+    memset(&edit, 0xff, sizeof edit);
+    put_config(&edit);
+}
+
+/* Gives scene `to` the effects stored in `from` (0: the patch), as
+ * "Copiar desde" (copy_effects of the side). 0 if they do not fit. */
+static int copy_effects(uint32_t to, uint32_t from)
+{
+    static uint8_t values[VALUES] BIG;
+    uint32_t at[SCENES], n = 0;
+    scene_t *t = &edit.scene[to - 1];
+    tidy(&edit);                /* the values one after the other, whole */
+    at[1] = 0;
+    for (uint32_t s = 2; s < SCENES; s++)
+        at[s] = at[s - 1] + edit.scene[s - 2].bytes;
+    for (uint32_t s = 1; s < SCENES; s++) {
+        uint32_t k = s == to ? from : s;
+        uint32_t len = k ? edit.scene[k - 1].bytes : 0;
+        if (n + len > VALUES)
+            return 0;
+        memcpy(values + n, edit.value + at[k ? k : 1], len);
+        n += len;
+    }
+    t->power_mask = from ? edit.scene[from - 1].power_mask : 0;
+    t->power = from ? edit.scene[from - 1].power : 0;
+    t->bytes = from ? edit.scene[from - 1].bytes : 0;
+    memset(edit.value, 0, VALUES);
+    memcpy(edit.value, values, n);
+    return put_config(&edit);
+}
+
+/* --- Values: the row of three below, as in GLOBAL --- */
+
+static scene_t *this_scene(void) { return &edit.scene[chosen - 1]; }
+
+static uint32_t times_of(const scene_t *s)
+{
+    return s->times ? s->times - 1u : 1u;
+}
+
+static int step_hz(uint32_t hz, int dir)
+{
+    /* About a twelfth of an octave, and at least 1 Hz. */
+    uint32_t next = dir > 0 ? hz + (hz * 595 + 5000) / 10000 :
+        hz - (hz * 561 + 5000) / 10000;
+    if (next == hz)
+        next = hz + dir;
+    return (int)next;
+}
+
+/* High-pass: OFF below 20 Hz; low-pass: OFF above 20000 Hz. */
+static void turn_filter(uint16_t *flags, uint16_t bit, uint16_t *hz,
+                        uint16_t usual, int high, int dir)
+{
+    uint32_t now = *hz >= LOWEST && *hz <= HIGHEST ? *hz : usual;
+    if (!(*flags & bit)) {
+        if (high ? dir > 0 : dir < 0) {
+            *flags |= bit;
+            *hz = now;
+        }
+        return;
+    }
+    int next = step_hz(now, dir);
+    if (next < LOWEST || next > HIGHEST) {
+        if (high ? next < LOWEST : next > HIGHEST)
+            *flags &= ~bit;
+        return;
+    }
+    *hz = next;
+}
+
+static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static int has_value(uint32_t k)
+{
+    return !(view == V_LIST && side == 1 && k == 2);
+}
+
+static void turn(uint32_t k, int dir)
+{
+    if (view == V_LIST && side == 0) {
+        if (k == 0)
+            edit.volume = clamp(edit.volume + 2 * dir, 0, 100);
+        else if (k == 1)
+            edit.balance = clamp(edit.balance + 5 * dir, -100, 100);
+        else
+            edit.flags ^= MONO;
+    } else if (view == V_LIST) {
+        if (k == 0)
+            turn_filter(&edit.flags, HIGHPASS, &edit.all_high, USUAL_HIGH,
+                        1, dir);
+        else if (k == 1)
+            turn_filter(&edit.flags, LOWPASS, &edit.all_low, USUAL_LOW, 0,
+                        dir);
+        else
+            return;
+    } else if (view == V_SCENE) {
+        scene_t *s = this_scene();
+        uint16_t flags = s->flags;
+        if (side == 0 && k == 0) {      /* the files there are, and none */
+            int f = s->file;
+            do
+                f = (f + dir + FILES + 1) % (FILES + 1);
+            while (f && !have_file[f - 1]);
+            s->file = f;
+        } else if (side == 0 && k == 1) {
+            uint32_t t = clamp((int)times_of(s) + dir, 0, MOST_TIMES);
+            s->times = t == 1 ? 0 : t + 1;
+        } else if (side == 0) {
+            s->volume = clamp(s->volume + 2 * dir, 0, 100);
+        } else if (k == 0) {
+            flags ^= MONO;
+        } else if (k == 1) {
+            turn_filter(&flags, HIGHPASS, &edit.high[chosen - 1],
+                        USUAL_HIGH, 1, dir);
+        } else {
+            turn_filter(&flags, LOWPASS, &edit.low[chosen - 1], USUAL_LOW,
+                        0, dir);
+        }
+        s->flags = flags;
+    } else {
+        return;
+    }
+    dirty = 1;
+    redraw = 1;
+    hear();
+}
+
+/* --- Drawing (the preview: work/preview/screens.py) --- */
+
+static char *num(char *out, int v)
+{
+    char tmp[12];
+    uint32_t n = 0, u = v < 0 ? -v : v;
+    if (v < 0)
+        *out++ = '-';
+    do
+        tmp[n++] = '0' + u % 10;
+    while (u /= 10);
+    while (n)
+        *out++ = tmp[--n];
+    *out = 0;
+    return out;
+}
+
+static char *join(char *out, const char *s)
+{
+    while (*s)
+        *out++ = *s++;
+    *out = 0;
+    return out;
+}
+
+static void hz_text(char *out, uint32_t on, uint32_t hz, uint16_t usual)
+{
+    if (!on) {
+        join(out, "OFF");
+        return;
+    }
+    if (hz < LOWEST || hz > HIGHEST)
+        hz = usual;
+    if (hz < 1000) {
+        join(num(out, hz), " Hz");
+    } else {
+        out = num(out, hz / 1000);
+        *out++ = '.';
+        join(num(out, hz % 1000 / 100), " kHz");
+    }
+}
+
+static void value_text(char *out, uint32_t k)
+{
+    *out = 0;
+    if (view == V_LIST && side == 0) {
+        if (k == 0)
+            num(out, edit.volume);
+        else if (k == 1)
+            edit.balance ? num(join(out, edit.balance < 0 ? "L " : "R "),
+                                  edit.balance < 0 ? -edit.balance :
+                                  edit.balance) : join(out, "CENTER");
+        else
+            join(out, edit.flags & MONO ? "ON" : "OFF");
+    } else if (view == V_LIST) {
+        if (k == 0)
+            hz_text(out, edit.flags & HIGHPASS, edit.all_high, USUAL_HIGH);
+        else if (k == 1)
+            hz_text(out, edit.flags & LOWPASS, edit.all_low, USUAL_LOW);
+    } else {
+        const scene_t *s = this_scene();
+        uint32_t row = k / 3, col = k % 3;
+        if (row == 0 && col == 0)
+            join(out, s->file && have_file[s->file - 1] ?
+                 names[s->file - 1] : "(no audio)");
+        else if (row == 0 && col == 1)
+            times_of(s) ? num(out, times_of(s)) : join(out, "0 (silent)");
+        else if (row == 0)
+            num(out, s->volume);
+        else if (col == 0)
+            join(out, s->flags & MONO ? "ON" : "OFF");
+        else if (col == 1)
+            hz_text(out, s->flags & HIGHPASS, edit.high[chosen - 1],
+                    USUAL_HIGH);
+        else
+            hz_text(out, s->flags & LOWPASS, edit.low[chosen - 1],
+                    USUAL_LOW);
+    }
+}
+
+static uint32_t BG, WHITE, GREY, PANEL, DIM, MAIN, EDGE;
+
+static void text(int x, int y, int w, int h, const char *s, uint32_t font,
+                 uint32_t colour, int align)
+{
+    box_t b = {x, y, x + w - 1, y + h - 1};
+    gui_font(font);
+    gui_color(colour);
+    gui_text(s, &b, align);
+}
+
+/* Short enough for its place, with a dot at the end if it was cut. */
+static const char *fit(const char *s, uint32_t most)
+{
+    static char out[32];
+    uint32_t n = strlen(s);
+    if (n <= most)
+        return s;
+    memcpy(out, s, most - 1);
+    out[most - 1] = '.';
+    out[most] = 0;
+    return out;
+}
+
+static void box(int x, int y, int w, int h, uint32_t fill, uint32_t edge,
+                int t)
+{
+    gui_color(edge);
+    gui_round(x, y, x + w - 1, y + h - 1, 6);
+    gui_color(fill);
+    gui_round(x + t, y + t, x + w - 1 - t, y + h - 1 - t, 6 - t);
+}
+
+static void button(int x, int y, int w, int h, const char *label, int lit,
+                   int off, int held_now)
+{
+    if (lit || held_now)
+        box(x, y, w, h, MAIN, MAIN, 0);
+    else
+        box(x, y, w, h, PANEL, EDGE, 2);
+    text(x, y, w, h, label, F30, lit || held_now ? 0 : off ? DIM : WHITE,
+         CENTRE);
+}
+
+/* Places that can be touched. */
+enum {
+    T_BACK = 1, T_STORE, T_REMOVE, T_LEFT, T_RIGHT, T_ON_OFF, T_COPY, T_TEST,
+    T_VALUE0, T_VALUE1, T_VALUE2,         /* the row below */
+    T_SETTING0 = 16,                  /* 6 boxes of a scene */
+    T_TILE0 = 32,                     /* E0 is T_TILE0, E1-E16 after it */
+    T_ANSWER0 = 64                    /* buttons of a question */
+};
+
+static uint32_t answers(void)
+{
+    return question == ASK_BACK ? 3 : question == TOLD_FULL ? 1 :
+        question ? 2 : 0;
+}
+
+static int answer_x(uint32_t i)
+{
+    static const int16_t x[3][3] = {{330}, {200, 460}, {110, 330, 550}};
+    return x[answers() - 1][i];
+}
+
+static int inside(int x, int y, int bx, int by, int w, int h)
+{
+    return x >= bx && x < bx + w && y >= by && y < by + h;
+}
+
+static void tile_place(uint32_t i, int *x, int *y)
+{
+    *x = 114 + (i - 1) % 4 * 170;
+    *y = 92 + (i - 1) / 4 * 66;
+}
+
+/* TEST, as "Probar" on the page: the scene is stored, on, and of the patch
+ * that sounds; with changes not stored it would not be what is heard. */
+static int can_test(void)
+{
+    return !dirty && enabled && edit_slot == SLOT &&
+        (config.scene[chosen - 1].flags & USED);
+}
+
+static int usable_source(uint32_t i)
+{
+    return i == 0 || (i != chosen && (edit.scene[i - 1].flags & USED));
+}
+
+static uint32_t hit(int x, int y)
+{
+    if (question) {
+        for (uint32_t i = 0; i < answers(); i++)
+            if (inside(x, y, answer_x(i), 300, 140, 60))
+                return T_ANSWER0 + i;
+        return NONE;
+    }
+    if (inside(x, y, 20, 4, 146, 70))
+        return T_BACK;
+    if (view == V_FACTORY)
+        return NONE;
+    if (view != V_COPY_FROM && inside(x, y, 633, 4, 146, 70))
+        return T_STORE;
+    if (view == V_LIST && inside(x, y, 10, 228, 96, 126))
+        return T_REMOVE;
+    if (view == V_COPY_FROM && inside(x, y, 10, 92, 96, 262))
+        return T_TILE0;
+    if (view != V_SCENE) {
+        for (uint32_t i = 1; i < SCENES; i++) {
+            int tx, ty;
+            tile_place(i, &tx, &ty);
+            if (inside(x, y, tx, ty, 164, 60))
+                return T_TILE0 + i;
+        }
+    } else {
+        for (uint32_t k = 0; k < 6; k++)
+            if (inside(x, y, 98 + k % 3 * 202, 92 + k / 3 * 92, 200, 84))
+                return T_SETTING0 + k;
+        if (inside(x, y, 98, 282, 200, 70))
+            return T_ON_OFF;
+        if (inside(x, y, 300, 282, 200, 70))
+            return T_TEST;
+        if (inside(x, y, 502, 282, 200, 70))
+            return T_COPY;
+    }
+    if (view == V_COPY_FROM)
+        return NONE;
+    if (inside(x, y, 11, 372, 86, 100))
+        return T_LEFT;
+    if (inside(x, y, 703, 372, 86, 100))
+        return T_RIGHT;
+    for (uint32_t k = 0; k < 3; k++)
+        if (inside(x, y, 98 + 202 * k, 366, 200, 110))
+            return T_VALUE0 + k;
+    return NONE;
+}
+
+static void header(const char *title, const char *sub, int store)
+{
+    char line[40];
+    button(20, 4, 146, 70, "< BACK", 0, 0, held == T_BACK);
+    if (store)
+        button(633, 4, 146, 70, "STORE", dirty, !dirty, held == T_STORE);
+    text(167, sub ? 8 : 20, 465, 40, title, F34, WHITE, CENTRE);
+    if (sub) {
+        if (!*sub)
+            sub = join(num(line, edit_slot + 1), " "), sub = line;
+        if (sub == line)
+            join(line + strlen(line), fit(patch_name(edit_slot), 16));
+        text(167, 46, 465, 30, sub, F24, MAIN, CENTRE);
+    }
+    gui_color(EDGE);
+    gui_fill(0, 82, 799, 83);
+}
+
+static void tiles(void)
+{
+    for (uint32_t i = 1; i < SCENES; i++) {
+        const scene_t *s = &edit.scene[i - 1];
+        int x, y, used = s->flags & USED;
+        int off = !used || (view == V_COPY_FROM && !usable_source(i));
+        int lit = view == V_COPY_FROM ? held == T_TILE0 + i : i == scene &&
+            edit_slot == SLOT;
+        char label[8];
+        tile_place(i, &x, &y);
+        box(x, y, 164, 60, off ? BG : PANEL, lit || held == T_TILE0 + i ?
+            MAIN : EDGE, lit ? 3 : 2);
+        gui_color(off ? DIM : MAIN);
+        gui_fill(x + 10, y + 22, x + 23, y + 35);
+        join(num(join(label, "E"), i), "");
+        text(x + 30, y + 4, 60, 30, label, F30, off ? DIM : WHITE, LEFT |
+             VCENTRE);
+        if (off)
+            continue;
+        if (s->file && have_file[s->file - 1]) {
+            text(x + 30, y + 32, 128, 24, fit(names[s->file - 1], 13), F20,
+                 MAIN, LEFT | VCENTRE);
+            join(num(join(label, "x"), times_of(s)), "");
+            text(x + 104, y + 4, 54, 30, label, F24, GREY, RIGHT | VCENTRE);
+        } else {
+            text(x + 30, y + 32, 128, 24, "only effects", F20, GREY,
+                 LEFT | VCENTRE);
+        }
+    }
+}
+
+static void values_row(const char *const *labels)
+{
+    char v[32];
+    gui_color(EDGE);
+    gui_fill(0, 362, 799, 363);
+    for (uint32_t k = 0; k < 3; k++) {
+        int x = 108 + 202 * k;
+        if (!has_value(k))
+            continue;
+        value_text(v, view == V_SCENE ? side * 3 + k : k);
+        text(x - 10, 370, 200, 44, labels[side * 3 + k], F24,
+             focus == k ? MAIN : GREY, CENTRE);
+        box(x, 418, 180, 50, focus == k ? MAIN : PANEL, MAIN, 2);
+        text(x, 418, 180, 50, fit(v, 14), F30, focus == k ? 0 : WHITE,
+             CENTRE);
+    }
+    for (uint32_t a = 0; a < 2; a++) {
+        int on = a ? side == 0 : side == 1, x = a ? 703 : 11;
+        box(x, 372, 86, 100, on ? PANEL : BG, held == T_LEFT + a ?
+            MAIN : EDGE, 2);
+        text(x, 372, 86, 100, a ? ">" : "<", F42, on ? WHITE : DIM, CENTRE);
+    }
+}
+
+static void draw_question(void)
+{
+    static const char *const title[] = {
+        "", "REMOVE ALL SCENES?", "", "UNSAVED CHANGES", "IT DOES NOT FIT"};
+    static const char *const lines[][2] = {
+        {"", ""},
+        {"The 16 scenes of this patch are removed.",
+         "Its effects and the audio files stay."},
+        {"The effects of this scene are replaced by those",
+         "saved in the other one. Its audio does not change."},
+        {"There are changes that are not stored.", ""},
+        {"There are too many different effects",
+         "in the scenes of this patch."}};
+    static const char *const labels[][3] = {
+        {""}, {"CANCEL", "REMOVE"}, {"CANCEL", "COPY"},
+        {"STORE", "DISCARD", "CANCEL"}, {"OK"}};
+    char t[40];
+    box(60, 60, 680, 330, BG, MAIN, 3);
+    if (question == ASK_COPY) {
+        char *p = join(t, "COPY ");
+        p = source ? num(join(p, "SCENE "), source) : join(p, "PATCH");
+        num(join(p, " TO SCENE "), chosen);
+    } else {
+        join(t, title[question]);
+    }
+    text(100, 80, 600, 44, t, F34, MAIN, CENTRE);
+    for (uint32_t k = 0; k < 2; k++)
+        text(80, 150 + 40 * k, 640, 36, lines[question][k], F24, WHITE,
+             CENTRE);
+    for (uint32_t i = 0; i < answers(); i++)
+        button(answer_x(i), 300, 140, 60, labels[question][i],
+               i == (question == ASK_BACK ? 0 : 1) && question != TOLD_FULL,
+               0, held == T_ANSWER0 + i);
+}
+
+static void paint(void)
+{
+    static const char *const list_labels[] = {
+        "VOLUME", "BALANCE", "MONO", "HPF", "LPF", ""};
+    static const char *const scene_labels[] = {
+        "AUDIO", "TIMES", "VOLUME", "MONO", "HPF", "LPF"};
+    static const char *const setting_names[] = {
+        "Audio", "Times", "Volume", "Mono", "HPF", "LPF"};
+    char t[40], v[32];
+    BG = theme(0), WHITE = theme(1), GREY = theme(2), PANEL = theme(4);
+    DIM = theme(5), MAIN = theme(6), EDGE = theme(10);
+    gui_trans(2);
+    gui_color(BG);
+    gui_fill(0, 0, 799, 479);
+    if (view == V_FACTORY) {
+        header("SCENES", "Factory patch", 0);
+        text(60, 170, 680, 50, "Factory patches cannot have scenes.", F30,
+             WHITE, CENTRE);
+        text(60, 230, 680, 50, "Save it in one of your patches first.", F30,
+             GREY, CENTRE);
+        return;
+    }
+    if (view == V_LIST) {
+        header("SCENES", "", 1);
+        box(10, 92, 96, 126, PANEL, edit_slot == SLOT && scene == 0 ? MAIN :
+            EDGE, 2);
+        text(10, 106, 96, 50, "E0", F42, WHITE, CENTRE);
+        text(10, 162, 96, 40, "patch", F20, GREY, CENTRE);
+        box(10, 228, 96, 126, held == T_REMOVE ? MAIN : PANEL, held == T_REMOVE ?
+            MAIN : EDGE, 2);
+        text(10, 250, 96, 40, "REMOVE", F20, held == T_REMOVE ? 0 : WHITE,
+             CENTRE);
+        text(10, 284, 96, 40, "ALL", F20, held == T_REMOVE ? 0 : WHITE,
+             CENTRE);
+        tiles();
+        values_row(list_labels);
+    } else if (view == V_SCENE) {
+        num(join(t, "SCENE "), chosen);
+        header(t, "", 1);
+        for (uint32_t k = 0; k < 6; k++) {
+            int x = 98 + k % 3 * 202, y = 92 + k / 3 * 92;
+            int on = k / 3 == side;
+            value_text(v, k);
+            box(x, y, 200, 84, PANEL, on ? MAIN : EDGE, on ? 3 : 2);
+            text(x, y + 4, 200, 34, setting_names[k], F24, on ? MAIN : GREY,
+                 CENTRE);
+            text(x + 6, y + 38, 188, 40, fit(v, 14), F30, on ? WHITE : GREY,
+                 CENTRE);
+        }
+        button(98, 282, 200, 70, this_scene()->flags & USED ? "SCENE ON" :
+               "SCENE OFF", this_scene()->flags & USED, 0, held == T_ON_OFF);
+        button(300, 282, 200, 70, "TEST", 0, !can_test(),
+               held == T_TEST && can_test());
+        button(502, 282, 200, 70, "COPY FROM...", 0, 0, held == T_COPY);
+        values_row(scene_labels);
+    } else {
+        num(join(t, "COPY TO SCENE "), chosen);
+        header(t, "Effects saved with SAVE in:", 0);
+        box(10, 92, 96, 262, PANEL, held == T_TILE0 ? MAIN : EDGE, 2);
+        text(10, 160, 96, 60, "E0", F42, WHITE, CENTRE);
+        text(10, 220, 96, 40, "patch", F20, GREY, CENTRE);
+        tiles();
+        gui_color(EDGE);
+        gui_fill(0, 362, 799, 363);
+        text(40, 380, 720, 80, "The audio and its settings do not change.",
+             F24, GREY, CENTRE);
+    }
+    if (question)
+        draw_question();
+}
+
+/* --- Touches and the encoder --- */
+
+static void act(uint32_t what)
+{
+    redraw = 1;
+    if (what >= T_ANSWER0) {
+        uint32_t q = question, i = what - T_ANSWER0;
+        question = NO_QUESTION;
+        if (q == ASK_REMOVE && i == 1) {
+            remove_all();
+        } else if (q == ASK_COPY && i == 1) {
+            if (dirty)
+                put_config(&edit);
+            if (!copy_effects(chosen, source)) {
+                load_edit();
+                question = TOLD_FULL;
+                return;
+            }
+            view = V_SCENE;
+        } else if (q == ASK_BACK && i < 2) {
+            if (i == 0)
+                put_config(&edit);
+            leave = 1;
+        }
+        return;
+    }
+    switch (what) {
+    case T_BACK:
+        if (view == V_SCENE)
+            view = V_LIST, side = 0, focus = 0;
+        else if (view == V_COPY_FROM)
+            view = V_SCENE;
+        else if (dirty)
+            question = ASK_BACK;
+        else
+            leave = 1;
+        break;
+    case T_STORE:
+        if (dirty)
+            put_config(&edit);
+        break;
+    case T_REMOVE:
+        question = ASK_REMOVE;
+        break;
+    case T_LEFT:
+    case T_RIGHT:
+        side = what == T_RIGHT;
+        if (!has_value(focus))
+            focus = 0;
+        break;
+    case T_ON_OFF:
+        this_scene()->flags ^= USED;
+        dirty = 1;
+        break;
+    case T_COPY:
+        view = V_COPY_FROM;
+        break;
+    case T_TEST:                    /* as "Probar" on the page (op 3) */
+        if (can_test())
+            go_to(chosen);
+        break;
+    case T_VALUE0:
+    case T_VALUE1:
+    case T_VALUE2:
+        if (has_value(what - T_VALUE0))
+            focus = what - T_VALUE0;
+        break;
+    default:
+        if (what >= T_TILE0 && view == V_COPY_FROM) {
+            if (usable_source(what - T_TILE0)) {
+                source = what - T_TILE0;
+                question = ASK_COPY;
+            }
+        } else if (what >= T_TILE0 + 1) {
+            chosen = what - T_TILE0;
+            view = V_SCENE, side = 0, focus = 0;
+        } else if (what >= T_SETTING0 && what < T_SETTING0 + 6) {
+            side = (what - T_SETTING0) / 3;
+            focus = (what - T_SETTING0) % 3;
+        }
+    }
+}
+
+static void read_touch(void)
+{
+    uint32_t pressed = TOUCH->pressed != 0;
+    uint32_t at = hit(TOUCH->x, TOUCH->y);
+    if (pressed && !was_pressed) {
+        held = at;
+        redraw = 1;
+    } else if (!pressed && was_pressed) {
+        uint32_t h = held;
+        held = NONE;
+        redraw = 1;
+        if (h != NONE && h == at)
+            act(h);
+    }
+    was_pressed = pressed;
+}
+
+/* Screen 12: the four functions of the firmware's table of screens. */
+static const struct {
+    uint32_t create;
+    const char *name;
+    uint16_t id, x, y, width, height, flags;
+    int32_t extra;
+    uint32_t bytes;
+} widgets[1] = {{0x00032b17, "Window", 0x800, 0, 0, 800, 480, 0, 0, 0}};
+
+static void on_window(const message_t *m)
+{
+    if (m->id == 0xf)               /* paint */
+        paint();
+    else
+        default_proc(m);
+}
+
+void scenes_ui_enter(void)
+{
+    refresh();
+    read_files();
+    load_edit();
+    view = edit_slot < USER_PATCHES ? V_LIST : V_FACTORY;
+    side = focus = question = leave = 0;
+    held = NONE;
+    shown_scene = scene;
+    was_pressed = TOUCH->pressed != 0;
+    window = make_dialog(widgets, 1, on_window, 0, 0, 0);
+    gui_exec();
+}
+
+void scenes_ui_exit(void)
+{
+    /* The dialog goes away at the next painting; until then it would take
+     * the first touch of the next screen. */
+    end_dialog(window, 0);
+    gui_exec();
+    window = 0;
+    stop_hearing(1);                /* not stored: as it was */
+}
+
+void scenes_ui_update(void)
+{
+    if (leave) {
+        leave = 0;
+        go_screen(GLOBAL);
+        return;
+    }
+    read_touch();
+    if (SLOT != edit_slot) {        /* another patch, from outside */
+        stop_hearing(0);
+        load_edit();
+        view = edit_slot < USER_PATCHES ? V_LIST : V_FACTORY;
+        question = 0;
+        redraw = 1;
+    }
+    if (scene != shown_scene) {     /* CTRL: the screen follows */
+        shown_scene = scene;
+        if (view == V_SCENE && !question) {
+            if (scene)
+                chosen = scene;
+            else
+                view = V_LIST, side = 0, focus = 0;
+        }
+        redraw = 1;
+    }
+    if (redraw) {
+        redraw = 0;
+        invalidate(window);
+        gui_exec();
+    }
+}
+
+/* Events of the pedal, as GLOBAL takes them (FUN_0001a1ac): touches to the
+ * GUI, the expression pedals to FUN_0000266e, and everything else, after
+ * what this screen does with it, to the two functions every screen ends
+ * with: the footswitches go there, CTRL included (FUN_0000ed28 calls
+ * FUN_00009344). Here the encoder changes the chosen value, and a click goes
+ * to the next one. */
+uint32_t scenes_ui_event(const uint8_t *e)
+{
+    uint32_t kind = e[7] >> 4;
+    if (kind == 1)
+        return exp_event(e);
+    if (kind == 2) {
+        touch_in(e, (void *)TOUCH);
+    } else if (!question && (view == V_LIST || view == V_SCENE)) {
+        if (e[7] == 0x30 && e[6] <= 1) {
+            turn(focus, e[6] ? 1 : -1);
+        } else if (e[7] == 0x44 && e[6] == 0) {
+            do
+                focus = (focus + 1) % 3;
+            while (!has_value(focus));
+            redraw = 1;
+        }
+    }
+    common_event(e);
+    footswitch_event(e);
+    return 0;
+}

@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 34
+#define VERSION 35
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))

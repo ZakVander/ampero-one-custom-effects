@@ -26,6 +26,10 @@ typedef struct { int16_t x0, y0, x1, y1; } box_t;
 #define gui_text    FN(0x00011f50, void, const char *, const box_t *, int)
 #define gui_exec    FN(0x000125b8, int, void)
 #define invalidate  FN(0x000338d0, void, uint32_t)
+/* WM_InvalidateRect: only that part is painted again (FUN_000338d0 is it
+ * with no rectangle: the whole window). */
+typedef struct { int16_t x0, y0, x1, y1; } gui_rect_t;
+#define invalidate_rect FN(0x00033850, void, uint32_t, const gui_rect_t *)
 #define default_proc FN(0x00032f5c, void, const message_t *)
 #define make_dialog FN(0x00011a64, uint32_t, const void *, int, \
                        void (*)(const message_t *), uint32_t, int, int)
@@ -184,6 +188,11 @@ static char names[FILES][25] BIG;
 static uint8_t have_file[FILES];
 static uint32_t window, edit_slot;
 static uint8_t view, side, chosen, question, source, focus, dirty, redraw;
+/* A value changed (version 35): only its places are painted again, as the
+ * home screen does with its parameters; the whole screen was too slow for
+ * the knob and the finger. Bit 0 the row below, bits 1-6 the six boxes of
+ * a scene, bit 7 STORE. */
+static uint8_t changed;
 static uint8_t held = NONE, was_pressed, leave, shown_scene;
 
 static void default_config(config_t *c)
@@ -483,11 +492,14 @@ static void turn(uint32_t k, int dir)
                         0, dir);
         }
         s->flags = flags;
+        changed |= 2u << (side * 3 + k);
     } else {
         return;
     }
+    if (!dirty)
+        changed |= 0x80;
     dirty = 1;
-    redraw = 1;
+    changed |= 1;
     hear();
 }
 
@@ -1146,8 +1158,24 @@ void scenes_ui_update(void)
         redraw = 1;
     }
     if (redraw) {
-        redraw = 0;
+        redraw = changed = 0;
         invalidate(window);
+        gui_exec();
+    } else if (changed) {
+        static const gui_rect_t row = {0, 364, 799, 479},
+            store = {633, 4, 778, 73};
+        uint32_t c = changed;
+        changed = 0;
+        if (c & 1)
+            invalidate_rect(window, &row);
+        if (c & 0x80)
+            invalidate_rect(window, &store);
+        for (uint32_t k = 0; k < 6; k++)
+            if (c & 2u << k) {
+                int x = 98 + k % 3 * 202, y = 92 + k / 3 * 92;
+                gui_rect_t r = {x, y, x + 199, y + 83};
+                invalidate_rect(window, &r);
+            }
         gui_exec();
     }
 }

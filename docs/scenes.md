@@ -1155,3 +1155,15 @@ Asked or found by the user on version 31:
   The icons are now coverage in runs (`make_icon.py`), made RGB 565 runs of
   the firmware in RAM the first time GLOBAL opens: 2137 bytes instead of
   5220. scenes.bin: 130720 bytes.
+
+## Version 35: smoother values on the pedal (2026-12-21)
+
+The user found the values of screen 12 less fluid than the parameters of the
+effects on the home screen. Each step of the knob or the finger painted the
+whole window again (header, 16 tiles, buttons, bars). Now a value that moves
+paints again only its places, with emWin's `WM_InvalidateRect`
+(`FUN_00033850`; `FUN_000338d0` is it with no rectangle): the row below, its
+box in the screen of a scene, and STORE when it lights up. In the emulator a
+step of the knob went from 8.8 to 2.0 million instructions. Test:
+`PedalMenu.test_only_what_changes_is_painted_again` (the screen is the same
+as painted whole).

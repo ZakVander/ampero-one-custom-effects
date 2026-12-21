@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="494" viewBox="0 0 280 494">
+ <defs>
+  <linearGradient id="body" x1="0" x2="1" y1="0" y2="0">
+   <stop offset="0" stop-color="#4a2c17"/><stop offset="0.12" stop-color="#7a4a26"/>
+   <stop offset="0.5" stop-color="#8c5a2f"/><stop offset="0.88" stop-color="#7a4a26"/>
+   <stop offset="1" stop-color="#4a2c17"/></linearGradient>
+  <linearGradient id="grain" x1="0" x2="0" y1="0" y2="1">
+   <stop offset="0" stop-color="#fff" stop-opacity="0.10"/><stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+   <stop offset="1" stop-color="#000" stop-opacity="0.18"/></linearGradient>
+  <radialGradient id="knob" cx="0.4" cy="0.35" r="0.7">
+   <stop offset="0" stop-color="#555"/><stop offset="0.6" stop-color="#1b1b1b"/><stop offset="1" stop-color="#050505"/></radialGradient>
+  <radialGradient id="foot" cx="0.4" cy="0.35" r="0.7">
+   <stop offset="0" stop-color="#fafafa"/><stop offset="0.6" stop-color="#b9b9b9"/><stop offset="1" stop-color="#6d6d6d"/></radialGradient>
+  <radialGradient id="led" cx="0.5" cy="0.5" r="0.5">
+   <stop offset="0" stop-color="#fff2b0"/><stop offset="0.4" stop-color="#ffb000"/><stop offset="1" stop-color="#7a4000"/></radialGradient>
+  <linearGradient id="panel" x1="0" x2="0" y1="0" y2="1">
+   <stop offset="0" stop-color="#efe3c4"/><stop offset="1" stop-color="#d8c79e"/></linearGradient>
+ </defs>
+ <rect x="4" y="4" width="272" height="486" rx="22" fill="url(#body)" stroke="#2b190c" stroke-width="3"/>
+ <rect x="4" y="4" width="272" height="486" rx="22" fill="url(#grain)"/>
+ <g stroke="#3d2412" stroke-opacity="0.35" stroke-width="1.5" fill="none">
+  <path d="M30 20 C 60 120, 40 260, 70 470"/><path d="M110 15 C 130 140, 100 300, 125 480"/>
+  <path d="M190 18 C 170 150, 200 300, 180 476"/><path d="M250 25 C 240 160, 262 320, 245 470"/></g>
+ <g font-family="DejaVu Sans, sans-serif" font-weight="bold" fill="#f3e6c8" font-size="15" text-anchor="middle">
+  <text x="17" y="150" transform="rotate(-90 17 150)">OUT</text>
+  <text x="263" y="150" transform="rotate(90 263 150)">IN</text></g>
+ <g>
+  <circle cx="62" cy="62" r="26" fill="url(#knob)" stroke="#000" stroke-width="2"/>
+  <line x1="58" y1="58" x2="49" y2="41" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="218" cy="62" r="26" fill="url(#knob)" stroke="#000" stroke-width="2"/>
+  <line x1="218" y1="56" x2="218" y2="38" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="140" cy="118" r="26" fill="url(#knob)" stroke="#000" stroke-width="2"/>
+  <line x1="138" y1="112" x2="132" y2="94" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+ </g>
+ <g font-family="DejaVu Sans, sans-serif" font-weight="bold" fill="#f3e6c8" font-size="17" text-anchor="middle">
+  <text x="62" y="110">Speed</text><text x="218" y="110">Depth</text><text x="140" y="166">Mix</text></g>
+ <rect x="34" y="180" width="212" height="128" rx="10" fill="url(#panel)" stroke="#2b190c" stroke-width="3"/>
+ <g fill="#3a2414">
+  <rect x="46" y="192" width="188" height="7" rx="3"/><rect x="46" y="206" width="188" height="7" rx="3"/>
+  <rect x="46" y="220" width="188" height="7" rx="3"/></g>
+ <g transform="translate(140 262)">
+  <circle r="30" fill="none" stroke="#3a2414" stroke-width="2.5" stroke-dasharray="6 5"/>
+  <path d="M-27 -6 L 27 -6 L 27 6 L -27 6 Z" fill="#3a2414"/>
+  <path d="M27 -6 L 42 -17 L 42 17 L 27 6 Z" fill="#3a2414"/>
+  <path d="M-27 -6 L -42 -17 L -42 17 L -27 6 Z" fill="#3a2414"/>
+  <circle r="7" fill="#efe3c4" stroke="#3a2414" stroke-width="3"/>
+  <path d="M-46 -10 A 47 47 0 0 1 -30 -36" fill="none" stroke="#a2421f" stroke-width="4" stroke-linecap="round"/>
+  <path d="M46 10 A 47 47 0 0 1 30 36" fill="none" stroke="#a2421f" stroke-width="4" stroke-linecap="round"/>
+ </g>
+ <text x="140" y="358" font-family="DejaVu Serif, serif" font-style="italic" font-weight="bold" font-size="50" fill="#f3e6c8" stroke="#2b190c" stroke-width="2" text-anchor="middle" paint-order="stroke">Leslie</text>
+ <text x="140" y="381" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="15" letter-spacing="2" fill="#f3e6c8" text-anchor="middle">ROTARY SPEAKER</text>
+ <circle cx="140" cy="401" r="7" fill="url(#led)" stroke="#2b190c" stroke-width="1.5"/>
+ <circle cx="140" cy="447" r="31" fill="#2b190c"/>
+ <circle cx="140" cy="447" r="25" fill="url(#foot)" stroke="#555" stroke-width="2"/>
+ <circle cx="140" cy="447" r="15" fill="none" stroke="#8a8a8a" stroke-width="2"/>
+</svg>

@@ -73,3 +73,11 @@ image (thumbnails from `effects/thumbnails/`). The heavy effects (Bazz Fuss,
 Fuzz Factory and Tone Bender, ~1800-2000 cycles per sample each) warn in
 their help text that, combined with other demanding effects, the pedal may
 overload.
+
+## FX3: the Leslie
+
+The Leslie (`--leslie`) replaces Dirty Octa in FX3 (algorithm 28), the
+stereo block. FX3 has no Sound Clones: its module goes in the space freed
+in FX2's (`sharc_patch.relocate`, `hosts`). On the ARM side,
+`arm_slots.install(fw, effects, fx3)` changes its count, names, default
+values and effect name; see `effects/leslie/description.md`.

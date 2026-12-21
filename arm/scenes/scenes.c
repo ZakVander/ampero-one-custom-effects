@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 30
+#define VERSION 33
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -765,12 +765,16 @@ static volatile int32_t target[2];      /* gain, 65536 = 1: left, right */
 static int32_t gain[2];
 static uint32_t slowest, gaps_heard;            /* measurements */
 
+/* The settings that sound: the stored ones, or those being changed in
+ * GLOBAL -> Scenes before STORE (version 33, asked by the user). */
+static const config_t *heard = &config;
+
 static void set_gain(void)
 {
     /* Squares of both volumes, up to 12 dB: 70 and 70 is about 1. */
     uint32_t g = general * general, l = levels[scene] * levels[scene];
     uint32_t full = (uint32_t)(((uint64_t)g * l * 4 * 65536) / 100000000u);
-    int32_t b = config.balance;
+    int32_t b = heard->balance;
     /* The balance only lowers the other side, squared as the volumes. */
     for (int c = 0; c < 2; c++) {
         uint32_t less = min(c ? (b < 0 ? -b : 0) : (b > 0 ? b : 0), 100);
@@ -796,6 +800,7 @@ static void set_gain(void)
 typedef struct {
     int32_t a1, a2, a3;         /* 2^31 = 1 */
     int high;
+    uint32_t from;              /* its place in wanted_filter */
     struct { int32_t s1, s2; uint32_t rest1, rest2; } channel[2];
 } filter_t;
 static filter_t filter[FILTERS];
@@ -836,11 +841,39 @@ static void set_filters(void)
     uint32_t n = 0;
     filters = 0;
     for (uint32_t i = 0; i < FILTERS; i++)
-        if (wanted_filter[i].on && wanted_filter[i].hz)
-            set_filter(&filter[n++], wanted_filter[i].high,
+        if (wanted_filter[i].on && wanted_filter[i].hz) {
+            set_filter(&filter[n], wanted_filter[i].high,
                        wanted_filter[i].hz);
+            filter[n++].from = i;
+        }
     filters = n;
     mono_all = wanted_mono_all;
+}
+
+/* The same while the audio sounds (version 33, asked by the user: a STORE
+ * changed them only when the scene started again). A filter that stays
+ * keeps its state, so it does not click; the audio interrupt takes the new
+ * ones all at once. */
+static void retune(void)
+{
+    static filter_t next_filter[FILTERS];
+    uint32_t n = 0, masked;
+    for (uint32_t i = 0; i < FILTERS; i++) {
+        filter_t *f = &next_filter[n];
+        if (!wanted_filter[i].on || !wanted_filter[i].hz)
+            continue;
+        set_filter(f, wanted_filter[i].high, wanted_filter[i].hz);
+        f->from = i;
+        for (uint32_t k = 0; k < filters; k++)
+            if (filter[k].from == i)
+                memcpy(f->channel, filter[k].channel, sizeof f->channel);
+        n++;
+    }
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(masked));
+    memcpy(filter, next_filter, n * sizeof *filter);
+    filters = n;
+    mono_all = wanted_mono_all;
+    __asm__ volatile("msr primask, %0" : : "r"(masked));
 }
 
 /* Sample of a channel, with EXTRA bits more. What each division leaves is
@@ -1070,6 +1103,21 @@ int scenes_audio(int32_t *out, uint32_t n)
 /* --- Scenes --- */
 static const scene_t *current(void) { return &config.scene[scene - 1]; }
 
+/* Filters and mono of the scene, for the next file or retune(). */
+static void choose_filters(void)
+{
+    const config_t *c = heard;
+    wanted_mono_all = (c->flags & MONO) != 0;
+    for (uint32_t i = 0; i < FILTERS; i++) {
+        uint32_t high = !(i & 1), all = i >= 2;
+        wanted_filter[i].high = high;
+        wanted_filter[i].on = (all ? c->flags : c->scene[scene - 1].flags) &
+            (high ? HIGHPASS : LOWPASS);
+        wanted_filter[i].hz = all ? (high ? c->all_high : c->all_low) :
+            (high ? c->high : c->low)[scene - 1];
+    }
+}
+
 static void start_audio(void)
 {
     muted = 0;
@@ -1078,16 +1126,8 @@ static void start_audio(void)
         return;
     }
     set_gain();
-    wanted_mono_all = (config.flags & MONO) != 0;
-    for (uint32_t i = 0; i < FILTERS; i++) {
-        uint32_t high = !(i & 1), all = i >= 2;
-        wanted_filter[i].high = high;
-        wanted_filter[i].on = (all ? config.flags : current()->flags) &
-            (high ? HIGHPASS : LOWPASS);
-        wanted_filter[i].hz = all ? (high ? config.all_high : config.all_low) :
-            (high ? config.high : config.low)[scene - 1];
-    }
-    play(current()->file, (current()->flags & MONO) != 0,
+    choose_filters();
+    play(current()->file, (heard->scene[scene - 1].flags & MONO) != 0,
          current()->times ? current()->times - 1u : 1);
 }
 
@@ -1200,7 +1240,11 @@ static uint32_t params_of(uint32_t m, uint32_t effect)
 }
 
 /* State of the modules in scene s (1-16). */
-static void scene_modules(uint32_t s, modules_t *t)
+/* sounding: to play it. A module that the scene does not turn on or off
+ * stays as it was in scene 0, not as it is stored: CTRL only changes the
+ * scene (version 33, asked by the user: with FX1 turned on and the patch not
+ * stored, going to a scene turned it off). */
+static void scene_modules(uint32_t s, modules_t *t, int sounding)
 {
     const scene_t *c = &config.scene[s - 1];
     uint32_t at = 0, end;
@@ -1208,6 +1252,8 @@ static void scene_modules(uint32_t s, modules_t *t)
     for (uint32_t m = 0; m < MODULES; m++)
         if (c->power_mask >> m & 1)
             t->on[m] = c->power >> m & 1;
+        else if (sounding)
+            t->on[m] = zero.on[m];
     for (uint32_t i = 1; i < s; i++)
         at += config.scene[i - 1].bytes;
     end = min(at + c->bytes, VALUES);
@@ -1418,7 +1464,7 @@ static void go_to(uint32_t s)
     scene = s;
     start_audio();
     if (s)
-        scene_modules(s, &t);
+        scene_modules(s, &t, 1);
     apply(s ? &t : &zero);
     tell_later(AFTER_SCENE);
 }
@@ -1433,7 +1479,7 @@ static void reread(void)
     uint32_t s = scene;
     old = config;
     if (s)
-        scene_modules(s, &before);
+        scene_modules(s, &before, 1);
     stale = 1;
     if (!enabled) {
         refresh();
@@ -1453,12 +1499,17 @@ static void reread(void)
         if (config.scene[i - 1].volume != old.scene[i - 1].volume)
             levels[i] = min(config.scene[i - 1].volume, FULL_VOLUME);
     if (scene) {
-        scene_modules(scene, &t);
+        scene_modules(scene, &t, 1);
         if (memcmp(&t, &before, sizeof t)) {
             apply(&t);
             tell_later(AFTER_SCENE);
         }
         set_gain();
+        if (scene == s) {           /* filters and mono, while it sounds */
+            choose_filters();
+            wanted_mono = (heard->scene[scene - 1].flags & MONO) != 0;
+            retune();
+        }
     }
 }
 
@@ -1578,7 +1629,7 @@ static int keep_scenes(const modules_t *patch)
         next.scene[s - 1].bytes = 0;
         if ((config.scene[s - 1].flags & USED) ||
             config.scene[s - 1].power_mask) {
-            scene_modules(s, &kept);
+            scene_modules(s, &kept, 0);
             fits &= put_scene(s, &kept, patch);
         }
     }
@@ -1750,19 +1801,21 @@ void scenes_save_screen(const message_t *m)
     save_screen(m);
 }
 
-/* Event on the home screen. The encoder changes the volume, except while a
- * value chosen on the screen is being edited. */
+/* Event on the home screen. In scenes 1-16 the encoder changes the volume
+ * of their audio, and a click mutes it, except while a value chosen on the
+ * screen is being edited. In scene 0, which has no audio, both do what they
+ * did (asked by the user, version 31). */
 int scenes_home(const uint8_t *event)
 {
-    uint8_t *v = scene ? &levels[scene] : &general;
+    uint8_t *v = &levels[scene];
     int pressed = event[7] == 0x44 && event[6] == 0;
     if ((event[7] != 0x30 && !pressed) || HOME_EDIT)
         return 0;
     refresh();
-    if (!enabled)
+    if (!enabled || !scene)
         return 0;
     if (pressed) {              /* the audio goes on, in silence */
-        if (!scene || !current()->file)
+        if (!current()->file)
             return 0;
         muted = !muted;
         set_gain();
@@ -2089,3 +2142,5 @@ int scenes_sysex(const uint8_t *const *message)
         trace(12);
     return 1;
 }
+
+#include "ui.c"

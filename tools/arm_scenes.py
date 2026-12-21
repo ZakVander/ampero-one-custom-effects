@@ -71,11 +71,15 @@ HOOKS = ((0x9344, bytes.fromhex("70b53d4c")),
          (0x3094C, bytes.fromhex("10b5044c")),
          (0xF8E4, bytes.fromhex("2de9f05f")))
 # Words with the address of a function, changed to the last entries: two
-# interrupts of the USB, what handles the SAVE screen, and the faults of
-# the processor (an empty loop each).
+# interrupts of the USB, what handles the SAVE screen, the faults of the
+# processor (an empty loop each), what handles GLOBAL and its update, and
+# screen 12, empty: update, enter, exit and event (docs/pedal-scene-menu.md).
 VECTORS = ((4 * (16 + 112), 0x306B9), (4 * (16 + 113), 0x306AD),
            (0x28CB0, 0x44A05),
-           *((4 * n, 0x5CB + 2 * n) for n in (3, 4, 5, 6)))
+           *((4 * n, 0x5CB + 2 * n) for n in (3, 4, 5, 6)),
+           (0x1A1A4, 0x46FAD), (0x80000014 + 4 * 8, 0x19259),
+           *((table + 4 * 12, 0) for table in
+             (0x80000014, 0x80000060, 0x8000009C, 0x800000D8)))
 # Title of that screen: x, width and alignment. "SAVE" was centred in 360 to
 # 500; it stays in its place, 401, and a longer text now grows to the right,
 # between the symbol (317 to 347) and the OK button (633).
@@ -84,6 +88,11 @@ TITLE = ((0x800010B4 + 28 * 38 + 10, struct.pack("<h", 360),
          (0x800010B4 + 28 * 38 + 14, struct.pack("<h", 140),
           struct.pack("<h", 228)),
          (0x44C74, bytes.fromhex("0e21"), bytes.fromhex("0c21")))
+# GLOBAL hides its ninth button (0x80A) when it opens and when it writes its
+# texts again; it is "Scenes" now: the two calls become nothing (nop.w).
+SHOWN = ((0x47150, bytes.fromhex("ecf71cfb")),
+         (0x1962E, bytes.fromhex("1af0adf8")))
+NOP_W = bytes.fromhex("aff30080")
 # Calls to FUN_00015ec8, the name of a patch, changed to the last entry.
 NAME_CALLS = ((0x22500, bytes.fromhex("f3f7e2fc")),
               (0x2254E, bytes.fromhex("f3f7bbfc")),
@@ -184,6 +193,8 @@ def install(fw, binary=None):
         an._expect(fw, addr, struct.pack("<I", old), "address of a function")
     for addr, old, _ in TITLE:
         an._expect(fw, addr, old, "title of the SAVE screen")
+    for addr, old in SHOWN:
+        an._expect(fw, addr, old, "call that hides a button of GLOBAL")
     for addr in JUMPS_AT:
         an._expect(fw, addr, JUMPS_TEXT, "assertion message")
     an._expect(fw, SOUNDS, SOUNDS_HEADER, "table of sounds")
@@ -202,6 +213,8 @@ def install(fw, binary=None):
         put(addr, struct.pack("<I", entry))
     for addr, _, new in TITLE:
         put(addr, new)
+    for addr, _ in SHOWN:
+        put(addr, NOP_W)
     for addr, _ in NAME_CALLS:
         put(addr, _thumb_bl(addr, JUMPS[-1]))
     out[patch.CHECKSUM_OFFSET] = patch.checksum(out)

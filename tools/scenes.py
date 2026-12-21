@@ -35,7 +35,7 @@ import alsa_midi
 import scene_probe
 import scene_store as st
 
-VERSION = 30                     # arm/scenes/scenes.c
+VERSION = 33                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "scenes.html")
 LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work",

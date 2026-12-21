@@ -23,6 +23,12 @@
     .word on_fault + 1
     .word on_fault + 1
     .word on_fault + 1
+    .word scenes_global + 1     @ instead of FUN_00046fac(message), GLOBAL
+    .word scenes_global_update + 1 @ and of its update, FUN_00019258()
+    .word scenes_ui_update + 1  @ screen 12, empty in the firmware
+    .word scenes_ui_enter + 1
+    .word scenes_ui_exit + 1
+    .word scenes_ui_event + 1
 
     .macro ask function         @ returns to the caller if it gives 1
     push {r0, r1, r2, lr}

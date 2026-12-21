@@ -319,9 +319,9 @@ In the patches that have scenes:
 
 | Control | What it does |
 |---|---|
-| **CTRL** | Next scene in use and, after the last one, scene 0. Every CTRL does this, whatever it was set to do. Changing scene stops the audio and starts that of the new one |
-| **MENU/VALUE**, turned on the home screen | Volume of the audio of the scene; in scene 0, the general volume |
-| **MENU/VALUE**, pressed on the home screen | Mutes the audio of the scene, or brings it back. It goes on in silence, so it does not lose its place. Changing scene also removes the mute |
+| **CTRL** | Next scene in use and, after the last one, scene 0. Every CTRL does this, whatever it was set to do: it never turns an effect on or off by itself. An effect the scene does not turn on or off stays as it was in scene 0. Changing scene stops the audio and starts that of the new one |
+| **MENU/VALUE**, turned on the home screen | Volume of the audio of the scene. In scene 0 it does what it does without scenes; the general volume is set on the page or in GLOBAL → Scenes |
+| **MENU/VALUE**, pressed on the home screen | In scenes 1-16, mutes the audio of the scene, or brings it back. It goes on in silence, so it does not lose its place. Changing scene also removes the mute |
 
 The screen shows, before the name of the patch, `E` and the number of the scene
 (`E0`, `E1`...), `M` instead of `E` if it is muted, or `ERR` if the last SAVE
@@ -329,6 +329,33 @@ could not be done.
 
 When the audio has sounded the chosen number of times, only the guitar is left.
 There is no gap between one time and the next, so a loop must be cut exactly.
+
+### Settings on the pedal
+
+**GLOBAL → Scenes** (the ninth icon) opens the scene settings of the loaded
+patch, with or without scenes. Everything the page sets, except uploading audio:
+
+- **List of scenes:** touch a scene to edit it. Below, the settings for all of
+  them: volume, balance and mono, and with `>` the HPF and LPF. **REMOVE ALL**
+  removes the scenes of the patch, after a question.
+- **A scene:** audio, times and volume; with `>`, mono, HPF and LPF. **SCENE
+  ON/OFF** turns it on or off. **COPY FROM...** gives it the effects saved in
+  another scene, or those of the patch (E0); its audio does not change.
+  **TEST** goes to that scene, as "Probar" on the page; it works only with
+  everything stored and the scene on.
+- To change a value, touch its box below and turn **MENU/VALUE**; pressing
+  MENU/VALUE goes to the next box. A high-pass filter turns on when turned up
+  from OFF, a low-pass one when turned down.
+- Nothing is written until **STORE** (lit when there are changes). **< BACK**
+  with changes asks whether to store them.
+  Volume, balance, mono and filters are heard while they change, before
+  STORE; leaving without storing puts back what was sounding. Audio, times
+  and effects change with STORE.
+- The footswitches work as on the home screen. CTRL changes the scene, and
+  the screen of a scene follows it.
+
+The screens take the colours of the theme chosen in GLOBAL → Display. Factory
+patches cannot have scenes: save the patch in a user slot first.
 
 ### What SAVE stores
 

@@ -93,7 +93,7 @@ def ask_challenge():
 
 def answer(challenge, order, key):
     if len(challenge) != 8:
-        raise FlashError("La pedalera pidió una clave de otro tipo")
+        raise FlashError("The pedal asked for another kind of key")
     out = bytearray()
     for i, b in enumerate(challenge):
         b ^= 0xFF
@@ -110,20 +110,20 @@ def load(path):
     with open(path, "rb") as f:
         fw = f.read()
     if len(fw) < 0x50 or fw[:4] != b"FRMW":
-        raise FlashError("Ese archivo no es un firmware de Hotone")
+        raise FlashError("That file is not a Hotone firmware")
     if fw[0x10:0x20].rstrip(b"\0") != b"Ampero One":
-        raise FlashError("Ese firmware es de otro modelo")
+        raise FlashError("That firmware is for another model")
     if struct.unpack_from("<I", fw, 4)[0] != len(fw) - 0x30:
-        raise FlashError("El archivo está incompleto")
+        raise FlashError("The file is incomplete")
     if fw[0x0E] != fwtool.compute_checksum(fw):
-        raise FlashError("El archivo está dañado")
+        raise FlashError("The file is damaged")
     at = 0x50
     for _, offset, size in fwtool.sections(fw):
         if offset != at or not size:
-            raise FlashError("Las partes del archivo no son las esperadas")
+            raise FlashError("The parts of the file are not the expected ones")
         at += size
     if at != len(fw):
-        raise FlashError("Las partes del archivo no son las esperadas")
+        raise FlashError("The parts of the file are not the expected ones")
     return fw
 
 
@@ -139,15 +139,15 @@ def read_key(path):
         with open(os.path.expanduser(path), "rb") as f:
             data = f.read()
     except OSError:
-        raise FlashError("No encuentro el Ampero Editor instalado: indica "
-                         "dónde está su .exe con --editor") from None
+        raise FlashError("Cannot find the installed Ampero Editor: give "
+                         "the path of its .exe with --editor") from None
     for m in re.finditer(rb"[0-9A-Za-z]{128}(?=\0)", data):
         order = data[m.start() - 0x70:m.start() - 0x30]
         if hashlib.sha256(m[0]).hexdigest() == KEY_HASH and \
                 hashlib.sha256(order).hexdigest() == ORDER_HASH:
             return order, m[0]
-    raise FlashError("Ese Ampero Editor es de otra versión: no encuentro "
-                     "la clave")
+    raise FlashError("That Ampero Editor is another version: cannot find "
+                     "the key")
 
 
 def find(root="/sys/bus/usb/devices"):
@@ -164,14 +164,14 @@ def find(root="/sys/bus/usb/devices"):
             midi = glob.glob(os.path.join(d, "*", "sound", "card*",
                                           "midiC*D*"))
             if not midi:
-                raise FlashError("Linux ve la pedalera en modo de "
-                                 "actualización, pero sin puerto MIDI")
+                raise FlashError("Linux sees the pedal in update mode, "
+                                 "but without a MIDI port")
             return "/dev/snd/" + os.path.basename(min(midi))
         normal |= ids == (VENDOR, NORMAL)
     if normal:
-        raise FlashError("La pedalera está encendida en modo normal. "
-                         "Apágala, mantén 2 + CTRL + MENU/VALUE y conéctala")
-    raise FlashError("No encuentro la pedalera en modo de actualización")
+        raise FlashError("The pedal is on in normal mode. "
+                         "Turn it off, hold 2 + CTRL + MENU/VALUE and connect it")
+    raise FlashError("Cannot find the pedal in update mode")
 
 
 class Port:
@@ -205,7 +205,7 @@ class Port:
                 return None
             data = os.read(self.fd, 4096)
             if not data:
-                raise FlashError("La pedalera se desconectó")
+                raise FlashError("The pedal disconnected")
             # Real time messages can be anywhere.
             self.pending += bytes(b for b in data if b < 0xF8)
 
@@ -235,7 +235,7 @@ class Flasher:
 
     def confirm(self, message, what, timeout=None):
         if self.ask(message, timeout) != b"\x7e\x48\x03\x7f":
-            raise FlashError(f"La pedalera no aceptó {what}")
+            raise FlashError(f"The pedal did not accept {what}")
 
     def hello(self):
         """dict(name, version, size): size, data bytes per packet."""
@@ -244,12 +244,12 @@ class Flasher:
             if r:
                 break
         else:
-            raise FlashError("La pedalera no responde")
+            raise FlashError("The pedal does not reply")
         if len(r) < 0x17 or any(b > 15 for b in r[0x15:0x17]):
-            raise FlashError("Respuesta desconocida: " + r.hex(" "))
+            raise FlashError("Unknown reply: " + r.hex(" "))
         size = r[0x15] << 4 | r[0x16]
         if not size:
-            raise FlashError("Respuesta desconocida: " + r.hex(" "))
+            raise FlashError("Unknown reply: " + r.hex(" "))
         return dict(name=r[3:0x13].split(b"\0")[0].decode("latin1"),
                     version=(r[0x13], r[0x14]), size=size, raw=r)
 
@@ -259,7 +259,7 @@ class Flasher:
             if r == b"\x7e\x48\x03\x7f":
                 return
             self.repeated += 1
-        raise FlashError(f"La pedalera dejó de aceptar datos en {where}")
+        raise FlashError(f"The pedal stopped accepting data at {where}")
 
     def install(self, fw, key, progress=lambda done, total, name: None):
         size = self.hello()["size"]
@@ -271,30 +271,30 @@ class Flasher:
             time.sleep(self.pause)
             r = self.ask(open_section(number), self.slow)
             if not r or r[2] != 0x7F:
-                raise FlashError(f"La pedalera no abrió la parte {name}")
-            self.confirm(start(len(data), count), f"la parte {name}",
+                raise FlashError(f"The pedal did not open part {name}")
+            self.confirm(start(len(data), count), f"part {name}",
                          self.slow)
             for n in range(count):
                 self.send_packet(packet(data, size, n),
-                                 f"{name}, paquete {n + 1} de {count}")
+                                 f"{name}, packet {n + 1} of {count}")
                 done += 1
                 progress(done, sum(counts), name)
-            self.confirm(close_section(), f"el final de la parte {name}",
+            self.confirm(close_section(), f"the end of part {name}",
                          self.slow)
         r = self.ask(ask_challenge(), self.slow)
         if not r or r[2] != 7 or any(b > 15 for b in r[3:]):
-            raise FlashError("La pedalera no pidió la clave final")
+            raise FlashError("The pedal did not ask for the final key")
         n = r[3:]
         challenge = bytes(a << 4 | b for a, b in zip(n[::2], n[1::2]))
-        self.confirm(answer(challenge, *key), "la clave final", self.slow)
+        self.confirm(answer(challenge, *key), "the final key", self.slow)
         for _ in range(2):              # as the editor does
             self.port.send(b"\xf0" + END + b"\xf7")
             time.sleep(self.pause)
 
 
 BAR = 40
-PARTS = {"arm": "programa", "models": "modelos", "presets": "presets",
-         "sharc": "sonido"}
+PARTS = {"arm": "program", "models": "models", "presets": "presets",
+         "sharc": "sound"}
 
 
 def show(done, total, name, state={}):
@@ -307,7 +307,7 @@ def show(done, total, name, state={}):
     left = (now - state["start"]) / done * (total - done)
     full = BAR * done // total
     print(f"\r[{'█' * full}{'░' * (BAR - full)}] {100 * done / total:5.1f} %  "
-          f"{PARTS[name]:8}  quedan {left // 60:.0f}:{left % 60:02.0f} ",
+          f"{PARTS[name]:8}  left {left // 60:.0f}:{left % 60:02.0f} ",
           end="", flush=True)
 
 
@@ -327,27 +327,26 @@ def main():
         port = Port(find())
         flasher = Flasher(port)
         info = flasher.hello()
-        print(f"{info['name']}: versión {info['version']}, paquetes de "
+        print(f"{info['name']}: version {info['version']}, packets of "
               f"{info['size']} bytes")
         if a.cmd == "check":
-            print("respuesta:", info["raw"].hex(" "))
-            print("No se escribió nada.")
+            print("reply:", info["raw"].hex(" "))
+            print("Nothing was written.")
             return
-        print(f"Archivo: {a.file}\nSHA-256: {hashlib.sha256(fw).hexdigest()}")
-        print("Guarda antes tus patches con el editor. No desconectes nada "
-              "hasta que termine.")
-        if input("Escribe SI para instalarlo: ").strip().upper() not in (
-                "SI", "SÍ"):
-            print("No se instaló nada.")
+        print(f"File: {a.file}\nSHA-256: {hashlib.sha256(fw).hexdigest()}")
+        print("Back up your patches with the editor first. Do not disconnect "
+              "anything until it ends.")
+        if input("Type YES to install it: ").strip().upper() != "YES":
+            print("Nothing was installed.")
             return
         flasher.install(fw, key, show)
-        print(f"\nListo ({flasher.repeated} paquetes repetidos). Apaga la "
-              "pedalera y vuelve a encenderla.")
+        print(f"\nDone ({flasher.repeated} packets repeated). Turn the "
+              "pedal off and on again.")
     except (FlashError, OSError) as e:
         sys.exit(f"\nerror: {e}")
     except KeyboardInterrupt:
-        sys.exit("\nInterrumpido. Si ya había empezado, la pedalera sigue en "
-                 "modo de actualización: instálalo otra vez.")
+        sys.exit("\nInterrupted. If it had already started, the pedal is still in "
+                 "update mode: install it again.")
     finally:
         if port:
             port.close()

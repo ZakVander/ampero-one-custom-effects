@@ -75,8 +75,8 @@ class Link(scene_probe.Link):
         super().__init__(port)
         hello = self.request(0)
         if hello is None or hello[0] != VERSION:
-            raise st.StoreError("La pedalera no responde con el modo de "
-                                f"escenas (versión {VERSION})")
+            raise st.StoreError("The pedal does not reply with the scene mode "
+                                f"(version {VERSION})")
 
     def request(self, op, data=b"", timeout=2.0):
         """Reply, or None. Scene changes and writes are not repeated."""
@@ -99,7 +99,7 @@ class Link(scene_probe.Link):
         old.close()
         return True
 
-    def check(self, op, data=b"", what="La pedalera no pudo hacerlo"):
+    def check(self, op, data=b"", what="The pedal could not do it"):
         r = self.request(op, data)
         if not r or r[0] != 1:
             raise st.StoreError(what)
@@ -108,28 +108,28 @@ class Link(scene_probe.Link):
     def state(self):
         r = self.request(0)
         if r is None:
-            raise st.StoreError("La pedalera dejó de responder")
+            raise st.StoreError("The pedal stopped replying")
         return dict(scene=r[1], enabled=bool(r[2]), playing=bool(r[3]),
                     patch=r[4] << 7 | r[5], general=r[6], volume=r[7],
                     monitor_off=len(r) > 8 and bool(r[8]))
 
     def flash(self, addr):
-        return self.check(2, number(addr, 4), "No se pudo leer la memoria")
+        return self.check(2, number(addr, 4), "Could not read the memory")
 
     def read_sector(self, sector):
         addr = st.physical(sector)
-        r = self.check(1, number(addr, 4), "No se pudo leer la memoria")
+        r = self.check(1, number(addr, 4), "Could not read the memory")
         if int.from_bytes(r[4:], "little") == 0:
             return b"\xff" * st.SECTOR
         data = b"".join(self.flash(addr + o)
                         for o in range(0, st.SECTOR, 256))
         if zlib.crc32(data) != int.from_bytes(r[:4], "little"):
-            raise st.StoreError("Lectura dañada: vuelve a intentarlo")
+            raise st.StoreError("Damaged read: try again")
         return data
 
     def sector_crc(self, sector):
         r = self.check(1, number(st.physical(sector), 4),
-                       "No se pudo leer la memoria")
+                       "Could not read the memory")
         return int.from_bytes(r[:4], "little")
 
     def patch(self, slot):
@@ -166,20 +166,20 @@ class Link(scene_probe.Link):
         for _ in range(3):                  # if the data arrives damaged
             for o in range(0, st.SECTOR, piece):
                 self.check(4, number(o, 2) + pack7(data[o:o + piece]),
-                           "No se pudieron enviar los datos")
+                           "Could not send the data")
             r = self.request(op, number(sector, 2) +
                              number(zlib.crc32(data), 5), 60.0)
             if r == b"\1":
                 return
             if r is None:
-                raise st.StoreError("La pedalera dejó de responder al "
-                                    f"escribir el sector {sector}" +
-                                    " de los patches" * (op == 14))
+                raise st.StoreError("The pedal stopped replying while "
+                                    f"writing sector {sector}" +
+                                    " of the patches" * (op == 14))
             if r != b"\2":              # not damaged on the way: the flash
-                raise st.StoreError("La pedalera no pudo escribir en su "
-                                    "memoria: " + self.last_fault())
-        raise st.StoreError("Los datos llegan dañados por el USB; la "
-                            "pedalera no los ha escrito")
+                raise st.StoreError("The pedal could not write to its "
+                                    "memory: " + self.last_fault())
+        raise st.StoreError("The data arrives damaged over USB; the "
+                            "pedal has not written it")
 
     def last_fault(self):
         r = self.check(8)
@@ -193,12 +193,12 @@ class Link(scene_probe.Link):
 
     def set_monitor(self, off):
         """MONITOR ON or OFF (docs/direct-monitor.md)."""
-        self.check(16, bytes((1 if off else 0,)), "La pedalera no pudo "
-                   "cambiar el monitor")
+        self.check(16, bytes((1 if off else 0,)), "The pedal could not "
+                   "change the monitor")
 
     def go_to(self, scene):
-        self.check(3, bytes((scene,)), "Esa escena no está en uso en el "
-                   "patch cargado")
+        self.check(3, bytes((scene,)), "That scene is not in use in the "
+                   "loaded patch")
 
     def name(self, slot):
         """Name of a user patch."""
@@ -247,27 +247,27 @@ class Journal:
         """What has changed on the pedal since the last time."""
         old, self.state = self.state, state
         if self.error:
-            self.write("pedalera", "vuelve a responder")
+            self.write("pedal", "replies again")
             self.error = None
-        names = dict(patch="patch", scene="escena", enabled="con escenas",
-                     playing="audio sonando", general="volumen general",
-                     volume="volumen de la escena")
+        names = dict(patch="patch", scene="scene", enabled="with scenes",
+                     playing="audio playing", general="general volume",
+                     volume="scene volume")
 
         def show(k):
             v = state[k]
             if isinstance(v, bool):
-                return f"{names[k]} {'sí' if v else 'no'}"
+                return f"{names[k]} {'yes' if v else 'no'}"
             return f"{names[k]} {v + 1 if k == 'patch' else v}"
 
         changes = [show(k) for k in names
                    if old is None or old[k] != state[k]]
         if changes:
-            self.write("pedalera", ", ".join(changes))
+            self.write("pedal", ", ".join(changes))
 
     def failed(self, action, path, error):
         """The page reads all the time: the same error, only once."""
         if action or error != self.error:
-            self.write("ERROR", f"{action or 'leer ' + path}: {error}")
+            self.write("ERROR", f"{action or 'read ' + path}: {error}")
         if not action:
             self.error = error
 
@@ -309,20 +309,20 @@ class Guard:
         if replies:
             self.last = time.time() - quiet
             if self.trouble:
-                self.journal.write("pedalera", "RESPONDE OTRA VEZ")
+                self.journal.write("pedal", "REPLIES AGAIN")
             self.trouble = None
             return
         if self.trouble and self.trouble["frozen"] == there:
             return
         since = time.strftime("%H:%M:%S", time.localtime(self.last))
-        self.journal.write("pedalera", (
-            "NO RESPONDE" if there else "APAGADA O DESCONECTADA") +
-            f", última respuesta a las {since}, último estado "
+        self.journal.write("pedal", (
+            "NOT REPLYING" if there else "OFF OR DISCONNECTED") +
+            f", last reply at {since}, last state "
             f"{self.journal.state}")
         first, self.trouble = not self.trouble, dict(frozen=there, since=since)
         if there and first:
-            self.tell("La pedalera ha dejado de responder. Puede que se haya "
-                      f"congelado (última respuesta: {since}).")
+            self.tell("The pedal has stopped replying. It may have "
+                      f"frozen (last reply: {since}).")
 
     def run(self):
         while True:
@@ -330,7 +330,7 @@ class Guard:
             try:
                 self.look()
             except Exception as e:      # it must not stop watching
-                self.journal.write("ERROR", f"vigilar la pedalera: {e!r}")
+                self.journal.write("ERROR", f"watching the pedal: {e!r}")
 
 
 class App:
@@ -436,8 +436,8 @@ def filters_of(d):
 
 
 def filters_text(d):
-    return f", filtro de graves {d['high_cutoff']} Hz" * bool(
-        d["highpass"]) + f", filtro de agudos {d['cutoff']} Hz" * bool(
+    return f", high-pass {d['high_cutoff']} Hz" * bool(
+        d["highpass"]) + f", low-pass {d['cutoff']} Hz" * bool(
         d["lowpass"])
 
 
@@ -456,12 +456,12 @@ def keep_copy(store, folder, progress):
     try:
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, time.strftime(
-            "antes-de-restaurar-%Y-%m-%d-%H%M%S.escenas"))
+            "before-restore-%Y-%m-%d-%H%M%S.scenes"))
         st.save_copy(store, path, progress)
         return path
     except OSError as e:
-        raise st.StoreError("No se pudo guardar antes una copia de lo que hay "
-                            f"({e.strerror}). No se ha cambiado nada") \
+        raise st.StoreError("Could not save a copy of what there is first "
+                            f"({e.strerror}). Nothing has been changed") \
             from None
 
 
@@ -477,39 +477,39 @@ def describe(app, path, q, body):
         if path == "/save":
             data = json.loads(body)
             if data is None:
-                return f"quitar las escenas del {patch}"
+                return f"remove the scenes of {patch}"
             b = data["balance"]
-            return f"guardar el {patch}: volumen general {data['volume']}" + \
-                (f", balance {abs(b)} a la {'derecha' if b > 0 else 'izquierda'}"
+            return f"save {patch}: general volume {data['volume']}" + \
+                (f", balance {abs(b)} to the {'right' if b > 0 else 'left'}"
                  if b else "") + filters_text(data["master"]) + \
-                ", todo en mono" * bool(data["master"]["mono"]) + \
-                "".join(f"; escena {i + 1}: " + (
-                    "sin audio" if s["file"] is None else audio(s["file"])) +
-                    f", {s['times']} {'vez' if s['times'] == 1 else 'veces'}"
-                    f", volumen {s['volume']}" + ", mono" * bool(s["mono"])
+                ", all in mono" * bool(data["master"]["mono"]) + \
+                "".join(f"; scene {i + 1}: " + (
+                    "no audio" if s["file"] is None else audio(s["file"])) +
+                    f", {s['times']} {'time' if s['times'] == 1 else 'times'}"
+                    f", volume {s['volume']}" + ", mono" * bool(s["mono"])
                     + filters_text(s)
                     for i, s in enumerate(data["scenes"]) if s["used"])
         if path == "/copy":
-            return (f"copiar la escena {q['source']} a la {q['scene']} "
-                    f"del {patch}")
+            return (f"copy scene {q['source']} to {q['scene']} "
+                    f"of {patch}")
         if path == "/scene":
-            return f"ir a la escena {q['scene']}"
+            return f"go to scene {q['scene']}"
         if path == "/monitor":
-            return ("apagar" if q.get("off") == "1" else "encender") + \
-                " el monitor"
+            return ("turn off" if q.get("off") == "1" else "turn on") + \
+                " the monitor"
         if path == "/delete":
-            return f"borrar {audio(q['id'])}"
+            return f"delete {audio(q['id'])}"
         if path == "/backup":
-            return "guardar una copia en un archivo"
+            return "save a copy to a file"
         if path == "/restore":
-            return ("restaurar una copia, " + ("patches, escenas y audios" if
-                    q.get("scenes") == "1" else "solo los audios que faltan"))
+            return ("restore a copy, " + ("patches, scenes and audio files" if
+                    q.get("scenes") == "1" else "only the missing audio files"))
         if path == "/add":
-            return (f"convertir y cargar «{q['name']}», {len(body)} bytes, "
-                    f"{'en mono' if q.get('mono') == '1' else 'como está'}"
-                    f", calidad {q.get('kbps') or 'normal'}")
+            return (f"convert and load «{q['name']}», {len(body)} bytes, "
+                    f"{'in mono' if q.get('mono') == '1' else 'as it is'}"
+                    f", quality {q.get('kbps') or 'normal'}")
     except (KeyError, ValueError, TypeError, AttributeError):
-        return f"petición incorrecta {path}"
+        return f"bad request {path}"
     return None
 
 
@@ -539,19 +539,19 @@ def handler(app, token, journal=None):
                         b'data-theme=""', b'data-theme="%s"' %
                         read_theme(app.theme).encode(), 1), "text/html")
             else:
-                self.reply(404, {"error": "Abre la dirección que muestra la "
-                                          "terminal"})
+                self.reply(404, {"error": "Open the address that the "
+                                          "terminal shows"})
 
         def do_POST(self):
             # Only the page knows the token: other sites cannot ask.
             if self.headers.get("X-Token") != token:
-                return self.reply(403, {"error": "Recarga la página"})
+                return self.reply(403, {"error": "Reload the page"})
             url = urllib.parse.urlsplit(self.path)
             q = {k: v[0] for k, v in
                  urllib.parse.parse_qs(url.query).items()}
             size = int(self.headers.get("Content-Length") or 0)
             if size > MAX_UPLOAD:
-                return self.reply(413, {"error": "Archivo demasiado grande"})
+                return self.reply(413, {"error": "File too big"})
             body = self.rfile.read(size)
             if url.path == "/theme":
                 if app.theme and re.fullmatch(r"[a-z]{1,20}", q.get("id", "")):
@@ -567,7 +567,7 @@ def handler(app, token, journal=None):
                 return self.reply(200, {
                     "trouble": app.guard and app.guard.trouble})
             if url.path == "/log":          # clicks and messages of the page
-                journal.write("página", body[:2000].decode("utf-8",
+                journal.write("page", body[:2000].decode("utf-8",
                                                            "replace"))
                 return self.reply(200, {})
             what = start = None
@@ -575,11 +575,11 @@ def handler(app, token, journal=None):
                 with app.lock:
                     what, start = describe(app, url.path, q, body), time.time()
                     if what:
-                        journal.write("acción", f"empieza: {what}")
+                        journal.write("action", f"starts: {what}")
                     result = self.run(url.path, q, body)
                     if what:
                         journal.write(
-                            "acción", f"hecho en {time.time() - start:.1f} s: "
+                            "action", f"done in {time.time() - start:.1f} s: "
                             + what.split(":")[0])
                     state = {} if isinstance(result, bytes) else \
                         result.get("state", result)
@@ -594,7 +594,7 @@ def handler(app, token, journal=None):
                 self.reply(400, {"error": str(e)})
             except (KeyError, ValueError, TypeError) as e:
                 journal.failed(what, url.path, repr(e))
-                self.reply(400, {"error": f"Petición incorrecta: {e}"})
+                self.reply(400, {"error": f"Bad request: {e}"})
 
         def run(self, path, q, body):
             if path == "/overview":
@@ -622,8 +622,8 @@ def handler(app, token, journal=None):
                 return app.overview()
             if path == "/backup":
                 data, (patches, files, lost) = app.backup()
-                journal.write("copia", f"{patches} patches, "
-                              f"{files} audios" + "; faltan: " * bool(lost) +
+                journal.write("copy", f"{patches} patches, "
+                              f"{files} audio files" + "; missing: " * bool(lost) +
                               ", ".join(lost))
                 return data
             if path == "/restore":
@@ -644,7 +644,7 @@ def handler(app, token, journal=None):
 
 def gui(link, browser=True):
     journal = Journal(LOGS)
-    journal.write("programa", f"abierto, versión {VERSION}")
+    journal.write("program", f"opened, version {VERSION}")
     app, token = App(link, COPIES), secrets.token_urlsafe(16)
     app.theme = THEME
     app.guard = Guard(app, journal)
@@ -652,8 +652,8 @@ def gui(link, browser=True):
     server = ThreadingHTTPServer(("127.0.0.1", 0),
                                  handler(app, token, journal))
     url = f"http://127.0.0.1:{server.server_port}/?token={token}"
-    print(f"Abierto en {url}\nRegistro en {os.path.normpath(journal.path)}\n"
-          "Ctrl+C para cerrar.", flush=True)
+    print(f"Open at {url}\nLog in {os.path.normpath(journal.path)}\n"
+          "Ctrl+C to close.", flush=True)
     if browser:
         # With a language that is not installed, Chromium browsers cannot read
         # files whose path has accents.
@@ -668,7 +668,7 @@ def gui(link, browser=True):
         print()
     finally:
         server.server_close()
-        journal.write("programa", "cerrado")
+        journal.write("program", "closed")
 
 
 def status(link):

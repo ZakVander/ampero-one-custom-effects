@@ -37,8 +37,8 @@ are needed before playing live with scenes.
 ## 2. Left to try on the pedal
 
 Version 23 starts on the pedal, with its scenes, and files are loaded in the
-safe gap. The low-pass and the balance of version 24 sound right. "Copiar
-desde" works. The order of each scene (version 26) works. The rest, only tested in the emulator, in this order:
+safe gap. The low-pass and the balance of version 24 sound right. "Copy
+from" works. The order of each scene (version 26) works. The rest, only tested in the emulator, in this order:
 
 1. (Done.) Version 25 starts, and the scenes and files of version 23 are
    still there.
@@ -60,7 +60,7 @@ pedal, after saving a copy of its scenes.
 
 - Saving from Ampero Editor over a patch with scenes does not ask first; the
   SAVE screen of the pedal does.
-- `scenes.py` and `flash.py` are for Linux only, and the page is in Spanish.
+- `scenes.py` and `flash.py` are for Linux only.
 - Ampero Editor shows an asterisk on entering a patch with scenes, with
   nothing edited. Known and left as it is: avoiding it could make the editor
   show wrong values ("The asterisk of the editor" in `docs/scenes.md`).

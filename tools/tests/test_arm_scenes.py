@@ -860,7 +860,7 @@ class Emulated(unittest.TestCase):
         self.link.go_to(1)
         one = self.playing(p.live())
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "a.escenas")
+            path = os.path.join(d, "a.scenes")
             self.assertEqual(st.save_copy(self.store, path), (99, 0, []))
             self.link.go_to(0)
             self.change_all(6)
@@ -2770,7 +2770,7 @@ class PedalMenu(unittest.TestCase):
         self.assertFalse(self.store.config(0).scenes[0].highpass)
 
     def test_test_does_what_probar_does(self):
-        """TEST, as "Probar" on the page: to that scene, with its effects;
+        """TEST, as "Test" on the page: to that scene, with its effects;
         only with everything stored and the scene on (version 33)."""
         p = self.p
         self.start(self.with_values())

@@ -300,8 +300,8 @@ def unpack_config(data):
 
 def check_cutoffs(*hz):
     if not all(LOWEST <= n <= HIGHEST for n in hz):
-        raise StoreError("El corte de los filtros va de "
-                         f"{LOWEST} a {HIGHEST} Hz")
+        raise StoreError("The cutoff of the filters goes from "
+                         f"{LOWEST} to {HIGHEST} Hz")
 
 
 class Store:
@@ -391,7 +391,7 @@ class Store:
         remove the scenes of the patch. balance, master: None leaves them as
         they are."""
         if not 0 <= slot < USER_PATCHES:
-            raise StoreError("Ese patch no existe")
+            raise StoreError("That patch does not exist")
         if scenes is None:
             new = b"\xff" * CONFIG_SIZE
         else:
@@ -399,19 +399,19 @@ class Store:
             for used, file, _, level, *times in scenes:
                 if file is not None and not (0 <= file < FILES and
                                              self.files[file]):
-                    raise StoreError("Ese audio ya no está en la pedalera")
+                    raise StoreError("That audio file is no longer in the pedal")
                 if not 0 <= level <= 100:
-                    raise StoreError("El volumen va de 0 a 100")
+                    raise StoreError("The volume goes from 0 to 100")
                 check_cutoffs(*times[2::2])
                 if times and not 0 <= times[0] <= MOST_TIMES:
-                    raise StoreError("El audio puede sonar de 0 a "
-                                     f"{MOST_TIMES} veces")
+                    raise StoreError("The audio can play from 0 to "
+                                     f"{MOST_TIMES} times")
             if len(scenes) != SCENES or not 0 <= volume <= 100:
-                raise StoreError("Datos de escenas incorrectos")
+                raise StoreError("Wrong scene data")
             if balance is None:
                 balance = old.balance
             if not -100 <= balance <= 100:
-                raise StoreError("El balance va de -100 a 100")
+                raise StoreError("The balance goes from -100 to 100")
             master = master or old.master
             check_cutoffs(master.high_cutoff, master.cutoff)
             new = replace(old, volume=volume, balance=balance, master=master,
@@ -430,7 +430,7 @@ class Store:
         c = self.config(slot) if 0 <= slot < USER_PATCHES else None
         if c is None or not 1 <= scene <= SCENES or \
                 not 0 <= source <= SCENES or source == scene:
-            raise StoreError("Ese patch no tiene esa escena")
+            raise StoreError("That patch does not have that scene")
         of = c.scenes[source - 1] if source else Scene()
         c.scenes[scene - 1] = replace(
             c.scenes[scene - 1], power_mask=of.power_mask, power=of.power,
@@ -438,8 +438,8 @@ class Store:
         try:
             data = c.pack()
         except ValueError:
-            raise StoreError("No caben tantos efectos distintos en las "
-                             "escenas de este patch") from None
+            raise StoreError("So many different effects do not fit in the "
+                             "scenes of this patch") from None
         self._write_config(slot, data)
         self.link.reload()
 
@@ -484,9 +484,9 @@ class Store:
         found = found or split(by_size)
         if not found:
             if sum(n for _, n, _ in runs) >= sectors:
-                raise StoreError("El espacio libre está en demasiados trozos "
-                                 "pequeños para este audio: borra alguno")
-            raise StoreError("No queda espacio para este audio")
+                raise StoreError("The free space is in too many small pieces "
+                                 "for this audio file: delete one")
+            raise StoreError("No space left for this audio file")
         return found
 
     def _write_directory(self):
@@ -509,7 +509,7 @@ class Store:
         """Stores an encoded file and returns its index."""
         self.refresh()
         if None not in self.files:
-            raise StoreError("Ya hay 64 audios: borra alguno")
+            raise StoreError("There are already 64 audio files: delete one")
         file = File(cut(name, NAME), (), len(audio.data), audio.samples,
                     audio.skip, audio.channels)
         file.pieces = self._room(file.sectors)
@@ -532,21 +532,22 @@ class Store:
     def delete(self, index):
         self.refresh()
         if not (0 <= index < FILES and self.files[index]):
-            raise StoreError("Ese audio ya no está en la pedalera")
+            raise StoreError("That audio file is no longer in the pedal")
         if users := self.users(index):
-            raise StoreError("Lo usan escenas del patch " + ", ".join(
+            raise StoreError("Scenes of these patches use it: " + ", ".join(
                 str(n + 1) for n in users))
         self.files[index] = None
         self._write_directory()
 
 
 # --- Copy in a file ---
-# A zip: escenas.json and the audio files as they are in the pedal. A scene
+# A zip: scenes.json and the audio files as they are in the pedal. A scene
 # only has its differences with its patch, so the patch goes too, to know if
 # it is still the same; the pedal does not let it be written.
 
 COPY_FORMAT, COPY_VERSION = "ampero-one-scenes", 2     # 1: without scenes,
 #                                         the patches are not in the copy
+COPY_INDEX, OLD_COPY_INDEX = "scenes.json", "escenas.json"  # the old: read
 RECORD, PATCH_SECTORS = 556, 14         # a user patch, and all of them
 MOST_COPY = 64 << 20                    # bytes, unpacked
 
@@ -579,7 +580,7 @@ def save_copy(store, path, progress=lambda done, total: None):
                 slot=slot, name=patch_name(record),
                 patch=base64.b64encode(record).decode(),
                 scenes=c and base64.b64encode(c.pack()).decode()))
-        z.writestr("escenas.json", json.dumps(dict(
+        z.writestr(COPY_INDEX, json.dumps(dict(
             format=COPY_FORMAT, version=COPY_VERSION, files=files,
             patches=patches), indent=1, ensure_ascii=False))
     return len(patches), len(files), lost
@@ -596,12 +597,13 @@ def read_copy(path):
         with zipfile.ZipFile(path) as z:
             if sum(i.file_size for i in z.infolist()) > MOST_COPY:
                 raise ValueError("too big")
-            info = json.loads(z.read("escenas.json"))
+            info = json.loads(z.read(next(
+                n for n in (COPY_INDEX, OLD_COPY_INDEX) if n in z.namelist())))
             if info["format"] != COPY_FORMAT:
                 raise ValueError("format")
             if info["version"] not in (1, COPY_VERSION):
-                raise StoreError("La copia es de una versión más nueva de "
-                                 "este programa")
+                raise StoreError("The copy is from a newer version of "
+                                 "this program")
             files, patches = {}, []
             for f in info["files"]:
                 i, data = int(f["id"]), z.read(f"audio/{int(f['id']):02d}.bin")
@@ -630,9 +632,10 @@ def read_copy(path):
     except StoreError:
         raise
     except (zipfile.BadZipFile, KeyError, ValueError, TypeError,
-            NotImplementedError, RuntimeError, zlib.error, EOFError):
-        raise StoreError("Ese archivo no es una copia de escenas, o está "
-                         "dañado") from None
+            NotImplementedError, RuntimeError, zlib.error, EOFError,
+            StopIteration):
+        raise StoreError("That file is not a copy of the scenes, or it is "
+                         "damaged") from None
 
 
 def restore_copy(store, path, scenes=True,
@@ -662,8 +665,8 @@ def restore_copy(store, path, scenes=True,
     need = sum(-(-len(files[i][1].data) // SECTOR) for i in new)
     if need > sum(n for _, n, _ in store.free_runs()) or \
             len(new) > store.files.count(None):
-        raise StoreError("No hay espacio para los audios de la copia: borra "
-                         "alguno. No se ha cambiado nada")
+        raise StoreError("There is no space for the audio files of the copy: "
+                         "delete some. Nothing has been changed")
     total = need + sum(store.files[k].sectors for k in again.values()) or 1
     done = 0
 
@@ -745,9 +748,9 @@ def _ffmpeg(*args, stdin=None):
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *args],
                            input=stdin, capture_output=True)
     except FileNotFoundError:
-        raise StoreError("Falta el programa ffmpeg") from None
+        raise StoreError("The program ffmpeg is missing") from None
     if r.returncode:
-        raise StoreError("ffmpeg no pudo convertir el audio: " +
+        raise StoreError("ffmpeg could not convert the audio: " +
                          r.stderr.decode(errors="replace").strip()[-200:])
     return r
 
@@ -770,9 +773,9 @@ def convert(path, mono=False, kbps=None):
     pcm = decode(2)
     v = array.array("h", pcm)
     if not v:
-        raise StoreError("El archivo no tiene audio")
+        raise StoreError("The file has no audio")
     if len(v) // 2 > MAX_SECONDS * RATE:
-        raise StoreError("El audio dura más de 2 minutos")
+        raise StoreError("The audio is longer than 2 minutes")
     mid = _level([(a + b) / 2 for a, b in zip(v[::2], v[1::2])])
     side = _level([(a - b) / 2 for a, b in zip(v[::2], v[1::2])])
     channels = 1 if mono or side - mid < -50 else 2
@@ -796,7 +799,7 @@ def convert(path, mono=False, kbps=None):
     head, _, *packets = ogg_packets(ogg)
     if head[:8] != b"OpusHead" or any(not 0 < len(p) <= MAX_PACKET
                                       for p in packets):
-        raise StoreError("ffmpeg devolvió un Opus inesperado")
+        raise StoreError("ffmpeg returned an unexpected Opus")
     skip, = struct.unpack_from("<H", head, 10)
     samples = min(len(pcm) // 2 // channels, len(packets) * FRAME - skip)
     return Audio(b"".join(struct.pack("<H", len(p)) + p for p in packets),

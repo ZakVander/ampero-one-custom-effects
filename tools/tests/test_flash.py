@@ -170,7 +170,7 @@ class Files(unittest.TestCase):
 
     def test_finds_only_the_update_mode(self):
         with tempfile.TemporaryDirectory() as d:
-            for ids, error in ((None, "No encuentro"), ("001f", "normal"),
+            for ids, error in ((None, "Cannot find"), ("001f", "normal"),
                                ("0020", None)):
                 if ids:
                     os.makedirs(f"{d}/3-3/3-3:1.2/sound/card1/midiC1D0",

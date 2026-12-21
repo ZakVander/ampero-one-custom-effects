@@ -331,7 +331,7 @@ writing to the gaps.
 - The volume of each scene is kept when going round the scenes, until another
   patch is loaded; **any SAVE stores all the volumes** of the patch (asked by
   the user: the rest above on volumes still holds).
-- "Copiar desde" on the page of `scenes.py` gives a scene the stored effects
+- "Copy from" ("Copiar desde" until v1.1.0) on the page of `scenes.py` gives a scene the stored effects
   of scene 0 (the patch) or of another scene in use, not its audio. It is a
   copy: later changes in the other one do not reach it.
 - `scenes.py` uses the ALSA sequencer (`tools/alsa_midi.py`), so that it can
@@ -586,7 +586,7 @@ first.
 - The import of the editor keeps the scenes (see above).
 - The firmware mutes its notices to the editor (`0x2000621C`) while it
   attends a message of the PC, so the editor kept showing the old values
-  when the page changed the scene ("Probar"). Ops 3 and 6 turn them on. With
+  when the page changed the scene ("Test", then "Probar"). Ops 3 and 6 turn them on. With
   CTRL they were already sent.
 
 On the pedal: patches, scenes and files were kept by the update and a power
@@ -740,7 +740,7 @@ the changes of patch and scene of the pedal while the page is visible.
 ## Version 22: times the audio sounds (2026-12-18)
 
 Each scene has the times its audio sounds in a row, 0 to 32, chosen on the
-page ("Veces"): 1 is once, 0 is silence. After the last one only the guitar
+page ("Times", then "Veces"): 1 is once, 0 is silence. After the last one only the guitar
 is left. The byte that was reserved in the scene holds times + 1; 0, what is
 stored by earlier versions, means once. At the end of the file the decoder
 starts over and goes on filling the same buffer, so there is no gap: in the
@@ -782,8 +782,8 @@ per second), and 9.4 in stereo at 40.
 **Copy in a file.** `scenes.py backup FILE` and `restore FILE`, and buttons on
 the page: a zip with the scenes, the audio, and each patch as it was. Only the
 scenes of patches that are still the same, byte by byte, are restored, since a
-scene only has its differences with its patch. `restore --audio` ("Recuperar
-los audios que faltan") only writes the erased files, in their place, and
+scene only has its differences with its patch. `restore --audio` ("Recover the
+missing audio files") only writes the erased files, in their place, and
 leaves the scenes alone. The patches are not written (they are since version
 29, below).
 
@@ -943,7 +943,7 @@ did not store it, with no notice. Asked by the user: an order for each scene.
   the number of the permutation (under 9!), 4 bytes in all. Versions 24 and 25
   skip it. Scenes of earlier versions have the order of the patch.
 - As with the rest, moving a module in scene 0 does not reach the scenes that
-  are in use. "Copiar desde" copies the order too.
+  are in use. "Copy from" copies the order too.
 - `tell_editor` sends it after the notice of patch loaded, so that the editor
   shows the one in use.
 
@@ -1071,7 +1071,7 @@ the texts, but they have no colours.
 
 ## Version 30: mono for all the scenes (2026-12-20)
 
-Asked by the user. "Mono en todas las escenas", on the page, joins both sides of
+Asked by the user. "Mono in all the scenes" ("Mono en todas las escenas" then), on the page, joins both sides of
 the audio in every scene of the patch, half of each, just before the balance:
 
     file -> mono of the scene -> HPF, LPF of the scene -> HPF, LPF for all
@@ -1111,7 +1111,7 @@ comes in this version too.
 Asked or found by the user on version 31:
 
 - **TEST** in the screen of a scene, between SCENE ON and COPY FROM...: the
-  same as "Probar" on the page (op 3, `go_to`). Only with nothing to store,
+  same as "Test" on the page (op 3, `go_to`). Only with nothing to store,
   the scene on and the patch that sounds.
 - **The filters and mono change at once.** A STORE (`reread`) only changed
   the volume; the filters waited for the next file. Now `choose_filters` and

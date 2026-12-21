@@ -25,7 +25,7 @@ bit before anything is flashed.
 - [What the firmware adds](#what-the-firmware-adds)
 - [How it works](#how-it-works)
 - [Getting started](#getting-started)
-- [Scene mode with audio (experimental)](#scene-mode-with-audio-experimental)
+- [Scene mode with audio](#scene-mode-with-audio)
 - [Writing your own effect](#writing-your-own-effect)
 - [Repository layout](#repository-layout)
 - [Tests](#tests)
@@ -49,7 +49,7 @@ Clone slots, is left as shipped.
 | **Tone Bender** | Circuit model of the three-knob Tone Bender MK III germanium fuzz | Basshammer 2 | `--tone-bender` | `effects/tone-bender-4x/model.md` |
 | **Leslie** | Rotary speaker in the stereo FX3 block (horn and drum, speed ramps for the expression pedal or scenes), made for a guitar that already has an amp: stopped, it sounds like the input | Dirty Octa (FX3) | `--leslie` | `effects/leslie/description.md` |
 | Pedal (whammy) | The internal expression pedal reports changes of 4 counts instead of 16 and confirms them 4 times faster: Classic PS (the whammy-type effect) moves more smoothly and with less latency, without jitter when the pedal is still | — | default | `docs/arm-analysis.md`, `docs/pedal-confirm-counter.md` |
-| Scene mode (experimental) | Up to 16 scenes per patch, each with its own effect settings and an audio file that plays along, changed with the CTRL footswitch and without a computer ([more](#scene-mode-with-audio-experimental)) | — | `--scenes` | `docs/scenes.md` |
+| Scene mode | Up to 16 scenes per patch, each with its own effect settings and an audio file that plays along, changed with the CTRL footswitch and without a computer ([more](#scene-mode-with-audio)) | — | `--scenes` | `docs/scenes.md` |
 
 **The noise gates are still available.** Asym Gate and Bazz Fuss replace
 Custom Gate and Smart Gate only in the FX1 and FX2 blocks. The NR (noise
@@ -119,10 +119,11 @@ documented in `docs/custom-effects.md`.
   the original prototypes (`.m` files).
 - The official **Ampero One firmware V3.1** from Hotone. The SHA-256 of the
   expected file is listed in `firmware/LATEST_VERSION.md`.
-- For flashing: the **Ampero Editor**. Flashing was tested from a **real
-  Windows PC**; from Wine or from a virtual machine with USB redirection it
-  hangs (see `docs/recovery.md`). The macOS version of the editor has not
-  been tested.
+- For flashing: the **Ampero Editor** on a **real Windows PC**; from Wine or
+  from a virtual machine with USB redirection it hangs (see
+  `docs/recovery.md`). On Linux, `tools/flash.py` flashes without the editor
+  window ([how](#install-it)). The macOS version of the editor has not been
+  tested.
 
 ### Build the firmware, step by step
 
@@ -138,35 +139,34 @@ No programming knowledge is needed; it takes a few minutes.
 4. **Open a terminal in that folder**: on Windows, open the folder in
    Explorer, type `cmd` in the address bar and press Enter; on macOS or
    Linux, open a terminal and `cd` into it.
-5. **Run the build** (all five effects):
+5. **Run the build** (all the effects, without the scene mode):
 
    Windows:
    ```bat
-   py -B tools\build_firmware.py "Ampero One_firmware_V3.1.bin" -o work\patched\ampero_cfw.bin --bazz --fuzz --tone-bender
+   py -B tools\build_firmware.py "Ampero One_firmware_V3.1.bin" -o work\patched\ampero_cfw.bin --bazz --fuzz --tone-bender --leslie
    ```
    macOS / Linux:
    ```bash
    python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
-       -o work/patched/ampero_cfw.bin --bazz --fuzz --tone-bender
+       -o work/patched/ampero_cfw.bin --bazz --fuzz --tone-bender --leslie
    ```
 
    The script first checks that the input is exactly the official V3.1
    file (by its SHA-256) and stops with a clear message if it is not. The
    result is `work/patched/ampero_cfw.bin`.
 6. **Optional: check the result.** Its SHA-256 must be the *Firmware
-   SHA-256* in `firmware/LATEST_VERSION.md`:
+   SHA-256 without `--scenes`* in `firmware/LATEST_VERSION.md`:
    `certutil -hashfile work\patched\ampero_cfw.bin SHA256` on Windows,
    `sha256sum work/patched/ampero_cfw.bin` on Linux,
    `shasum -a 256 work/patched/ampero_cfw.bin` on macOS.
 
 Without options you get the pedal change, the Asym Gate and the Wave
-Shaper; `--bazz`, `--fuzz` and `--tone-bender` add the other three effects,
-and `--leslie` the Leslie in FX3 (also `--leslie` for `editor_xml.py`).
+Shaper; `--bazz`, `--fuzz` and `--tone-bender` add the other three effects
+of FX1 and FX2, and `--leslie` the Leslie in FX3.
 `--no-pedal`, `--no-gate` and `--no-wave-shaper` leave out the default
 modifications. `python3 -B tools/build_firmware.py -h` lists the rest,
-including experimental pedal variants. Only the combination above (all
-five effects) is the one tested on the pedal, alone or with the
-experimental [scene mode](#scene-mode-with-audio-experimental)
+including experimental pedal variants. The combination tested on the pedal
+is the one above plus the [scene mode](#scene-mode-with-audio)
 (`--scenes`).
 
 ### Adapt the Ampero Editor (optional)
@@ -188,12 +188,12 @@ Nothing else is needed.
 
    Windows:
    ```bat
-   py -B tools\editor_xml.py "Ampero Editor Setup V1.6.0 for Windows.zip" --bazz --fuzz --tone-bender
+   py -B tools\editor_xml.py "Ampero Editor Setup V1.6.0 for Windows.zip" --bazz --fuzz --tone-bender --leslie
    ```
    macOS / Linux:
    ```bash
    python3 -B tools/editor_xml.py "Ampero Editor Setup V1.6.0 for Windows.zip" \
-       --bazz --fuzz --tone-bender
+       --bazz --fuzz --tone-bender --leslie
    ```
    Use the exact name of your ZIP (Hotone adds a number to it; typing the
    start and pressing Tab completes it). The result is in `work/editor`:
@@ -215,26 +215,26 @@ the generated files has not been verified.
 
 1. **Back up your user presets**: any firmware update erases them.
 2. Open the Ampero Editor on a real Windows PC, press **Update**, choose
-   `ampero_cfw.bin` and wait.
+   `ampero_cfw.bin` and wait. On Linux, use `tools/flash.py` instead
+   ([how](#install-it)).
 3. If anything goes wrong, enter update mode: hold footswitch **2**,
    footswitch **CTRL** and the **MENU/VALUE** knob, connect power and then
    USB, and flash the official firmware again from the editor.
 
 Details, USB identifiers and what was tested: `docs/recovery.md`.
 
-## Scene mode with audio (experimental)
+## Scene mode with audio
 
 A **scene** is another version of the same patch, and it can start an **audio
 file stored in the pedal**, such as a backing track, while you play live. The
 computer is only needed to set it up.
 
-> **Not ready for everyone yet.** The pedal hung in some of the test versions,
-> several times on pressing SAVE, and needed a power cycle; nothing already
-> saved was lost in those hangs. An early version did lose patches, which had
-> to be put back from a backup: **always keep one**. The freeze on SAVE has not
-> been seen since version 25, but it needs more days of use: do not rely on it
-> on stage yet. The current version is 30, tried on one pedal only. What is left
-> to do is in `docs/pending.md`.
+> **Stable so far, still being tested.** The current version is 35, used on one
+> pedal only. Some early test versions hung the pedal, several times on
+> pressing SAVE, and needed a power cycle; nothing already saved was lost in
+> those hangs. That has not happened since version 25. An early version did
+> lose patches, which had to be put back from a backup: **always keep one**.
+> What is still open is in `docs/pending.md`.
 
 **In this section:** [What a scene has](#what-a-scene-has) ·
 [Install it](#install-it) ·
@@ -275,10 +275,10 @@ The page that sets up the scenes is **for Linux only**, and in Spanish. You need
 2. **Build the firmware**, with one more option than in the normal build:
    ```bash
    python3 -B tools/build_firmware.py "Ampero One_firmware_V3.1.bin" \
-       -o work/patched/ampero_scenes.bin --bazz --fuzz --tone-bender --scenes
+       -o work/patched/ampero_scenes.bin --bazz --fuzz --tone-bender --leslie --scenes
    ```
-   The fingerprint in `firmware/LATEST_VERSION.md` is of the build without
-   scenes: this one is different.
+   Its SHA-256 must be the *Firmware SHA-256* in
+   `firmware/LATEST_VERSION.md`: it is the build tested on the pedal.
 3. **Put the pedal in update mode**: unplug it, hold footswitches **2** and
    **CTRL** and the **MENU/VALUE** knob, connect the power and then the USB.
 4. **Install it** from the Ampero Editor (see
@@ -598,7 +598,7 @@ Tests that need Hotone files are skipped when the files are not found:
 | `docs/pedal-lpf.md` | Experimental low-pass filter for the expression pedal |
 | `docs/recovery.md` | Update mode, recovery and where flashing works |
 | `docs/thumbnails.md` | Design brief for the editor thumbnails |
-| `docs/scenes.md` | Scene mode with audio (in progress): design, formats and tests |
+| `docs/scenes.md` | Scene mode with audio: design, formats and tests |
 | `docs/update-protocol.md` | Firmware update over USB |
 | `docs/pending.md` | Pending work before recommending the scene mode |
 | `docs/git-workflow.md` | Branches and Git conventions |
@@ -616,9 +616,9 @@ Tests that need Hotone files are skipped when the files are not found:
   `effects/fuzz-factory/description.md` and `effects/fuzz-factory/NOTES.md`.
 - The low-pass filter for the expression pedal (`--pedal-lpf`) is still
   experimental (`docs/pedal-lpf.md`).
-- The scene mode is experimental: the pedal hung in some test versions. It has
-  not been seen since version 25, but it needs more days of use
-  (`docs/pending.md`).
+- The scene mode is stable so far but still being tested, on one pedal only.
+  Some early test versions hung the pedal; that has not happened since
+  version 25 (`docs/pending.md`).
 
 ## Contributing
 

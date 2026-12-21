@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="es" data-theme="">
+<html lang="en" data-theme="">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Escenas - Ampero One</title>
+<title>Scenes - Ampero One</title>
 <style>
 /* As the Ampero Editor: its colours, read from its images. Everything is drawn
    here; nothing of Hotone's is copied. */
@@ -151,108 +151,109 @@ meter::-moz-meter-bar { background: none; }
 </head>
 <body>
 <main>
-<header><h1>Escenas · Ampero <b>One</b></h1>
+<header><h1>Scenes · Ampero <b>One</b></h1>
   <div class="row" style="margin:0">
-  <label class="monitor" id="monitor" title="Con MONITOR OFF la cadena sigue
-yendo por USB a la compu, pero la pedalera no la saca por sus salidas"><input
+  <label class="monitor" id="monitor" title="With MONITOR OFF the chain still
+goes to the computer over USB, but the pedal does not send it to its outputs"><input
     type="checkbox" class="lamp" id="monitorLamp" checked>
     <span><b>MONITOR</b> <span id="monitorText">ON</span></span></label>
-  <label>Colores <select id="theme"></select></label></div></header>
+  <label>Colours <select id="theme"></select></label></div></header>
 <div id="trouble" role="alert" hidden></div>
-<div id="message" role="status">Leyendo la pedalera…</div>
-<div id="monitorOff" role="status" hidden>Monitor apagado: la guitarra solo
-  se oye a través de la compu (REAPER). Vuelve a encenderse al apagar la
-  pedalera.</div>
+<div id="message" role="status">Reading the pedal…</div>
+<div id="monitorOff" role="status" hidden>Monitor off: the guitar is only
+  heard through the computer (REAPER). It turns on again when the pedal is
+  turned off.</div>
 
 <section>
-<h2>Escenas del patch</h2>
+<h2>Scenes of the patch</h2>
 <p id="patch"></p>
 <div id="away" class="row" role="alert" hidden>
   <span id="awayText"></span>
-  <button id="keep">Guardarlos</button>
-  <button id="drop">Descartarlos</button>
+  <button id="keep">Save them</button>
+  <button id="drop">Discard them</button>
 </div>
-<div id="factory" hidden>Está cargado un patch de fábrica, que no puede tener
-  escenas. Cópialo a uno de los tuyos y cárgalo.</div>
+<div id="factory" hidden>A factory patch is loaded, and it cannot have
+  scenes. Copy it to one of yours and load it.</div>
 <div id="editor">
 <div class="row">
-  <label>Volumen general de los audios
+  <label>General volume of the audio
     <input id="volume" type="range" min="0" max="100" step="2">
     <output id="volumeText"></output></label>
-  <label>Balance de los audios: izquierda
+  <label>Balance of the audio: left
     <input id="balance" type="range" min="-100" max="100" step="1"
-      list="centre"> derecha
+      list="centre"> right
     <output id="balanceText"></output></label>
   <datalist id="centre"><option value="0"></option></datalist>
-  <button id="balanceCentre">Centrar</button>
+  <button id="balanceCentre">Centre</button>
 </div>
-<div class="row"><span>Filtros de los audios de todas las escenas:</span>
+<div class="row"><span>Audio filters of all the scenes:</span>
   <div id="master"></div>
-  <label title="En todas las escenas de este patch">
-    <input id="monoAll" type="checkbox"> Mono en todas las escenas</label></div>
+  <label title="In all the scenes of this patch">
+    <input id="monoAll" type="checkbox"> Mono in all the scenes</label></div>
 <table>
-  <thead><tr><th>Escena</th><th>Usar</th><th>Audio</th><th>Veces</th>
-    <th>Mono</th><th>Volumen</th><th>Filtros del audio</th><th>Efectos guardados con SAVE</th><th></th></tr></thead>
+  <thead><tr><th>Scene</th><th>Use</th><th>Audio</th><th>Times</th>
+    <th>Mono</th><th>Volume</th><th>Audio filters</th><th>Effects saved with SAVE</th><th></th></tr></thead>
   <tbody id="scenes"></tbody>
 </table>
 <div class="row">
-  <button id="save">Guardar en la pedalera</button>
-  <button id="remove">Quitar las escenas de este patch</button>
+  <button id="save">Store in the pedal</button>
+  <button id="remove">Remove the scenes of this patch</button>
 </div>
 </div>
-<p class="small">Los efectos de cada escena se ajustan en la pedalera: entra
-en la escena, cambia lo que quieras, también el orden de los módulos, el pedal de
-expresión y los parámetros rápidos, y pulsa SAVE. En la pantalla principal,
-la perilla cambia el volumen del audio y al pulsarla lo silencia. Guardar aquí no borra esos
-cambios. «Veces» es cuántas veces seguidas suena el audio al entrar en la
-escena; después queda solo la guitarra. «HPF» quita del audio los graves por
-debajo de esa frecuencia y «LPF» los agudos que pasan de ella, 12 dB por octava, como
-el Low Cut y el Hi Cut del CAB; la guitarra no cambia. Los filtros de todas las escenas se
-suman a los de cada una. Cada escena es independiente: lo que guardes en una, también en la
-0, no afecta a las demás. La escena 0 es el patch normal, sin audio.
-El balance vale para todas las escenas del patch: en el centro suenan igual los
-dos lados, y hacia un lado va bajando el otro hasta callarlo. Si el audio es
-estéreo y usas un solo lado, marca «Mono» en la escena, o «Mono en todas las
-escenas», para no perder lo del otro: junta los dos lados antes del balance.</p>
+<p class="small">The effects of each scene are set on the pedal: go to the
+scene, change what you want, also the order of the modules, the expression
+pedal and the quick parameters, and press SAVE. On the home screen, the knob
+changes the volume of the audio, and pressing it mutes it. Storing here does not
+erase those changes. "Times" is how many times in a row the audio plays when
+the scene starts; after that only the guitar is left. "HPF" removes from the
+audio the lows below that frequency and "LPF" the highs above it, 12 dB per
+octave, like the Low Cut and Hi Cut of the CAB; the guitar does not change. The
+filters of all the scenes are added to those of each one. Each scene is
+independent: what you save in one, also in scene 0, does not change the others.
+Scene 0 is the normal patch, without audio. The balance is for all the scenes
+of the patch: in the centre both sides sound the same, and towards one side
+the other goes down until it is silent. If the audio is stereo and you use only
+one side, tick "Mono" in the scene, or "Mono in all the scenes", so as not to
+lose what is on the other: it joins both sides before the balance.</p>
 </section>
 
 <section>
-<h2>Audios</h2>
+<h2>Audio files</h2>
 <div class="row"><meter id="space" min="0" max="1"></meter>
   <span id="spaceText"></span></div>
 <table>
-  <thead><tr><th>Nombre</th><th>Duración</th><th>Canales</th><th>Tamaño</th>
-    <th>Se borra al</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Length</th><th>Channels</th><th>Size</th>
+    <th>Erased by</th><th></th></tr></thead>
   <tbody id="files"></tbody>
 </table>
 <div class="row">
   <input id="file" type="file" accept="audio/*" autocomplete="off" multiple>
-  <label><input id="fileMono" type="checkbox"> Almacenar en mono (ocupa
-    menos)</label>
-  <label>Calidad <select id="kbps">
-    <option value="">Normal (40 estéreo, 24 mono)</option>
+  <label><input id="fileMono" type="checkbox"> Store in mono (takes
+    less space)</label>
+  <label>Quality <select id="kbps">
+    <option value="">Normal (40 stereo, 24 mono)</option>
     <option>16</option><option>24</option><option>32</option>
     <option>40</option><option>48</option><option>64</option></select></label>
-  <button id="add">Cargar</button>
+  <button id="add">Load</button>
 </div>
-<p class="small">Los audios que se borran al actualizar el firmware o al
-restablecer la pedalera de fábrica se recuperan desde una copia. Las escenas no
-se borran.</p>
+<p class="small">The audio files erased by a firmware update or a factory
+reset of the pedal can be recovered from a copy. The scenes are not
+erased.</p>
 </section>
 
 <section>
-<h2>Copia en un archivo</h2>
+<h2>Copy in a file</h2>
 <div class="row">
-  <button id="backup">Guardar una copia</button>
-  <button id="missing">Recuperar los audios que faltan</button>
-  <button id="restore">Restaurar todo</button>
-  <input id="copy" type="file" accept=".escenas" autocomplete="off" hidden>
+  <button id="backup">Save a copy</button>
+  <button id="missing">Recover the missing audio files</button>
+  <button id="restore">Restore everything</button>
+  <input id="copy" type="file" accept=".scenes,.escenas" autocomplete="off" hidden>
 </div>
-<p class="small">La copia tiene todos tus patches, con sus escenas, y los
-audios. «Restaurar todo» deja esos patches y sus escenas como estaban al
-guardarla, y antes guarda sola otra copia de lo que haya ahora en la
-carpeta work/scenes-copies. Los ajustes globales de la pedalera no están en la
-copia.</p>
+<p class="small">The copy has all your patches, with their scenes, and the
+audio files. "Restore everything" puts those patches and their scenes back as
+they were when it was saved, and before that it saves by itself another copy of
+what there is now, in the folder work/scenes-copies. The global settings of the
+pedal are not in the copy.</p>
 </section>
 </main>
 
@@ -268,9 +269,9 @@ async function ask(path, query = {}, body = null) {
   await notes;                      // the click is written before its action
   if (body instanceof Blob) {
     try { await body.slice(0, 1).arrayBuffer(); } catch {
-      throw new Error("El navegador no puede leer «" + body.name + "». " +
-        "Cierra el navegador del todo y vuelve a abrir el programa, o copia " +
-        "el archivo a una carpeta sin tildes");
+      throw new Error("The browser cannot read «" + body.name + "». " +
+        "Close the browser completely and open the program again, or copy " +
+        "the file to a folder without accents");
     }
   }
   const r = await fetch(path + "?" + new URLSearchParams(query),
@@ -288,31 +289,31 @@ function note(text) {
 function nameOf(e) {
   const row = e.closest("#scenes tr"), file = e.closest("#files tr");
   const text = e.tagName === "BUTTON" ? e.textContent :
-    {file: "Archivo", volume: "Volumen general", balance: "Balance", kbps: "Calidad",
-     copy: "Copia", monoAll: "Mono en todas las escenas", theme: "Colores", fileMono: "Almacenar en mono"}[e.id] || e.ariaLabel || "Audio";
-  return (row ? "escena " + row.cells[0].textContent + ", " : "") +
+    {file: "File", volume: "General volume", balance: "Balance", kbps: "Quality",
+     copy: "Copy", monoAll: "Mono in all the scenes", theme: "Colours", fileMono: "Store in mono"}[e.id] || e.ariaLabel || "Audio";
+  return (row ? "scene " + row.cells[0].textContent + ", " : "") +
     (file ? "«" + file.cells[0].textContent + "», " : "") +
-    text.replace(/ (de )?la escena \d+$/, "").replace(/^Escena \d+ /, "");
+    text.replace(/ (of )?scene \d+$/, "").replace(/^Scene \d+ /, "");
 }
 addEventListener("click", e => {
   const b = e.target.closest("button");
-  if (b) note("botón: " + nameOf(b));
+  if (b) note("button: " + nameOf(b));
 }, true);
 addEventListener("change", e => {
   const t = e.target;
-  note("cambio: " + nameOf(t) + " = " + (t.type === "checkbox" ?
-    (t.checked ? "sí" : "no") : t.type === "file" ?
+  note("change: " + nameOf(t) + " = " + (t.type === "checkbox" ?
+    (t.checked ? "yes" : "no") : t.type === "file" ?
     [...t.files].map(f => f.name).join(", ") : t.tagName === "SELECT" ?
     t.selectedOptions[0].textContent : t.value));
 }, true);
 function sure(text) {
   const yes = confirm(text);
-  note((yes ? "aceptado: " : "cancelado: ") + text.split("?")[0] + "?");
+  note((yes ? "accepted: " : "cancelled: ") + text.split("?")[0] + "?");
   return yes;
 }
 function say(text, error = false) {
-  if (!text.startsWith("Cargando"))         // not the percentages
-    note((error ? "mensaje de error: " : "mensaje: ") + text);
+  if (!text.startsWith("Loading"))         // not the percentages
+    note((error ? "error message: " : "message: ") + text);
   $("message").textContent = text;
   $("message").className = error ? "error" : "";
 }
@@ -322,7 +323,7 @@ async function run(work) {          // one action at a time, errors shown
   document.querySelectorAll("button").forEach(b => b.disabled = true);
   try { await work(); }
   catch (e) {
-    say(e instanceof TypeError ? "El programa se ha cerrado" : e.message,
+    say(e instanceof TypeError ? "The program has been closed" : e.message,
         true);
   }
   busy = false;
@@ -342,21 +343,21 @@ const size = n => (n / 1024).toFixed(0) + " KB";
 // main colour, its text, text over it, highlight, borders, lines, background.
 // The text is lighter where the main colour would be hard to read.
 const THEMES = {
-  editor: ["Dorado del editor", "#d9b776", "#d9b776", "#000", "#3d372a", "#6b5a3a",
+  editor: ["Editor gold", "#d9b776", "#d9b776", "#000", "#3d372a", "#6b5a3a",
     "#35322b", "#181817"],
-  gold: ["Dorado", "#a2865a", "#c0ad8f", "#000", "#4b4030", "#706758",
+  gold: ["Gold", "#a2865a", "#c0ad8f", "#000", "#4b4030", "#706758",
     "#292724", "#131212"],
-  red: ["Rojo", "#df4646", "#eb8c8c", "#000", "#5a3131", "#4e3939",
+  red: ["Red", "#df4646", "#eb8c8c", "#000", "#5a3131", "#4e3939",
     "#302626", "#1a1516"],
-  blue: ["Azul", "#3b4fe7", "#9da7f3", "#fff", "#3b3f5d", "#373a4f",
+  blue: ["Blue", "#3b4fe7", "#9da7f3", "#fff", "#3b3f5d", "#373a4f",
     "#242429", "#18191c"],
-  purple: ["Morado", "#865cbf", "#b9a0da", "#fff", "#453956", "#635671",
+  purple: ["Purple", "#865cbf", "#b9a0da", "#fff", "#453956", "#635671",
     "#262329", "#1a181c"],
-  cyan: ["Cian", "#49afd9", "#a8d9ed", "#000", "#415e6a", "#45565d",
+  cyan: ["Cyan", "#49afd9", "#a8d9ed", "#000", "#415e6a", "#45565d",
     "#272d2f", "#181b1c"],
-  green: ["Verde", "#65c367", "#8ad18b", "#000", "#3b553c", "#587059",
+  green: ["Green", "#65c367", "#8ad18b", "#000", "#3b553c", "#587059",
     "#242924", "#181c19"],
-  orange: ["Naranja", "#d98d43", "#eabf96", "#000", "#664f3b", "#5d5146",
+  orange: ["Orange", "#d98d43", "#eabf96", "#000", "#664f3b", "#5d5146",
     "#2f2720", "#1b1815"],
 };
 function setTheme(id) {
@@ -375,45 +376,45 @@ $("theme").onchange = e => {
 };
 function drawPatch() {
   const now = info.state.patch, away = dirty && now !== slot;
-  $("patch").textContent = slot === null ? "Patch de fábrica" :
+  $("patch").textContent = slot === null ? "Factory patch" :
     (slot + 1) + ". " + patch.name;
   $("factory").hidden = slot !== null;
   $("editor").hidden = slot === null;
   $("away").hidden = !away;
   if (away)
-    $("awayText").textContent = "En la pedalera has cambiado de patch y aquí " +
-      "quedan cambios sin guardar de «" + patch.name + "» (patch " +
+    $("awayText").textContent = "You changed patch on the pedal, and here " +
+      "there are unsaved changes of «" + patch.name + "» (patch " +
       (slot + 1) + ").";
 }
 function drawFiles() {
   $("files").replaceChildren(...info.files.map(f => make("tr", {},
     make("td", {textContent: f.name + (f.lost ?
-      " (se ha borrado: recupéralo desde una copia)" : "")}),
+      " (erased: recover it from a copy)" : "")}),
     make("td", {textContent: time(f.seconds)}),
-    make("td", {textContent: f.channels === 2 ? "Estéreo" : "Mono"}),
+    make("td", {textContent: f.channels === 2 ? "Stereo" : "Mono"}),
     make("td", {textContent: size(f.size)}),
     make("td", {textContent: f.erased_by.map(w => ({
-      factory: "restablecer de fábrica", update: "actualizar"})[w])
-      .join(" o ") || "nunca"}),
-    make("td", {}, make("button", {textContent: "Borrar", onclick: () =>
-      sure("¿Borrar «" + f.name + "» de la pedalera?") && run(async () => {
+      factory: "factory reset", update: "update"})[w])
+      .join(" or ") || "never"}),
+    make("td", {}, make("button", {textContent: "Delete", onclick: () =>
+      sure("Delete «" + f.name + "» from the pedal?") && run(async () => {
         info = await ask("/delete", {id: f.id});
         draw();
-        say("Audio borrado");
+        say("Audio file deleted");
       })})))));
   $("space").value = info.used / info.total;
   $("space").style.setProperty("--used", 100 * info.used / info.total + "%");
-  $("spaceText").textContent = size(info.used) + " de " + size(info.total) +
-    " ocupados";
+  $("spaceText").textContent = size(info.used) + " of " + size(info.total) +
+    " used";
 }
 function drawBalance() {
   $("master").replaceChildren(...drawFilters(patch.master,
-    "de todas las escenas"));
+    "of all the scenes"));
   $("monoAll").checked = patch.master.mono;
-  const b = patch.balance, side = b < 0 ? "izquierda" : "derecha";
+  const b = patch.balance, side = b < 0 ? "left" : "right";
   $("balance").value = b;
-  $("balanceText").textContent = !b ? "centro" : Math.abs(b) === 100 ?
-    "solo " + side : Math.abs(b) + " a la " + side;
+  $("balanceText").textContent = !b ? "centre" : Math.abs(b) === 100 ?
+    "only " + side : Math.abs(b) + " to the " + side;
 }
 // The slider goes by octaves: 0 is 20 Hz and 1000 is 20000 Hz.
 const LOWEST = 20, HIGHEST = 20000;
@@ -426,51 +427,51 @@ const toSlider = hz => Math.round(
   1000 * Math.log(hz / LOWEST) / Math.log(HIGHEST / LOWEST));
 // o: a scene or patch.master; on and hz, its names for this filter.
 function drawFilter(o, name, on, hz, where) {
-  const label = what => what + " del filtro de " + name + " " + where;
+  const label = what => what + " of the " + name + " filter " + where;
   const slider = make("input", {type: "range", min: 0, max: 1000,
-    value: toSlider(o[hz]), disabled: !o[on], ariaLabel: label("Corte"),
+    value: toSlider(o[hz]), disabled: !o[on], ariaLabel: label("Cutoff"),
     oninput: e => { o[hz] = toHz(+e.target.value);
       number.value = o[hz]; touched(); }});
   const number = make("input", {type: "number", min: LOWEST, max: HIGHEST,
     step: 1, value: o[hz], disabled: !o[on],
-    ariaLabel: label("Corte en Hz"), onchange: e => {
+    ariaLabel: label("Cutoff in Hz"), onchange: e => {
       const n = Math.round(+e.target.value) || o[hz];
       o[hz] = Math.min(HIGHEST, Math.max(LOWEST, n));
       number.value = o[hz]; slider.value = toSlider(o[hz]);
       touched(); }});
   return make("div", {className: "filter"}, make("label", {},
     make("input", {type: "checkbox", checked: o[on],
-      ariaLabel: label("Usar"), onchange: e => {
+      ariaLabel: label("Use"), onchange: e => {
         o[on] = e.target.checked;
         slider.disabled = number.disabled = !o[on]; touched(); }}),
     on === "highpass" ? " HPF" : " LPF"), slider, number, "Hz");
 }
 const drawFilters = (o, where) => [
-  drawFilter(o, "graves", "highpass", "high_cutoff", where),
-  drawFilter(o, "agudos", "lowpass", "cutoff", where)];
+  drawFilter(o, "high-pass", "highpass", "high_cutoff", where),
+  drawFilter(o, "low-pass", "lowpass", "cutoff", where)];
 function copyFrom(scene) {
   const sources = [0, ...patch.scenes.map((s, i) => s.used ? i + 1 : 0)
     .filter(n => n && n !== scene)];
-  return make("select", {ariaLabel: "Copiar a la escena " + scene + " desde",
-    title: "Copia a esta escena los efectos guardados en otra",
+  return make("select", {ariaLabel: "Copy to scene " + scene + " from",
+    title: "Copies to this scene the effects saved in another one",
     onchange: e => {
       const from = e.target.value;
       e.target.value = "";
       run(async () => {
-        if (dirty) throw new Error("Guarda primero los cambios");
-        if (!sure("¿Reemplazar los efectos de la escena " + scene +
-          " por los de la escena " + from + "? Se copia lo último que " +
-          "guardaste con SAVE en la " + from +
-          ". El audio, el volumen y el filtro no cambian.")) return;
+        if (dirty) throw new Error("Store the changes first");
+        if (!sure("Replace the effects of scene " + scene +
+          " with those of scene " + from + "? What is copied is what you " +
+          "last saved with SAVE in " + from +
+          ". The audio, the volume and the filter do not change.")) return;
         patch = await ask("/copy", {slot, scene, source: from});
         info.state = await ask("/state");
         drawScenes();
-        say("La escena " + scene + " tiene los efectos de la escena " + from);
+        say("Scene " + scene + " has the effects of scene " + from);
       });
     }},
-    make("option", {value: "", textContent: "Copiar desde", hidden: true}),
+    make("option", {value: "", textContent: "Copy from", hidden: true}),
     ...sources.map(n => make("option", {value: n, textContent: n ?
-      "Escena " + n : "Escena 0 (el patch)"})));
+      "Scene " + n : "Scene 0 (the patch)"})));
 }
 function drawScenes() {
   if (slot === null) return;
@@ -483,51 +484,51 @@ function drawScenes() {
       (here && info.state.scene === i + 1 ? " now" : "")});
     const file = make("select", {onchange: e => {
       s.file = e.target.value === "" ? null : +e.target.value; touched(); }},
-      make("option", {value: "", textContent: "(sin audio)"}),
+      make("option", {value: "", textContent: "(no audio)"}),
       ...info.files.map(f => make("option",
         {value: f.id, textContent: f.name})));
     file.value = s.file ?? "";
     const times = make("select", {className: "times",
-      ariaLabel: "Veces que suena",
-      title: "Veces que suena el audio antes de quedar solo la guitarra",
+      ariaLabel: "Times it plays",
+      title: "Times the audio plays before only the guitar is left",
       onchange: e => { s.times = +e.target.value; touched(); }},
       ...Array.from({length: 33}, (_, n) => make("option",
-        {value: n, textContent: n || "0 (no suena)"})));
+        {value: n, textContent: n || "0 (does not play)"})));
     times.value = s.times;
     const text = make("output", {textContent: s.volume});
     const changes = [];
-    if (s.own) changes.push("encendidos: " +
-                            (s.modules.join(" ") || "ninguno"));
-    if (s.effects) changes.push(s.effects + " efectos distintos");
-    if (s.order) changes.push("otro orden en la cadena");
-    if (s.pedal) changes.push("otro pedal de expresión");
-    if (s.quick) changes.push("otros parámetros rápidos");
-    if (s.parameters) changes.push(s.parameters + " parámetros distintos");
+    if (s.own) changes.push("on: " +
+                            (s.modules.join(" ") || "none"));
+    if (s.effects) changes.push(s.effects + " different effects");
+    if (s.order) changes.push("another order in the chain");
+    if (s.pedal) changes.push("another expression pedal");
+    if (s.quick) changes.push("other quick parameters");
+    if (s.parameters) changes.push(s.parameters + " different parameters");
     row.append(
       make("td", {textContent: i + 1}),
       make("td", {}, make("input", {type: "checkbox", checked: s.used,
         className: "lamp",
-        ariaLabel: "Usar la escena " + (i + 1), onchange: e => {
+        ariaLabel: "Use scene " + (i + 1), onchange: e => {
           s.used = e.target.checked; touched(); drawScenes(); }})),
       make("td", {}, file),
       make("td", {}, times),
       make("td", {}, make("input", {type: "checkbox", checked: s.mono,
-        ariaLabel: "Escena " + (i + 1) + " en mono", onchange: e => {
+        ariaLabel: "Scene " + (i + 1) + " in mono", onchange: e => {
           s.mono = e.target.checked; touched(); }})),
       make("td", {className: "volume"}, make("input", {type: "range",
         min: 0, max: 100, step: 2,
-        value: s.volume, ariaLabel: "Volumen de la escena " + (i + 1),
+        value: s.volume, ariaLabel: "Volume of scene " + (i + 1),
         oninput: e => { s.volume = +e.target.value;
           text.textContent = s.volume; touched(); }}), " ", text),
-      make("td", {}, ...drawFilters(s, "de la escena " + (i + 1))),
-      make("td", {textContent: changes.join(", ") || "igual que el patch",
+      make("td", {}, ...drawFilters(s, "of scene " + (i + 1))),
+      make("td", {textContent: changes.join(", ") || "same as the patch",
                   className: "small"}),
       make("td", {className: "actions"}, here && patch.exists && s.used ? make("button",
-        {textContent: "Probar", onclick: () => run(async () => {
-          if (dirty) throw new Error("Guarda primero los cambios");
+        {textContent: "Test", onclick: () => run(async () => {
+          if (dirty) throw new Error("Store the changes first");
           info.state = await ask("/state");
           if (info.state.patch !== slot)
-            throw new Error("La pedalera ya está en otro patch");
+            throw new Error("The pedal is already on another patch");
           info.state = await ask("/scene", {scene: i + 1});
           drawScenes();
         })}) : "", " ", patch.exists && s.used ? copyFrom(i + 1) : ""));
@@ -570,13 +571,13 @@ $("keep").onclick = () => run(async () => {
   info.state = await ask("/state");
   await goToLoaded();
   draw();
-  say("Guardados los cambios de «" + name + "»");
+  say("Changes of «" + name + "» stored");
 });
 $("drop").onclick = () => run(async () => {
   info.state = await ask("/state");
   await goToLoaded();
   draw();
-  say("Cambios descartados");
+  say("Changes discarded");
 });
 $("volume").oninput = e => { patch.volume = +e.target.value;
   $("volumeText").textContent = patch.volume; touched(); };
@@ -590,15 +591,15 @@ $("save").onclick = () => run(async () => {
   await save();
   info.state = await ask("/state");
   draw();
-  say("Guardado en la pedalera");
+  say("Stored in the pedal");
 });
 $("remove").onclick = () =>
-  sure("¿Quitar todas las escenas de este patch? Los efectos del patch " +
-          "y los audios no se borran.") && run(async () => {
+  sure("Remove all the scenes of this patch? The effects of the patch " +
+          "and the audio files are not erased.") && run(async () => {
     patch = await ask("/save", {slot}, "null");
     clean();
     draw();
-    say("El patch ya no tiene escenas");
+    say("The patch has no scenes now");
   });
 function progress(what) {
   return setInterval(async () => {
@@ -607,19 +608,19 @@ function progress(what) {
   }, 400);
 }
 async function restore(file, scenes) {
-  say("Cargando la copia…");
-  const timer = progress("Cargando la copia");
+  say("Loading the copy…");
+  const timer = progress("Loading the copy");
   let r;
   try { r = await ask("/restore", {scenes: scenes ? 1 : 0}, file); }
   finally { clearInterval(timer); }
   await start();
-  const done = [(r.files.length || "Ningún") + (r.files.length === 1 ?
-    " audio cargado" : r.files.length ? " audios cargados" :
-    " audio que cargar")];
-  if (scenes) done.push("Patches que no estaban igual, restaurados: " +
-    (r.patches.join(", ") || "ninguno"), "Con escenas: " +
-    (r.scenes.join(", ") || "ninguno"), "Si el editor está abierto, ciérralo " +
-    "y ábrelo de nuevo");
+  const done = [(r.files.length || "No") + (r.files.length === 1 ?
+    " audio file loaded" : r.files.length ? " audio files loaded" :
+    " audio file to load")];
+  if (scenes) done.push("Patches that were not the same, restored: " +
+    (r.patches.join(", ") || "none"), "With scenes: " +
+    (r.scenes.join(", ") || "none"), "If the editor is open, close it " +
+    "and open it again");
   say(done.join(". "));
 }
 let scenesToo = false;
@@ -628,16 +629,16 @@ for (const [id, all] of [["missing", false], ["restore", true]])
 $("copy").onchange = () => {
   const file = $("copy").files[0], all = scenesToo;
   if (!file) return;
-  if (dirty) say("Guarda primero los cambios", true);
-  else if (!all || sure("¿Restaurar todos los patches y escenas de la copia? " +
-      "Reemplazan a los que hay ahora en la pedalera, y se pierde lo que no " +
-      "hayas guardado con SAVE. No la apagues ni la toques hasta que termine."))
+  if (dirty) say("Store the changes first", true);
+  else if (!all || sure("Restore all the patches and scenes of the copy? " +
+      "They replace those in the pedal now, and what you have not saved " +
+      "with SAVE is lost. Do not turn it off or touch it until it ends."))
     run(() => restore(file, all));
   $("copy").value = "";             // the same one can be chosen again
 };
 $("backup").onclick = () => run(async () => {
-  say("Cargando la copia…");
-  const timer = progress("Cargando la copia");
+  say("Loading the copy…");
+  const timer = progress("Loading the copy");
   let data;
   try {
     await notes;
@@ -649,31 +650,31 @@ $("backup").onclick = () => run(async () => {
   const day = new Date(), two = n => String(n).padStart(2, "0");
   const link = make("a", {href: URL.createObjectURL(data),
     download: "ampero-" + day.getFullYear() + "-" + two(day.getMonth() + 1) +
-      "-" + two(day.getDate()) + ".escenas"});
+      "-" + two(day.getDate()) + ".scenes"});
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   const lost = info.files.filter(f => f.lost).map(f => f.name);
-  say("Copia guardada en tus descargas" + (lost.length ?
-    ". Sin estos audios, que ya no están en la pedalera: " + lost.join(", ") :
+  say("Copy saved in your downloads" + (lost.length ?
+    ". Without these audio files, which are no longer in the pedal: " + lost.join(", ") :
     ""));
 });
 $("add").onclick = () => run(async () => {
   const files = [...$("file").files], notes = [];
-  if (!files.length) throw new Error("Elige antes un archivo de audio");
+  if (!files.length) throw new Error("Choose an audio file first");
   for (const f of files) {
-    say("Convirtiendo " + f.name + "…");
-    const timer = progress("Cargando " + f.name);
+    say("Converting " + f.name + "…");
+    const timer = progress("Loading " + f.name);
     try {
       const r = await ask("/add", {name: f.name.replace(/\.[^.]*$/, ""),
         mono: $("fileMono").checked ? 1 : 0, kbps: $("kbps").value}, f);
-      if (r.almost_mono) notes.push("«" + f.name + "» es casi mono: puedes " +
-        "ahorrar espacio almacenándolo en mono");
+      if (r.almost_mono) notes.push("«" + f.name + "» is almost mono: you can " +
+        "save space by storing it in mono");
     } finally { clearInterval(timer); }
     info = await ask("/overview");
     draw();
   }
   $("file").value = "";
-  say(["Cargado", ...notes].join(". "));
+  say(["Loaded", ...notes].join(". "));
 });
 // Follows what is done on the pedal and in the editor.
 async function follow() {
@@ -722,19 +723,19 @@ async function alive() {
   if (JSON.stringify(before) === JSON.stringify(now)) return;
   const box = $("trouble");
   box.hidden = !now;
-  document.title = now ? (now.frozen ? "⚠ NO RESPONDE" : "Desconectada") +
+  document.title = now ? (now.frozen ? "⚠ NOT REPLYING" : "Disconnected") +
     " - Ampero One" : title;
   if (now) {
     box.className = now.frozen ? "" : "off";
     box.textContent = now.frozen ?
-      "⚠ La pedalera ha dejado de responder. Puede que se haya congelado: " +
-      "si no reacciona, apágala y enciéndela. Última respuesta: " +
+      "⚠ The pedal has stopped replying. It may have frozen: " +
+      "if it does not react, turn it off and on. Last reply: " +
       now.since + "." :
-      "La pedalera está apagada o desconectada. Al encenderla, la página se " +
-      "conecta sola.";
+      "The pedal is off or disconnected. When it is turned on, the page " +
+      "connects by itself.";
   } else run(async () => {
     if (!info) await start();
-    say("La pedalera responde otra vez");
+    say("The pedal replies again");
   });
 }
 (async () => {
@@ -745,7 +746,7 @@ async function alive() {
   }
 })();
 addEventListener("beforeunload", e => { if (dirty) e.preventDefault(); });
-run(async () => { await start(); say("Listo"); });
+run(async () => { await start(); say("Ready"); });
 </script>
 </body>
 </html>

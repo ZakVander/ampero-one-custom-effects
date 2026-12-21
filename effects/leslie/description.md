@@ -57,4 +57,5 @@ never restarts the effect, so the rotors ramp from one speed to the other.
   0x15DB4). GetParaMaxVal already gives 100 for the nine and there are no
   links (checked by emulating the pedal's functions).
 - Editor (`editor_xml.py --leslie`): nine 52 px knobs, laid out like Dual
-  Eko, the help text and the thumbnail (`effects/thumbnails/Leslie.svg`).
+  Eko, the help text and the thumbnail (`effects/thumbnails/`, made with
+  Claude Design from `docs/thumbnail-leslie.md`).

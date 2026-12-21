@@ -2652,6 +2652,33 @@ class PedalMenu(unittest.TestCase):
         c = self.store.config(0)
         self.assertEqual((c.volume, c.balance), (90, -25))
 
+    def test_only_what_changes_is_painted_again(self):
+        """Version 35: a value that moves paints again only the row below,
+        its box in a scene and STORE (the first time); the screen is then
+        the same as painted whole."""
+        p = self.p
+
+        def whole():
+            before = p.pixels()
+            self.touch(self.value(self.focus_now))  # a full paint, same state
+            return before, p.pixels()
+        self.open_menu()
+        self.focus_now = 0
+        p.encoder(3)                            # STORE lights up too
+        a, b = whole()
+        self.assertEqual(a, b)
+        self.touch(self.tile(1))
+        self.touch(self.value(2))
+        self.focus_now = 2
+        x, y = self.value(2)
+        p.drag(y, x, x + 9, x + 30)             # the volume of scene 1
+        self.touch(self.RIGHT)
+        self.touch(self.value(1))
+        self.focus_now = 1
+        p.encoder(5)                            # its HPF
+        a, b = whole()
+        self.assertEqual(a, b)
+
     def test_a_short_touch_still_chooses_the_value(self):
         p = self.p
         self.open_menu()

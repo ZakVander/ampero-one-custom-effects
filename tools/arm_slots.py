@@ -22,6 +22,14 @@ install() changes, for all of them at once:
   the custom name.
 - Links (SyncTab): it checks that those of the new parameters are 0.
 
+An FX3 effect (Fx3Effect, the stereo block; the Leslie in place of Dirty
+Octa) changes its count byte (COUNTS FX3), its default value array, its
+names (the FX3 case of GetParaName, at 0x17718, jumps to a routine: the
+table is in the compressed DTCM) and its effect name (the FX3 case at
+0x15DB4 of the effect-name function, table 0x20007C10 in the DTCM). FX3
+has no switches here; every parameter keeps the maximum of 100 (checked by
+emulating GetParaMaxVal).
+
 Everything new (arrays, strings and routines) goes in the assertion
 messages of the algorithmParaNameConstData.c functions (file path and
 condition texts), which are only passed to the assertion handler
@@ -41,7 +49,21 @@ from sharc_encode import AsmError
 Effect = collections.namedtuple(
     "Effect", "name fx1 fx2 params defaults switches")
 
+Fx3Effect = collections.namedtuple("Fx3Effect", "name alg params defaults")
+
 FX1, FX2 = ap.FX1, ap.FX2
+FX3 = 6                         # block type of FX3 (sharc_disasm.TYPES)
+FX3_COUNTS = 0x803664E2         # parameters per FX3 algorithm (bytes)
+FX3_ALGORITHMS = 37
+# FX3 case of GetParaName: "ldr r0,=0x20007B7C; ldr.w r0,[r0,r1,lsl #2];
+# ldr.w r0,[r0,r2,lsl #2]; bx lr" and the literal.
+FX3_NAMES = (0x17718, bytes.fromhex("024850f8210050f8220070477c7b0020"))
+FX3_NAME_TABLE = 0x20007B7C
+# FX3 case of the effect name: "ldr r0,=0x20007C10; ldr.w r0,[r0,r1,lsl
+# #2]; bx lr" (algorithm < 37 already checked), literal at 0x15DC0.
+FX3_EFFECT = (0x15DB4, bytes.fromhex("024850f821007047"))
+FX3_EFFECT_TABLE = 0x20007C10
+FX3_SYNC = 0x20008688           # SyncTab pointers of FX3, in the DTCM
 PARAM_MAX = 15                  # the ARM has room for 15 per block
 
 # Assertion messages of algorithmParaNameConstData.c: path and condition
@@ -288,6 +310,37 @@ def effect_name_stub(at, block, names):
 
 # --- Installation -----------------------------------------------------------
 
+def fx3_names_stub(at, alg, array):
+    """FX3 case of GetParaName (r1 = algorithm, r2 = parameter): array[r2]
+    for alg; otherwise the DTCM table, as the original."""
+    t = Thumb(at)
+    t.cmp(R1, alg)
+    t.bcond(NE, "orig")
+    t.ldr_r0(array)
+    t.raw(bytes.fromhex("50f82200"))             # ldr.w r0,[r0,r2,lsl #2]
+    t.h(0x4770)
+    t.label("orig")
+    t.ldr_r0(FX3_NAME_TABLE)
+    t.raw(bytes.fromhex("50f8210050f82200"))
+    t.h(0x4770)
+    return t.assemble()
+
+
+def fx3_effect_stub(at, alg, name):
+    """FX3 case of the effect name (r1 = algorithm): name for alg;
+    otherwise the DTCM table. Returns with bx lr, like the original."""
+    t = Thumb(at)
+    t.cmp(R1, alg)
+    t.bcond(EQ, "mine")
+    t.ldr_r0(FX3_EFFECT_TABLE)
+    t.raw(bytes.fromhex("50f82100"))
+    t.h(0x4770)
+    t.label("mine")
+    t.ldr_r0(name)
+    t.h(0x4770)
+    return t.assemble()
+
+
 def _check_effects(fw, effects):
     for block, key in ((FX1, "fx1"), (FX2, "fx2")):
         algs = [getattr(e, key) for e in effects]
@@ -334,12 +387,35 @@ def sync_links(fw, block, alg, n):
     return fw[o:o + n]
 
 
-def install(fw, effects):
-    """New firmware with the effects (list of Effect) in their slots."""
+def _check_fx3(fw, e):
+    n = len(e.params)
+    if not 0 <= e.alg < FX3_ALGORITHMS:
+        raise AsmError(f"{e.name}: FX3 algorithm out of range")
+    if not 1 <= n <= PARAM_MAX or len(e.defaults) != n:
+        raise AsmError(f"{e.name}: 1 to {PARAM_MAX} parameters and as "
+                       "many values")
+    an.check_name_list(e.params)
+    ap._check_values(e.defaults)
+    if not e.name or len(e.name) > 15 or not e.name.isascii():
+        raise AsmError(f"invalid effect name: {e.name!r}")
+    for addr, original in (FX3_NAMES, FX3_EFFECT):
+        an._expect(fw, addr, original, f"the code at 0x{addr:X}")
+    base, data = _dtcm(fw, FX3_SYNC)
+    ptr = fwtool.u32(data, FX3_SYNC - base + 4 * e.alg)
+    o = an.file_offset(fw, ptr)
+    if any(fw[o:o + n]):
+        raise AsmError(f"{e.name}: FX3 slot {e.alg} has linked parameters")
+
+
+def install(fw, effects, fx3=None):
+    """New firmware with the effects (list of Effect) in their slots and,
+    if given, the Fx3Effect fx3 in FX3."""
     problems = patch.check_firmware(fw)
     if problems:
         raise AsmError("invalid input firmware: " + "; ".join(problems))
     _check_effects(fw, effects)
+    if fx3 is not None:
+        _check_fx3(fw, fx3)
     for addr, original in [MAXVAL[b] for b in (FX1, FX2)] + \
             [TEXT[b] for b in (FX1, FX2)] + \
             [TEXT_SWITCH[b] for b in (FX1, FX2)] + \
@@ -396,6 +472,10 @@ def install(fw, effects):
         writes.append((at, code))
         stub_at.append((hook, kind, at))
     name_at = {b: space.alloc(name_stub_size, 4) for b in (FX1, FX2)}
+    if fx3 is not None:
+        fx3_size = (len(fx3_names_stub(0, 0, 0)),
+                    len(fx3_effect_stub(0, 0, 0)))
+        fx3_at = [space.alloc(n, 4) for n in fx3_size]
     # Strings: parameter names (reusing FX1's) and effect
     # names.
     known = ap._known_strings(fw)
@@ -404,6 +484,11 @@ def install(fw, effects):
             if p not in known:
                 known[p] = put(p.encode() + b"\0")
     effect_str = {e.name: put(e.name.encode() + b"\0") for e in effects}
+    if fx3 is not None:
+        for p in fx3.params:
+            if p not in known:
+                known[p] = put(p.encode() + b"\0")
+        fx3_str = put(fx3.name.encode() + b"\0")
     for block in (FX1, FX2):
         algs = {getattr(e, "fx1" if block == FX1 else "fx2"):
                 effect_str[e.name] for e in effects}
@@ -422,6 +507,18 @@ def install(fw, effects):
             table = ap._u32(fw, ap.DEFAULTS + 4 * block)
             ap._put32(out, fw, table + 4 * alg, values)
             out[an.file_offset(fw, ap.COUNTS[block] + alg)] = n
+    if fx3 is not None:
+        n = len(fx3.params)
+        array = put(struct.pack(f"<{n}I", *(known[p] for p in fx3.params)),
+                    4)
+        writes.append((fx3_at[0], fx3_names_stub(fx3_at[0], fx3.alg,
+                                                 array)))
+        writes.append((fx3_at[1], fx3_effect_stub(fx3_at[1], fx3.alg,
+                                                  fx3_str)))
+        values = put(struct.pack(f"<{n}H", *fx3.defaults), 2)
+        table = ap._u32(fw, ap.DEFAULTS + 4 * FX3)
+        ap._put32(out, fw, table + 4 * fx3.alg, values)
+        out[an.file_offset(fw, FX3_COUNTS + fx3.alg)] = n
     # All the used space starts at zero (no leftovers of the messages).
     for s, e_ in regions:
         o = an.file_offset(fw, s)
@@ -444,5 +541,9 @@ def install(fw, effects):
         o = an.file_offset(fw, hook)
         out[o:o + 6] = ap._thumb_b_w(hook, name_at[block]) + \
             struct.pack("<H", 0xBF00)
+    if fx3 is not None:
+        for (hook, original), at in zip((FX3_NAMES, FX3_EFFECT), fx3_at):
+            o = an.file_offset(fw, hook)
+            out[o:o + 4] = ap._thumb_b_w(hook, at)
     out[patch.CHECKSUM_OFFSET] = patch.checksum(out)
     return bytes(out)

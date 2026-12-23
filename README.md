@@ -48,7 +48,7 @@ Clone slots, is left as shipped.
 | **Fuzz Factory** | Five-knob germanium fuzz with gating, compression and self-oscillation (hybrid model fitted to a SPICE simulation) | Basshammer 1 | `--fuzz` | `effects/fuzz-factory/description.md` |
 | **Tone Bender** | Circuit model of the three-knob Tone Bender MK III germanium fuzz | Basshammer 2 | `--tone-bender` | `effects/tone-bender-4x/model.md` |
 | **Leslie** | Rotary speaker in the stereo FX3 block (horn and drum, speed ramps for the expression pedal or scenes), made for a guitar that already has an amp: stopped, it sounds like the input | Dirty Octa (FX3) | `--leslie` | `effects/leslie/description.md` |
-| **Sustain+** | Guitar feedback and sustainer for single notes: it finds the note and keeps it sounding on the harmonic you choose. Checked in the simulator, not yet on the pedal | Fast Gate (FX1 only) | `--sustain-plus` | `effects/sustain-plus/description.md` |
+| **Sustain+** | Guitar feedback and sustainer for single notes: it finds the note and keeps it sounding on the harmonic you choose. On trial on the pedal | Fast Gate (FX1 only) | `--sustain-plus` | `effects/sustain-plus/description.md` |
 | Pedal (whammy) | The internal expression pedal reports changes of 4 counts instead of 16 and confirms them 4 times faster: Classic PS (the whammy-type effect) moves more smoothly and with less latency, without jitter when the pedal is still | — | default | `docs/arm-analysis.md`, `docs/pedal-confirm-counter.md` |
 | Scene mode | Up to 16 scenes per patch, each with its own effect settings and an audio file that plays along, changed with the CTRL footswitch and without a computer ([more](#scene-mode-with-audio)) | — | `--scenes` | `docs/scenes.md` |
 

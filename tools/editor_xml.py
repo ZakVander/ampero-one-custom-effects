@@ -244,7 +244,6 @@ class Target:
         self.new_params, self.knobs = new_params, knobs
         self.defaults = defaults or {}
         self.knob_size = 83
-        self.thumbnail = new_name
 
 
 def _target(slot, replaces, name, description, params, defaults,
@@ -273,7 +272,6 @@ SUSTAIN_PLUS = _target(None, SP_REPLACES, SP_EFFECT, DESCRIPTION_SP,
                        SP_PARAMS, SP_DEFAULTS, SP_POSITIONS, kinds=SP_KINDS,
                        slots=(("FX1", str(SP_SLOT)),))
 SUSTAIN_PLUS.knob_size = LS_KNOB_SIZE
-SUSTAIN_PLUS.thumbnail = "Wave Shaper"      # until it has its own
 
 # Opening tag; the quoted values may contain ">".
 _TAG = re.compile(r'<(Algorithm|Catalog)\b((?:[^>"]|"[^"]*")*)>')
@@ -448,7 +446,7 @@ def build(originals, out, wave_shaper=True, fuzz=False, bazz=False,
     _write(out, ALGORITHMS, algorithms)
     _write(out, DESCRIPTIONS, descriptions)
     for target in targets:
-        src = thumbnail(target.thumbnail)
+        src = thumbnail(target.new_name)
         if src is None:
             raise EditorError(f"missing thumbnail for {target.new_name}")
         for module, _ in target.slots:

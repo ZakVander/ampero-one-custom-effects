@@ -87,5 +87,4 @@ values and effect name; see `effects/leslie/description.md`.
 Sustain+ (`--sustain-plus`) replaces Fast Gate in FX1 (algorithm 10) and
 leaves the one in FX2 (32) as it is: `arm_slots.Effect` with `fx2=None`. Its
 second parameter keeps the maximum (1) and the texts (I, II) of Fast Gate's
-Mode, which need no routine. Its thumbnail in the editor is, for now, the Wave
-Shaper's. See `effects/sustain-plus/description.md`.
+Mode, which need no routine. See `effects/sustain-plus/description.md`.

@@ -123,6 +123,13 @@ imitated, none of them copied.
 > on the left edge and "IN" on the right. It must be easy to read at 140 px
 > wide. Original graphics only, with no real brands.
 
+## Result
+
+Made with Claude Design from this brief (2026-12-23): crimson above and black
+below, the switch in the center, a glowing "+", and the string that grows from
+left to right. Instead of the subtitle it names the two modes, "I. Feedback"
+and "II. Sustain". In `effects/thumbnails/140px` and `280px`.
+
 ## Checklist
 
 - [ ] Two PNG files with a transparent background, 280 x 498 and 140 x 249 px,

@@ -56,6 +56,7 @@ PARTIALS = [440 * 2 ** ((m - 69) / 12) for m in range(39, 80)]
 SHAPES = ((1, 0, 0, 0, 0, 0), (1, .6, .3, .2, 0, 0), (0, 1, 0, .25, 0, 0),
           (0, 0, 1, 0, 0, .2), (0, 0, .5, 1, .7, .4))
 LIFT = 213.7                            # Hz: mode I takes notes above this
+MOST = 0.7                              # RMS of the effect: a full scale sine
 
 
 def dot(a, b):
@@ -375,9 +376,12 @@ class SustainPlus:
                 target, down = 0.1 * target, 0.11       # 12 ms
             else:
                 down = 0.047
+            target = min(target, MOST)
             v.env += (0.135 if target > v.env else down) * (target - v.env)
         else:
             v.env *= self.fade
+            if v.env < 1e-6:                # silence, not a tail of numbers
+                v.env = 0.0                 # ever smaller for what follows
 
         # Drift of pitch and level, a slow random walk.
         for i in (0, 1):
@@ -440,6 +444,11 @@ class SustainPlus:
         voice.dc = [dc_x, dc_y]
 
     def block(self, x, p):
+        if not math.isfinite(dot(x, x)):    # from a broken effect before it
+            events = self.events
+            self.__init__()
+            self.events = events
+            return [0.0] * len(x)
         swell = self._control(x, p)
         (s1, s2), (s3, s4) = self.lp
         (b0, b1, b2, a1, a2), (c0, c1, c2, d1, d2) = ANTIALIAS
@@ -698,7 +707,8 @@ def constants():
         "GROW_I": dt / 0.1, "LOG40": math.log2(40), "BEND": 6 / 1200,
         "SWELL": 2 * lg / 20, "TURN": 2 * math.pi / FS,
         "PULL": 0.25 * 2 * math.pi / FS, "RATE": FS / DEC, "LIFT": LIFT,
-        "CLEAR": CLEAR, "WIN_C": math.cos(2 * math.pi / LONG),
+        "CLEAR": CLEAR, "MOST": MOST,
+        "WIN_C": math.cos(2 * math.pi / LONG),
         "WIN_S": math.sin(2 * math.pi / LONG), "SQRT2": 2 ** 0.5}
     return out
 

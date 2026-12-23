@@ -245,10 +245,17 @@ next_chunk:                            ; up to BLOCK pairs
         DM(s_n) = R8
         I0 = DM(s_buf)
         I1 = xbuf
+        R9 = 0
         LCNTR = R8, DO copy_in UNTIL LCE
         R0 = DM(I0,2)
+        F1 = F0 * F0
+        F9 = F9 + F1
 copy_in:
         DM(I1,M6) = R0
+; A sample that is not a number would stay for ever in the state, here and in
+; every effect that follows: such a block is silence, and all starts again.
+        CALL finite
+        IF EQ JUMP broken_input
         CALL control
         CALL hear
         I2 = DM(s_voice)
@@ -262,12 +269,47 @@ copy_in:
 copy_out:
         I0 = DM(s_buf)
         R8 = DM(s_n)
+        R9 = 0
         LCNTR = R8, DO copy_end UNTIL LCE
         R0 = DM(I0,M6)
+        F1 = F0 * F0
+        F9 = F9 + F1
 copy_end:
         DM(I0,M6) = R0
-        DM(s_buf) = I0
+        CALL finite
+        IF EQ JUMP broken_output
+chunk_done:
+        R0 = DM(s_buf)
+        R8 = DM(s_n)
+        R0 = R0 + R8
+        R0 = R0 + R8
+        DM(s_buf) = R0
         JUMP next_chunk
+broken_input:
+        I0 = xbuf
+        R8 = DM(s_n)
+        R0 = 0
+        LCNTR = R8, DO br_zero UNTIL LCE
+br_zero:
+        DM(I0,M6) = R0
+broken_output:                         ; the guitar alone
+        CALL reset_state
+        I0 = DM(s_buf)
+        I1 = xbuf
+        R8 = DM(s_n)
+        LCNTR = R8, DO br_copy UNTIL LCE
+        R0 = DM(I1,M6)
+        DM(I0,M6) = R0
+br_copy:
+        DM(I0,M6) = R0
+        JUMP chunk_done
+
+; finite: condition EQ if F9 is infinite or not a number. Clobbers R0, R1.
+finite:
+        R1 = 0x7F800000
+        R0 = R9 AND R1
+        R0 = R0 - R1
+        RTS
 
 done:
         R3 = DM(sv_r3)
@@ -1395,6 +1437,9 @@ en_clear:
         R0 = DM(V_ENV,I1)
         R1 = DM(s_fade)
         F0 = F0 * F1
+        R1 = 0.000001                  ; silence, not a tail of numbers ever
+        COMP(F0, F1)                   ; smaller for the effects that follow
+        IF LT F0 = F0 - F0
         DM(V_ENV,I1) = R0
         JUMP drift
 en_on:
@@ -1465,6 +1510,8 @@ en_target:
         F7 = F7 * F1
         R5 = 0.11
 en_move:
+        R1 = K_MOST
+        F7 = MIN(F7, F1)
         R0 = DM(V_ENV,I1)
         R1 = 0.135
         COMP(F7, F0)

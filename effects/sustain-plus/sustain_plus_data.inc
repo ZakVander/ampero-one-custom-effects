@@ -46,6 +46,7 @@
         .equ K_RATE, 0x462C4400    ; 11025
         .equ K_LIFT, 0x4355B333    ; 213.7
         .equ K_CLEAR, 0x3F5C28F6    ; 0.86
+        .equ K_MOST, 0x3F333333    ; 0.7
         .equ K_WIN_C, 0x3F7FFEC4    ; 0.999981175
         .equ K_WIN_S, 0x3BC90F88    ; 0.00613588465
         .equ K_SQRT2, 0x3FB504F3    ; 1.41421356

@@ -140,6 +140,45 @@ class SustainPlus(unittest.TestCase):
         out = mod.pairs([0.0] * 64, p)      # on again: at rest
         self.assertEqual(max(map(abs, out)), 0.0)
 
+    def test_a_broken_sample_does_not_stay(self):
+        """Infinite or not a number, from another effect: silence in that
+        block, a finite output after it, and the notes come back."""
+        p = sm.knobs(mode=1, amount=100, attack=0)
+        for bad in (math.inf, -math.inf, math.nan):
+            mod, ref = Module(p), sm.SustainPlus()
+            for i in range(0, 64 * 500, 64):
+                x = self.x[i:i + 64]
+                if i == 64 * 200:
+                    x = x[:9] + [bad] + x[10:]
+                    self.assertEqual(mod.block(x, p), [0.0] * 64)
+                    self.assertEqual(ref.block(x, p), [0.0] * 64)
+                    continue
+                got, want = mod.block(x, p), ref.block(x, p)
+                self.assertLess(max(abs(a - b) for a, b in zip(got, want)),
+                                0.01)
+            self.assertEqual(mod.number("s_on", False), 1)
+
+    def test_the_tail_ends_in_silence(self):
+        """After a note, with nothing at the input: exact zeros soon."""
+        for mode in (0, 1):
+            p = sm.knobs(mode=mode, amount=100, attack=0, release=20)
+            mod = Module(p)
+            for i in range(0, 64 * 500, 64):
+                mod.block(self.x[i:i + 64], p)
+            for _ in range(2 * 689):            # 2 s
+                out = mod.block([0.0] * 64, p)
+            self.assertEqual(set(out), {0.0})
+
+    def test_the_effect_is_never_too_loud(self):
+        x = [math.tanh(25 * v) * 3 for v in self.x]
+        p = sm.knobs(mode=0, amount=100, attack=0, growl=100)
+        mod, most = Module(p), 0
+        for i in range(0, len(x) - 63, 64):
+            out = mod.block(x[i:i + 64], p)
+            most = max(most, max(abs(a - b) for a, b in zip(
+                out, x[i:i + 64])))
+        self.assertLess(most, 2.0)
+
     def test_any_block_length(self):
         mod, p = Module(), sm.DEFAULTS
         for n in (1, 3, 7, 32, 64, 65, 200):

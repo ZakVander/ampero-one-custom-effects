@@ -167,6 +167,7 @@ class Howler:
         self.grown = 0.0
         self.old_fade, self.clearing = 0.0, False
         self.fade = 0.0                     # factor per block when it ends
+        self.duck, self.peak = False, 0.0
         self.muted = False                  # stopped, and no attack since
         self.other = (0.0, 0)               # another note, times seen
         self.since = 999                    # blocks since the last attack
@@ -204,9 +205,10 @@ class Howler:
             self.voice, self.old = self.old, self.voice
         self.clearing = True                # what is left of the weaker one
         self.old.pull = 0.0
-        self.old_fade = math.exp(-N / FS / (0.05 if mode else 0.12))
+        self.old_fade = math.exp(-N / FS / (0.02 if mode else 0.03))
         self.on, self.f0, self.ref, self.age = True, f, level, 0
         self.grown, self.fade, self.other = 0.0, 0.0, (0.0, 0)
+        self.duck, self.peak = False, level
         self.lift = 1
         if not mode:
             while f * self.lift < LIFT:
@@ -224,10 +226,16 @@ class Howler:
             c = 0.5 if self.age < 40 else 0.6 * track
             self.f0 += c * (f - self.f0)
             self.other = (0.0, 0)
+            if self.since >= 28:            # the same note, picked again
+                self.duck = False
             return
         if not self.on and self.f0 and self.since < 28 and \
                 abs(cents(f, self.f0)) < 60:
             return              # the samples may still be of the last note
+        if self.on and self.since > 60 and level < 0.1 * self.peak:
+            # The string is dying and its fundamental may go first: with no
+            # attack, that is not another note.
+            return
         seen, n = self.other
         n = n + 1 if seen and abs(cents(f, seen)) < 60 else 1
         self.other = (f, n)
@@ -237,8 +245,8 @@ class Howler:
             whole = abs(cents(ratio, round(ratio))) < 60
             # An octave with no attack is almost always an error.
             attack = self.since < 60
-            need = 3 if attack else 14 if whole else 8
-            if self.clear < 0.93:           # several strings
+            need = 3 if attack else 14 if whole else 5
+            if self.clear < 0.93 and not attack:    # several strings
                 need *= 2
         if n >= need:
             self._start(f, level, mode)
@@ -261,6 +269,8 @@ class Howler:
         if level > 2.0 * min(self.levels[-28:]) and level > start and \
                 self.since > 40:
             self.since = self.unclear = 0
+            # Perhaps another note: this one makes room before it is known.
+            self.duck = self.on and self.age > 40
             self.muted = False
 
         if self.count % HOP == 0:           # on the pedal, in four parts
@@ -290,6 +300,7 @@ class Howler:
         if self.on:
             if self.age < 50 or level > self.ref:
                 self.ref = level
+                self.peak = max(self.peak, level)
             elif mode and amount < 0.97:    # the note still fades, slower
                 self.ref *= 10 ** (-3 * N / FS / (1.5 * 25 ** amount))
             if not hold:
@@ -328,7 +339,11 @@ class Howler:
                 target = self.ref * 1.4 * amount
             # Never at once: 10 ms up and 30 ms down.
             target *= shape * 2 ** 0.5
-            v.env += (0.135 if target > v.env else 0.047) * (target - v.env)
+            if self.duck and self.since < 100:
+                target, down = 0.1 * target, 0.11       # 12 ms
+            else:
+                down = 0.047
+            v.env += (0.135 if target > v.env else down) * (target - v.env)
         else:
             v.env *= self.fade
 

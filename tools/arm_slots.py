@@ -46,6 +46,7 @@ import fwtool
 import sharc_patch as patch
 from sharc_encode import AsmError
 
+# fx2 = None: only in FX1 (FX2 keeps its own effect).
 Effect = collections.namedtuple(
     "Effect", "name fx1 fx2 params defaults switches")
 
@@ -341,9 +342,14 @@ def fx3_effect_stub(at, alg, name):
     return t.assemble()
 
 
+def slots(e):
+    """[(block, algorithm)] of an Effect."""
+    return [(FX1, e.fx1)] + ([] if e.fx2 is None else [(FX2, e.fx2)])
+
+
 def _check_effects(fw, effects):
-    for block, key in ((FX1, "fx1"), (FX2, "fx2")):
-        algs = [getattr(e, key) for e in effects]
+    for block in (FX1, FX2):
+        algs = [a for e in effects for b, a in slots(e) if b == block]
         if len(set(algs)) != len(algs):
             raise AsmError("two effects use the same slot")
         for alg in algs:
@@ -429,7 +435,7 @@ def install(fw, effects, fx3=None):
         if an._u32(fw, lit) != table:
             raise AsmError("the effect name table is not the expected one")
     for e in effects:
-        for block, alg in ((FX1, e.fx1), (FX2, e.fx2)):
+        for block, alg in slots(e):
             if any(sync_links(fw, block, alg, len(e.params))):
                 raise AsmError(f"{e.name}: slot {alg} of block {block}"
                                " has linked parameters")
@@ -447,9 +453,9 @@ def install(fw, effects, fx3=None):
     switches = {FX1: {}, FX2: {}}
     for e in effects:
         if e.switches:
-            switches[FX1][e.fx1] = tuple(e.switches)
-            switches[FX2][e.fx2] = tuple(e.switches)
-    pairs = [(e.fx2, e.fx1) for e in effects]
+            for block, alg in slots(e):
+                switches[block][alg] = tuple(e.switches)
+    pairs = [(e.fx2, e.fx1) for e in effects if e.fx2 is not None]
     # The beq of the FX2 case reaches from -256 to +254 bytes.
     stubs = [(lambda at: fx2_names_stub(at, pairs), an.FX2_BRANCH, "beq",
               (an.FX2_BRANCH + 4 - 256, an.FX2_BRANCH + 4 + 254))]
@@ -460,8 +466,9 @@ def install(fw, effects, fx3=None):
             stubs.append((lambda at, b=block: text_stub(at, b, switches[b]),
                           TEXT[block][0], "b.w", None))
     # The effect names are known later: the space is reserved.
-    name_stub_size = len(effect_name_stub(
-        0, FX1, {e.fx1: k + 1 for k, e in enumerate(effects)}))
+    name_size = {b: len(effect_name_stub(0, b, {
+        a: k + 1 for k, e in enumerate(effects) for q, a in slots(e)
+        if q == b})) for b in (FX1, FX2)}
     stub_at = []
     for make, hook, kind, near in stubs:
         size = len(make(hook & ~3))
@@ -471,7 +478,7 @@ def install(fw, effects, fx3=None):
             raise AsmError(f"the routine at 0x{hook:X} changed size")
         writes.append((at, code))
         stub_at.append((hook, kind, at))
-    name_at = {b: space.alloc(name_stub_size, 4) for b in (FX1, FX2)}
+    name_at = {b: space.alloc(name_size[b], 4) for b in (FX1, FX2)}
     if fx3 is not None:
         fx3_size = (len(fx3_names_stub(0, 0, 0)),
                     len(fx3_effect_stub(0, 0, 0)))
@@ -490,10 +497,10 @@ def install(fw, effects, fx3=None):
                 known[p] = put(p.encode() + b"\0")
         fx3_str = put(fx3.name.encode() + b"\0")
     for block in (FX1, FX2):
-        algs = {getattr(e, "fx1" if block == FX1 else "fx2"):
-                effect_str[e.name] for e in effects}
+        algs = {alg: effect_str[e.name] for e in effects
+                for b, alg in slots(e) if b == block}
         stub = effect_name_stub(name_at[block], block, algs)
-        if len(stub) != name_stub_size:
+        if len(stub) != name_size[block]:
             raise AsmError("the effect name routine changed size")
         writes.append((name_at[block], stub))
     # Name arrays (FX1) and default value arrays (FX1 and FX2).
@@ -503,7 +510,7 @@ def install(fw, effects, fx3=None):
         array = put(struct.pack(f"<{n}I", *(known[p] for p in e.params)), 4)
         ap._put32(out, fw, an.FX1_INDEX + 4 * e.fx1, array)
         values = put(struct.pack(f"<{n}H", *e.defaults), 2)
-        for block, alg in ((FX1, e.fx1), (FX2, e.fx2)):
+        for block, alg in slots(e):
             table = ap._u32(fw, ap.DEFAULTS + 4 * block)
             ap._put32(out, fw, table + 4 * alg, values)
             out[an.file_offset(fw, ap.COUNTS[block] + alg)] = n

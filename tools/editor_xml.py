@@ -22,7 +22,8 @@ folder.
 Each custom effect replaces, in FX1 and FX2, the same effect as in the
 firmware (build_firmware.py): Asym Gate for Custom Gate, Wave Shaper for
 Behemoth M, Bazz Fuss for Smart Gate, Fuzz Factory for Basshammer 1 and
-Tone Bender for Basshammer 2. The name, the knobs and switches (with their
+Tone Bender for Basshammer 2; Sustain+ replaces Fast Gate only in FX1, and
+the Leslie, Dirty Octa in FX3. The name, the knobs and switches (with their
 default values), the help and the image are replaced (custom thumbnails
 from effects/thumbnails/). Screamood and the Sound Clones stay as they
 come from the factory.
@@ -46,7 +47,8 @@ from build_firmware import (BZ_DEFAULTS, BZ_EFFECT, BZ_PARAMS, BZ_REPLACES,
                             FF_REPLACES, FF_SLOT, GATE_DEFAULTS, GATE_EFFECT,
                             GATE_PARAMS, GATE_REPLACES, GATE_SLOT,
                             LS_DEFAULTS, LS_EFFECT, LS_PARAMS, LS_REPLACES,
-                            LS_SLOT,
+                            LS_SLOT, SP_DEFAULTS, SP_EFFECT, SP_PARAMS,
+                            SP_REPLACES, SP_SLOT,
                             TB_DEFAULTS, TB_EFFECT, TB_PARAMS, TB_REPLACES,
                             TB_SLOT, WS_EFFECT, WS_PARAMS, WS_REPLACES,
                             WS_SLOT)
@@ -68,6 +70,7 @@ OLD_CONTROLS = {
     FF_REPLACES: ("Gain", "Master", "Bass", "Middle", "Mid Freq", "Treble"),
     TB_REPLACES: ("Gain", "Master", "Bass", "Middle", "Mid Freq", "Treble"),
     LS_REPLACES: ("Oct 1", "Oct 2", "Dry"),         # the FX3 one
+    SP_REPLACES: ("Threshold", "Mode"),             # only the FX1 one
 }
 # Like Screamood: 3 knobs on top and 2 switches below.
 GATE_POSITIONS = ((83, 70), (228, 70), (373, 70), (156, 188), (302, 188))
@@ -90,6 +93,14 @@ TB_POSITIONS = ((83, 133), (228, 133), (373, 133))  # like Green Drive
 LS_POSITIONS = ((52, 70), (139, 70), (226, 70), (313, 70), (400, 70),
                 (95, 188), (182, 188), (269, 188), (356, 188))
 LS_KNOB_SIZE = 52
+# Sustain+: Mode (the I/II menu of Fast Gate, drawn as a tall switch) in the
+# middle, with four small knobs on each side. The switch is drawn towards the
+# left of its box and has its name below: hence (235, 121), not (226, 129).
+SP_POSITIONS = ((52, 70), (235, 121), (139, 70), (313, 70), (400, 70),
+                (52, 188), (139, 188), (313, 188), (400, 188))
+SP_KINDS = ("knob", "menu") + ("knob",) * 7
+MENU = ("I", "II")
+MENU_SIZE = (80, 90)                # Fast Gate's is 100 x 90
 # Custom thumbnails (140 px, like the factory ones), by effect name.
 THUMBNAILS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
                           "effects", "thumbnails", "140px")
@@ -194,6 +205,30 @@ DESCRIPTION_LS = (
     "Tone: Darker (left) or brighter (right) horn")
 
 
+DESCRIPTION_SP = (
+    "Sustain+ is custom guitar feedback and an endless sustainer (it "
+    "replaces Fast Gate in FX1). It finds the note you play and keeps it "
+    "sounding on the harmonic you choose. For single notes; with chords it "
+    "follows the strongest string. Put it before any distortion or amp."
+    "\r\n\r\n"
+    "Controls:\r\n\r\n"
+    "Amount: Level of the feedback (mode I) or how much of the note is held "
+    "(mode II)\r\n"
+    "Mode: I = feedback that grows, like in front of an amp; II = sustain, "
+    "right away, like a magnetic sustainer\r\n"
+    "Harmonic: The same note (left), its octave (middle), the fifth above it "
+    "(75) and higher harmonics (right). In mode I low notes answer one or two "
+    "octaves up\r\n"
+    "Attack: How long it takes to come in\r\n"
+    "Release: How long it lasts after the string dies out; stopping the "
+    "string with the hand cuts it. All the way up in mode II it holds until "
+    "the next note, or until you turn the effect off\r\n"
+    "Growl: Clean (left) to rough (right)\r\n"
+    "Wander: Slow changes of pitch and level\r\n"
+    "Sens: How softly you can play and still start it\r\n"
+    "Track: How closely it follows bends and vibrato")
+
+
 class Target:
     """An editor effect to change: blocks, old and new names."""
 
@@ -233,6 +268,10 @@ TONE_BENDER = _target(TB_SLOT, TB_REPLACES, TB_EFFECT, DESCRIPTION_TB,
 LESLIE = _target(None, LS_REPLACES, LS_EFFECT, DESCRIPTION_LS, LS_PARAMS,
                  LS_DEFAULTS, LS_POSITIONS, slots=(("FX3", str(LS_SLOT)),))
 LESLIE.knob_size = LS_KNOB_SIZE
+SUSTAIN_PLUS = _target(None, SP_REPLACES, SP_EFFECT, DESCRIPTION_SP,
+                       SP_PARAMS, SP_DEFAULTS, SP_POSITIONS, kinds=SP_KINDS,
+                       slots=(("FX1", str(SP_SLOT)),))
+SUSTAIN_PLUS.knob_size = LS_KNOB_SIZE
 
 # Opening tag; the quoted values may contain ">".
 _TAG = re.compile(r'<(Algorithm|Catalog)\b((?:[^>"]|"[^"]*")*)>')
@@ -344,6 +383,14 @@ def _knob_lines(rest, knobs, module="FX1", size=83):
                          'On="Switch/switch_on.png" '
                          'Off="Switch/switch_off.png"  />')
             continue
+        if kind == ["menu"]:        # like Fast Gate's Mode
+            w, h = MENU_SIZE
+            lines.append(f'{indent}<Combox  DefaultValue="{default}"  '
+                         f'ID="{k + 1}" CenterX="{x}" CenterY="{y}" '
+                         f'SizeW="{w}" SizeH= "{h}" Name     ="{name}">')
+            lines += [f'{indent}    <Menu Name      = "{m}"/>' for m in MENU]
+            lines.append(f'{indent}</Combox>')
+            continue
         lines.append(f'{indent}<Knob Name     ="{name}" DefaultValue='
                      f'"{default}"  ID="{k + 1}" CenterX="{x}" CenterY="{y}" '
                      f'SizeW="{size}" SizeH= "{size}" DisplayMax="{hi:.1f}" '
@@ -382,14 +429,15 @@ def _write(out, rel, text):
 
 
 def build(originals, out, wave_shaper=True, fuzz=False, bazz=False,
-          tone_bender=False, gate=True, leslie=False):
+          tone_bender=False, gate=True, leslie=False, sustain_plus=False):
     """Writes the changed files to `out` (File/ and Image/); originals:
     {ALGORITHMS: text, DESCRIPTIONS: text} (editor_installer). Returns the
     written paths, relative to `out`."""
     targets = tuple(t for t, on in ((GATE, gate), (WAVE_SHAPER, wave_shaper),
                                     (BAZZ, bazz), (FUZZ, fuzz),
                                     (TONE_BENDER, tone_bender),
-                                    (LESLIE, leslie)) if on)
+                                    (LESLIE, leslie),
+                                    (SUSTAIN_PLUS, sustain_plus)) if on)
     algorithms, descriptions = originals[ALGORITHMS], originals[DESCRIPTIONS]
     for target in targets:
         algorithms = patch_algorithms(algorithms, target)
@@ -437,11 +485,14 @@ def main():
                     help="also the Tone Bender")
     ap.add_argument("--leslie", action="store_true",
                     help="also the Leslie (FX3)")
+    ap.add_argument("--sustain-plus", action="store_true",
+                    help="also Sustain+ (FX1)")
     a = ap.parse_args()
     try:
         originals = read_originals(a.editor)
         written = build(originals, a.output, not a.no_wave_shaper, a.fuzz,
-                        a.bazz, a.tone_bender, not a.no_gate, a.leslie)
+                        a.bazz, a.tone_bender, not a.no_gate, a.leslie,
+                        a.sustain_plus)
     except (EditorError, InstallerError, OSError) as e:
         sys.exit(f"error: {e}")
     for rel in written:

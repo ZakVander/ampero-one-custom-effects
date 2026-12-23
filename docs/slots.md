@@ -81,3 +81,10 @@ stereo block. FX3 has no Sound Clones: its module goes in the space freed
 in FX2's (`sharc_patch.relocate`, `hosts`). On the ARM side,
 `arm_slots.install(fw, effects, fx3)` changes its count, names, default
 values and effect name; see `effects/leslie/description.md`.
+
+## Only in FX1: Sustain+
+
+Sustain+ (`--sustain-plus`) replaces Fast Gate in FX1 (algorithm 10) and
+leaves the one in FX2 (32) as it is: `arm_slots.Effect` with `fx2=None`. Its
+second parameter keeps the maximum (1) and the texts (I, II) of Fast Gate's
+Mode, which need no routine. See `effects/sustain-plus/description.md`.

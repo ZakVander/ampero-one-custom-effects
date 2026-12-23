@@ -212,6 +212,7 @@ class Machine:
             (r"(R\d+) - (R\d+)", lambda a, b: (g(a) - g(b), "alu")),
             (r"(R\d+) AND (R\d+)", lambda a, b: (g(a) & g(b), "alu")),
             (r"(R\d+) OR (R\d+)", lambda a, b: (g(a) | g(b), "alu")),
+            (r"(R\d+) XOR (R\d+)", lambda a, b: (g(a) ^ g(b), "alu")),
             (r"FIX (F\d+)", lambda a: (self._fix(g(a)), "alu")),
             (r"TRUNC (F\d+)", lambda a: (self._trunc(g(a)), "alu")),
             (r"LSHIFT (R\d+) BY (-?\d+)",

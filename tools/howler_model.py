@@ -1,0 +1,636 @@
+#!/usr/bin/env python3
+"""Reference model of the Howler: guitar feedback and sustainer (FX1).
+
+It finds the note that is played and keeps up to six oscillators on its
+harmonics, locked in phase to the guitar, before the amplifier:
+
+- Mode I, Feedback: they grow slowly over the guitar, as in front of an
+  amplifier. Low notes answer an octave or two higher.
+- Mode II, Sustain: they come in at once and make up for what the string
+  loses, so that the level stays.
+
+Sources: the general loop (amplifier, string that lets some harmonics through,
+pitch detection in the input) is that of patent US 7572972 (Softube, expired).
+The pitch detection is the normalized square difference of McLeod and Wyvill
+(2005). No code of other effects is used.
+
+Blocks of N samples, as on the pedal. Knobs from 0 to 255, Mode 0 or 1.
+
+Usage:
+  howler_model.py check               measures it with a synthetic guitar
+  howler_model.py demo FOLDER         WAV files to listen to
+  howler_model.py run IN.wav OUT.wav [Knob=VALUE...]   0-100, as on the pedal
+"""
+
+import array
+import math
+import multiprocessing
+import operator
+import os
+import random
+import sys
+import wave
+
+FS = 44100.0
+JOBS = int(os.environ.get("JOBS", os.cpu_count() or 1))
+N = 64
+PARAMS = ("Amount", "Mode", "Harmonic", "Attack", "Release", "Growl",
+          "Wander", "Sens", "Track")
+DEFAULTS = (180, 0, 64, 90, 60, 64, 50, 128, 180)
+HARMONICS = 6
+
+# --- Pitch detection
+DEC = 4                                 # it works at 11025 Hz
+WINDOW, LAG_MIN, LAG_MAX = 256, 8, 162  # 68 Hz to 1378 Hz
+HOP = 4                                 # blocks: 5.8 ms
+CLEAR = 0.86                            # clarity of a single note
+
+# Chords have no clear pitch: after UNCLEAR blocks, the strongest partial.
+UNCLEAR, LONG = 90, 1024                # 131 ms; samples at 11025 Hz: 93 ms
+PARTIALS = [440 * 2 ** ((m - 69) / 12) for m in range(39, 80)]
+
+# Weight of each harmonic at five positions of the knob.
+SHAPES = ((1, 0, 0, 0, 0, 0), (1, .6, .3, .2, 0, 0), (0, 1, 0, .25, 0, 0),
+          (0, 0, 1, 0, 0, .2), (0, 0, .5, 1, .7, .4))
+LIFT = 220.0                            # Hz: mode I takes notes above this
+
+
+def dot(a, b):
+    return sum(map(operator.mul, a, b))
+
+
+dot = getattr(math, "sumprod", dot)     # faster, from Python 3.12
+
+
+def lowpass(f, q):
+    """Biquad (b0, b1, b2, a1, a2)."""
+    w = 2 * math.pi * f / FS
+    al, c = math.sin(w) / (2 * q), math.cos(w)
+    a0 = 1 + al
+    return ((1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0,
+            -2 * c / a0, (1 - al) / a0)
+
+
+ANTIALIAS = (lowpass(2000, 0.541), lowpass(2000, 1.307))
+
+
+def db(v):
+    return 20 * math.log10(max(v, 1e-9))
+
+
+def cents(a, b):
+    return 1200 * math.log2(a / b)
+
+
+def pitch(h):
+    """(Hz, clarity) of the last WINDOW + LAG_MAX samples at FS / DEC."""
+    x = h[-(WINDOW + LAG_MAX + 1):]
+    a = x[:WINDOW]
+    e0 = dot(a, a)
+    if e0 < 1e-9:
+        return 0.0, 0.0
+    e, n = e0, []
+    for lag in range(LAG_MAX + 1):
+        r = dot(a, x[lag:lag + WINDOW])
+        n.append(2 * r / (e0 + e))
+        e += x[lag + WINDOW] ** 2 - x[lag] ** 2
+    peaks, lag = [], 1
+    while lag < LAG_MAX and n[lag] > 0:     # the peak at zero
+        lag += 1
+    for lag in range(max(lag, LAG_MIN), LAG_MAX):
+        if n[lag] > 0 and n[lag - 1] < n[lag] >= n[lag + 1]:
+            peaks.append(lag)
+    if not peaks:
+        return 0.0, 0.0
+
+    def top(lag):
+        l, m, r = n[lag - 1:lag + 2]
+        d = l - 2 * m + r
+        s = 0.5 * (l - r) / d if d else 0.0
+        return lag + s, m - 0.25 * (l - r) * s
+
+    tops = [top(p) for p in peaks]
+    best = max(v for _, v in tops)
+    at, clear = next(t for t in tops if t[1] >= 0.92 * best)
+    # High notes: a later period gives the same with less error.
+    period = at
+    for t, v in tops:
+        k = round(t / period)
+        if k > 1 and abs(t / period - k) < 0.12 and v > 0.85 * best:
+            period = t / k
+    return FS / DEC / period, clear
+
+
+def strongest(h):
+    """Hz of the strongest partial between 80 and 780 Hz (a DFT at each
+    semitone, with a Hann window). On the pedal, a few per block."""
+    n = len(h)
+    x = [v * (0.5 - 0.5 * math.cos(2 * math.pi * i / n))
+         for i, v in enumerate(h)]
+    power = []
+    for f in PARTIALS:
+        c, a, b = 2 * math.cos(2 * math.pi * f * DEC / FS), 0.0, 0.0
+        for v in x:
+            a, b = v + c * a - b, a
+        power.append(a * a + b * b - c * a * b)
+    i = max(range(1, len(power) - 1), key=power.__getitem__)
+    l, m, r = (math.log(max(v, 1e-30)) for v in power[i - 1:i + 2])
+    d = l - 2 * m + r
+    s = max(-0.5, min(0.5, 0.5 * (l - r) / d)) if d else 0.0
+    return PARTIALS[i] * 2 ** (s / 12)
+
+
+class Howler:
+    def __init__(self):
+        self.lp = [[0.0, 0.0] for _ in ANTIALIAS]
+        self.hist = [0.0] * LONG
+        self.unclear = 0                    # blocks without a clear pitch
+        self.energy = [0.0] * 10            # of the last blocks: 14.5 ms
+        self.levels = [0.0] * 48            # 70 ms
+        self.count = 0
+        self.osc = [(1.0, 0.0)] * HARMONICS
+        self.w = [0.0] * HARMONICS
+        self.on = False                     # there is a note
+        self.f0, self.ref, self.age = 0.0, 0.0, 0
+        self.grown, self.env, self.gain = 0.0, 0.0, 0.0
+        self.fade = 0.0                     # factor per block when it ends
+        self.muted = False                  # stopped, and no attack since
+        self.other = (0.0, 0)               # another note, times seen
+        self.since = 999                    # blocks since the last attack
+        self.clear, self.lift = 0.0, 1
+        self.seed, self.drift = 1, [0.0, 0.0]
+        self.dc = [0.0, 0.0]
+        self.growl = None
+        self.events = []                    # for the measurements
+
+    # --- Once per block
+
+    def _noise(self):
+        self.seed = (self.seed * 1664525 + 1013904223) & 0xFFFFFFFF
+        return self.seed / 2 ** 31 - 1.0
+
+    def _shape_for(self, g):
+        """Growl: asymmetric soft clipping, with the level of a sine kept."""
+        if g == self.growl:
+            return
+        self.growl = g
+        self.drive, self.bias = 0.05 + 1.6 * g * g, 0.35 * g
+        mean = [self._clip(self.drive * math.sin(k * math.pi / 32) + self.bias)
+                for k in range(64)]
+        m = sum(mean) / 64
+        self.makeup = math.sqrt(0.5 / (sum((v - m) ** 2 for v in mean) / 64))
+
+    @staticmethod
+    def _clip(v):
+        v = max(-1.0, min(1.0, v))
+        return v - v * v * v / 3
+
+    def _start(self, f, level, mode):
+        self.on, self.f0, self.ref, self.age = True, f, level, 0
+        self.grown, self.fade, self.other = 0.0, 0.0, (0.0, 0)
+        self.lift = 1
+        if not mode:
+            while f * self.lift < LIFT:
+                self.lift *= 2
+        self.events.append(("start", self.count, f))
+
+    def _stop(self, seconds, why):
+        self.on = False
+        self.fade = math.exp(-N / FS / seconds)
+        self.events.append((why, self.count, self.f0))
+
+    def _follow(self, f, level, mode, track):
+        """A new reading of the pitch."""
+        if self.on and abs(cents(f, self.f0)) < 130:
+            c = 0.5 if self.age < 40 else 0.6 * track
+            self.f0 += c * (f - self.f0)
+            self.other = (0.0, 0)
+            return
+        if not self.on and self.f0 and self.since < 28 and \
+                abs(cents(f, self.f0)) < 60:
+            return              # the samples may still be of the last note
+        seen, n = self.other
+        n = n + 1 if seen and abs(cents(f, seen)) < 60 else 1
+        self.other = (f, n)
+        need = 2
+        if self.on:
+            ratio = max(f, self.f0) / min(f, self.f0)
+            whole = abs(cents(ratio, round(ratio))) < 60
+            # An octave with no attack is almost always an error.
+            need = 14 if whole and self.since > 60 else 3
+        if n >= need:
+            self._start(f, level, mode)
+
+    def _control(self, x, p):
+        k = [v / 255 for v in p]
+        amount, _, harmonic, attack, release, growl, wander, sens, track = k
+        mode = p[1]
+        self.count += 1
+        self.since += 1
+        self.age += 1
+        self._shape_for(growl)
+
+        self.energy = self.energy[1:] + [dot(x, x)]
+        level = math.sqrt(sum(self.energy) / (10 * N))
+        before = self.levels[-28]           # 41 ms ago
+        self.levels = self.levels[1:] + [level]
+        start = 10 ** ((-28 - 30 * sens) / 20)
+        # Mode II listens to the string until it is much weaker.
+        end = start * 10 ** ((-14 - 14 * mode) / 20)
+        if level > 2.0 * min(self.levels[-28:]) and level > start and \
+                self.since > 40:
+            self.since = self.unclear = 0
+            self.muted = False
+
+        if self.count % HOP == 0:           # on the pedal, in four parts
+            f, self.clear = pitch(self.hist)
+            # The rest of a string being stopped is not another note.
+            steady = level > 0.7 * before or not self.muted
+            if self.clear > CLEAR:
+                self.unclear = 0
+                if self.since > 14 and level > (end if self.on else start) \
+                        and (steady or self.on):
+                    self._follow(f, level, mode, track)
+            elif level > start and steady:
+                self.unclear += HOP
+                # Once after each attack.
+                if self.unclear >= UNCLEAR and (
+                        not self.on or self.age > self.since):
+                    self._start(strongest(self.hist), level, mode)
+            else:
+                self.unclear = 0
+
+        hold = mode and p[4] >= 250
+        tail = 0.05 * 60 ** release
+        if self.on:
+            if self.age < 50 or level > self.ref:
+                self.ref = level
+            elif mode and amount < 0.97:    # the note still fades, slower
+                self.ref *= 10 ** (-3 * N / FS / (1.5 * 25 ** amount))
+            if not hold:
+                if self.since > 60 and level < 0.16 * before:
+                    self._stop(0.03, "mute")
+                    self.muted = True
+                elif level < end:
+                    self._stop(min(tail, 0.15) if mode else tail, "end")
+
+        time = 0.01 * 50 ** attack if mode else 0.1 * 40 ** attack
+        if self.on:
+            self.grown = min(1.0, self.grown + N / FS / time)
+            g = self.grown
+            shape = g * g * (3 - 2 * g)
+            if mode:
+                lost = max(0.0, 1 - (level / self.ref) ** 2) ** 0.5
+                target = self.ref * lost * min(1.0, 4 * amount)
+            else:
+                target = self.ref * 1.4 * amount
+            self.env = target * shape * 2 ** 0.5
+        else:
+            self.env *= self.fade
+
+        # Drift of pitch and level, a slow random walk.
+        for i in (0, 1):
+            self.drift[i] += 0.006 * (self._noise() * 9 - self.drift[i])
+        bend = 2 ** (6 * wander * self.drift[0] / 1200)
+        swell = 10 ** (2.0 * wander * self.drift[1] / 20)
+
+        at = harmonic * 4
+        i = min(int(at), 3)
+        part = at - i
+        w = [(1 - part) * a + part * b for a, b in zip(SHAPES[i],
+                                                       SHAPES[i + 1])]
+        # Nothing above 5 kHz.
+        base = self.f0 * self.lift * bend
+        w = [v if (h + 1) * base < 5000 else 0.0 for h, v in enumerate(w)]
+        size = math.sqrt(sum(v * v for v in w))
+        w = [v / size for v in w] if size else [1.0] + [0.0] * 5
+        self.target_w = w
+        turn = 2 * math.pi * base / FS
+        self.turns = [(math.cos(turn * h), math.sin(turn * h))
+                      for h in range(1, HARMONICS + 1)]
+        # How much the guitar pulls their phase: only while it is clear.
+        heard = self.on and self.clear > 0.8 and level > 2 * end
+        pull = 0.25 * 2 * math.pi * self.f0 / FS * (
+            1.0 if self.age < 40 else track)
+        self.pull = pull / max(level, 1e-6) if heard else 0.0
+        return self.env * swell
+
+    # --- Once per sample
+
+    def block(self, x, p):
+        gain = self._control(x, p)
+        g, dg = self.gain, (gain - self.gain) / N
+        self.gain = gain
+        w, dw = self.w, [(t - v) / N for t, v in zip(self.target_w, self.w)]
+        osc, turns, pull = self.osc, self.turns, self.pull
+        drive, bias, makeup = self.drive, self.bias, self.makeup
+        dc_x, dc_y = self.dc
+        (s1, s2), (s3, s4) = self.lp
+        (b0, b1, b2, a1, a2), (c0, c1, c2, d1, d2) = ANTIALIAS
+        out, low = [], []
+        for n, v in enumerate(x):
+            y = b0 * v + s1
+            s1, s2 = b1 * v - a1 * y + s2, b2 * v - a2 * y
+            z = c0 * y + s3
+            s3, s4 = c1 * y - d1 * z + s4, c2 * y - d2 * z
+            if n % DEC == 0:
+                low.append(z)
+            g += dg
+            mix = 0.0
+            for h in range(HARMONICS):
+                (re, im), (c, s) = osc[h], turns[h]
+                re, im = re * c - im * s + pull * v, re * s + im * c
+                k = 1.5 - 0.5 * (re * re + im * im)
+                osc[h] = re, im = re * k, im * k
+                w[h] += dw[h]
+                mix += w[h] * re
+            q = makeup * self._clip(drive * mix + bias)
+            dc_y = q - dc_x + 0.9985 * dc_y
+            dc_x = q
+            out.append(v + g * dc_y)
+        self.lp = [[s1, s2], [s3, s4]]
+        self.dc = [dc_x, dc_y]
+        self.hist = self.hist[len(low):] + low
+        return out
+
+
+def knobs(**values):
+    """Knobs from 0 to 100, as on the pedal."""
+    p = list(DEFAULTS)
+    for name, v in values.items():
+        i = [q.lower() for q in PARAMS].index(name.lower())
+        p[i] = int(v) if i == 1 else int(v * 255 / 100)
+    return p
+
+
+def render(x, p, model=None):
+    m, out = model or Howler(), []
+    for i in range(0, len(x) - N + 1, N):
+        out += m.block(x[i:i + N], p(i / FS) if callable(p) else p)
+    return out, m
+
+
+# --- Synthetic guitar --------------------------------------------------------
+
+def hz(midi):
+    return 440 * 2 ** ((midi - 69) / 12)
+
+
+def note(midi, seconds, level=0.25, bend=None, stop=None, stop_time=0.02,
+         seed=1, palm=False, soft_start=False):
+    """One string: harmonics with their own decay. bend(t): semitones.
+    stop: second when the hand stops it."""
+    rng = random.Random(seed * 1000 + midi)
+    n, f = int(seconds * FS), hz(midi)
+    out = [0.0] * n
+    where = 0.13 + 0.05 * rng.random()
+    t60 = max(1.5, 14 * (hz(40) / f) ** 0.6)
+    if palm:
+        t60 = 0.25
+    turn = [2 ** (bend(i / FS) / 12) for i in range(n)] if bend else None
+    for h in range(1, 25):
+        if h * f > 9000:
+            break
+        a = level * math.sin(math.pi * h * where) / h ** 0.8
+        d = 10 ** (-3 / FS / (t60 / (1 + 0.25 * (h - 1))))
+        stretch = h * math.sqrt(1 + 5e-5 * h * h)
+        ph, w = rng.random() * 0.3, 2 * math.pi * f * stretch / FS
+        c = a
+        if turn:
+            for i in range(n):
+                out[i] += c * math.sin(ph)
+                ph += w * turn[i]
+                c *= d
+        else:                               # y[i] = k y[i-1] - d d y[i-2]
+            k, dd = 2 * d * math.cos(w), d * d
+            y1 = c / d * math.sin(ph - w)
+            y2 = c / dd * math.sin(ph - 2 * w)
+            for i in range(n):
+                y1, y2 = k * y1 - dd * y2, y1
+                out[i] += y1
+    for i in range(n):
+        t = i / FS
+        g = min(1.0, t / (0.02 if soft_start else 0.002))
+        if stop is not None and t > stop:
+            g *= math.exp(-(t - stop) / stop_time)
+        elif t > seconds - 0.005:
+            g *= (seconds - t) / 0.005
+        out[i] *= g
+    if not soft_start:                      # the pick
+        for i in range(int(0.004 * FS)):
+            out[i] += level * 0.3 * rng.uniform(-1, 1) * (1 - i / 0.004 / FS)
+    return out
+
+
+def noise(n, level=10 ** (-72 / 20), seed=5):
+    rng = random.Random(seed)
+    return [rng.gauss(0, level) for _ in range(n)]
+
+
+def place(seconds, parts):
+    """parts: [(second, samples)], over the noise of the guitar."""
+    out = noise(int(seconds * FS))
+    for at, x in parts:
+        i = int(at * FS)
+        for k, v in enumerate(x[:len(out) - i]):
+            out[i + k] += v
+    return out
+
+
+def amp(x, gain=25.0):
+    """A simple distorted amplifier, only to listen."""
+    out, hp, last, y1, y2, y3 = [], 0.0, 0.0, 0.0, 0.0, 0.0
+    for v in x:
+        hp = v - last + 0.985 * hp
+        last = v
+        q = math.tanh(gain * hp + 0.15) - 0.149
+        y1 += 0.42 * (q - y1)
+        y2 += 0.42 * (y1 - y2)
+        y3 += 0.42 * (y2 - y3)
+        out.append(0.35 * y3)
+    return out
+
+
+def read_wav(path):
+    with wave.open(path) as f:
+        c, b, rate, n = f.getparams()[:4]
+        raw = f.readframes(n)
+    if rate != FS or b not in (2, 3):
+        sys.exit("error: the WAV must be 44100 Hz, 16 or 24 bits")
+    v = [int.from_bytes(raw[i:i + b], "little", signed=True) / 2 ** (8 * b - 1)
+         for i in range(0, len(raw), b)]
+    return [sum(v[i:i + c]) / c for i in range(0, len(v), c)]
+
+
+def write_wav(path, x):
+    with wave.open(path, "wb") as f:
+        f.setparams((1, 2, int(FS), 0, "NONE", ""))
+        f.writeframes(array.array("h", (
+            int(32767 * max(-1.0, min(1.0, v))) for v in x)).tobytes())
+
+
+# --- Measurements ------------------------------------------------------------
+
+def level_at(x, t, d=0.05):
+    i, n = int(t * FS), int(d * FS)
+    part = x[i:i + n]
+    return db(math.sqrt(sum(v * v for v in part) / len(part)))
+
+
+def seconds(event):
+    return event[1] * N / FS
+
+
+def _one_note(midi):
+    """A note left to ring, and the same stopped with the hand at 2 s."""
+    ring = place(5.5, [(0.3, note(midi, 5.0))])
+    stop = place(3.5, [(0.3, note(midi, 3.0, stop=2.0))])
+    row = dict(midi=midi)
+    for mode in (0, 1):
+        p = knobs(mode=mode, amount=100 if mode else 70, attack=0, wander=0,
+                  release=30)
+        out, m = render(ring, p)
+        starts = [e for e in m.events if e[0] == "start"]
+        row[f"starts{mode}"] = len(starts)
+        row[f"late{mode}"] = 1000 * (seconds(starts[0]) - 0.3) if starts \
+            else None
+        row[f"cents{mode}"] = max((abs(cents(e[2], hz(midi)))
+                                   for e in starts), default=None)
+        row[f"end_cents{mode}"] = cents(m.f0, hz(midi)) if starts else None
+        row[f"false{mode}"] = sum(e[0] == "mute" and seconds(e) < 5.2
+                                  for e in m.events)
+        row[f"fall{mode}"] = level_at(out, 4.8) - level_at(out, 0.6)
+        row[f"dry{mode}"] = level_at(ring, 4.8) - level_at(ring, 0.6)
+        out, m = render(stop, p)
+        ends = [e for e in m.events if e[0] in ("mute", "end")
+                and seconds(e) > 2.29]
+        row[f"stop{mode}"] = 1000 * (seconds(ends[0]) - 2.3) if ends else None
+        row[f"after{mode}"] = level_at(out, 2.55)
+    return row
+
+
+def scenes():
+    """Phrases: {name: (function giving the guitar, [notes expected])}."""
+    slide = lambda t: 0 if t < 0.8 else min(2.0, (t - 0.8) / 0.25 * 2)
+    vib = lambda t: 0.35 * math.sin(2 * math.pi * 5.5 * t) if t > 0.7 else 0
+    late = lambda t: 0 if t < 3.0 else min(2.0, (t - 3.0) / 0.3 * 2)
+    scale = [57, 60, 62, 64, 67, 69]
+    return {
+        "bend": (lambda: place(4, [(0.2, note(67, 3.7, bend=slide))]), [67]),
+        "late_bend": (lambda: place(6.5, [(0.2, note(64, 6.2, bend=late))]), [64]),
+        "vibrato": (lambda: place(4, [(0.2, note(64, 3.7, bend=vib))]), [64]),
+        "palm_mute": (lambda: place(3, [(0.2 + 0.25 * i, note(40 + (i % 4 == 3) * 3,
+                                 0.24, palm=True, seed=i))
+                                for i in range(10)]), None),
+        "legato": (lambda: place(3.6, [(0.2 + 0.5 * i, note(
+            m, 0.5, 0.25 * 0.9 ** i, soft_start=i > 0))
+            for i, m in enumerate(scale)]), scale),
+        "scale": (lambda: place(3.6, [(0.2 + 0.5 * i, note(m, 0.48, seed=i))
+                              for i, m in enumerate(scale)]), scale),
+        "power_chord": (lambda: place(4, [(0.2 + 0.004 * i, note(m, 3.6, 0.15))
+                                  for i, m in enumerate((45, 52, 57))]), None),
+        "chord": (lambda: place(4, [(0.2 + 0.01 * i, note(m, 3.6, 0.1))
+                            for i, m in enumerate((45, 52, 57, 61, 64))]),
+                  None),
+    }
+
+
+def _phrase(job):
+    name, mode = job
+    x, wanted = scenes()[name]
+    p = knobs(mode=mode, amount=100 if mode else 70, attack=0, wander=0,
+              track=100, release=20)
+    _, m = render(x(), p)
+    return (name, mode, [round(69 + 12 * math.log2(e[2] / 440), 1)
+                         for e in m.events if e[0] == "start"], wanted,
+            [(e[0], round(seconds(e), 2)) for e in m.events
+             if e[0] != "start"], round(69 + 12 * math.log2(m.f0 / 440), 2)
+            if m.f0 else None)
+
+
+def check():
+    with multiprocessing.Pool(JOBS) as pool:
+        print("note | mode I: notes, ms, cents | false mutes | hand ms, dB after"
+              " | mode II: the same, and dB lost in 4 s (guitar alone)")
+
+        def cell(v, f=".0f"):
+            return "--" if v is None else format(v, f)
+
+        phrases = pool.map_async(_phrase, [(n, m) for n in scenes()
+                                           for m in (0, 1)], 1)
+        for r in pool.imap(_one_note, range(38, 89, 3)):
+            print(f"{r['midi']} {hz(r['midi']):6.0f} Hz", end="")
+            for m in "01":
+                print(f" | {r['starts' + m]} {cell(r['late' + m]):>4}"
+                      f" {cell(r['cents' + m], '.1f'):>5}"
+                      f" {cell(r['end_cents' + m], '+.1f'):>5}"
+                      f" | {r['false' + m]}"
+                      f" | {cell(r['stop' + m]):>4} {r['after' + m]:5.0f}",
+                      end="")
+            print(f" | {r['fall1']:+.1f} ({r['dry1']:+.1f})")
+        for r in phrases.get():
+            print(*r, sep="  ")
+
+
+# --- Files to listen to ------------------------------------------------------
+
+def sweep(t):
+    return knobs(mode=1, amount=100, wander=10, attack=10,
+                 harmonic=max(0, min(100, (t - 1.5) * 30)))
+
+
+def _demo(job):
+    folder, name, x, p = job
+    out, _ = render(x, p)
+    write_wav(os.path.join(folder, name + "_di.wav"), out)
+    write_wav(os.path.join(folder, name + "_amp.wav"), amp(out))
+    return name
+
+
+def demo(folder):
+    os.makedirs(folder, exist_ok=True)
+    s = scenes()
+    held = place(8, [(0.2, note(64, 7.5))])
+    low = place(8, [(0.2, note(45, 7.5))])
+    stopped = place(6, [(0.2, note(62, 5.5, stop=4.0))])
+    solo = place(11, [(0.2, note(64, 1.4)), (1.6, note(67, 1.9, bend=lambda t:
+                      0 if t < 0.3 else min(2, (t - 0.3) * 8))),
+                      (3.5, note(69, 1.0)), (4.5, note(67, 1.0)),
+                      (5.5, note(64, 5.2, bend=lambda t: 0.3 * math.sin(
+                          2 * math.pi * 5.5 * t) if t > 1 else 0))])
+    fb = knobs(mode=0, amount=75)
+    su = knobs(mode=1, amount=100, harmonic=0, attack=10, wander=10)
+    jobs = [("held", held, "dry", None), ("low", low, "dry", None),
+            ("solo", solo, "dry", None),
+            ("held", held, "feedback", fb), ("held", held, "sustain", su),
+            ("held", held, "sustain_harmonic_sweep", sweep),
+            ("low", low, "feedback", fb), ("low", low, "sustain", su),
+            ("stopped", stopped, "feedback", fb),
+            ("stopped", stopped, "sustain", su),
+            ("solo", solo, "feedback", knobs(mode=0, amount=75, attack=20)),
+            ("solo", solo, "sustain", su),
+            ("palm_mute", s["palm_mute"][0](), "sustain", su),
+            ("power_chord", s["power_chord"][0](), "feedback", fb),
+            ("power_chord", s["power_chord"][0](), "sustain", su)]
+    off = knobs(amount=0)
+    with multiprocessing.Pool(JOBS) as pool:
+        for name in pool.imap(_demo, [(folder, f"{a}_{c}", x, p or off)
+                                      for a, x, c, p in jobs]):
+            print(name)
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["check"]:
+        check()
+    elif len(a) == 2 and a[0] == "demo":
+        demo(a[1])
+    elif len(a) >= 3 and a[0] == "run":
+        p = knobs(**{k: float(v) for k, v in (q.split("=") for q in a[3:])})
+        write_wav(a[2], render(read_wav(a[1]), p)[0])
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

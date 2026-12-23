@@ -1383,8 +1383,8 @@ envelope:
         DM(V_DCX,I1) = R0
         DM(V_DCY,I1) = R0
         DM(V_ENV,I1) = R0
-        DM(s_clearing) = R0
-        JUMP drift
+        DM(s_clearing) = R0            ; and it starts in this same block
+        JUMP en_clear
 en_clearing:
         DM(V_ENV,I1) = R1
         JUMP drift

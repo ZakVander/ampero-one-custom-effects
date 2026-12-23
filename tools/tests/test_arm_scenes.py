@@ -1832,6 +1832,188 @@ class Emulated(unittest.TestCase):
             self.press(p)
         self.assertEqual([self.until_it_ends() for _ in range(3)], [2, 3, 3])
 
+    def steady(self, seconds, hz=440, volume=0.5):
+        """A file with a tone, encoded: no silence at its ends."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.wav")
+            n = int(seconds * 44100)
+            with wave.open(path, "wb") as w:
+                w.setparams((1, 2, 44100, n, "NONE", ""))
+                w.writeframes(array.array("h", (
+                    int(volume * 32767 * math.sin(2 * math.pi * hz * i / 44100))
+                    for i in range(n))).tobytes())
+            return st.convert(path, mono=True)
+
+    def tones(self, *seconds, links=None, **more):
+        """Scenes 1, 2... with a tone of those lengths, in a sequence."""
+        c = st.Config()
+        for i, t in enumerate(seconds):
+            c.scenes[i] = dataclasses.replace(
+                c.scenes[i], used=True, file=self.add(self.steady(t)),
+                goes_on=i + 1 < len(seconds) if links is None
+                else i + 1 in links, **more)
+        self.store._write_config(0, c.pack())
+        self.load(self.scenes, 1)
+        self.press(self.scenes)
+
+    def silences(self, sound):
+        """Lengths of the runs of near silence inside the sound."""
+        loud = [i for i, v in enumerate(sound) if abs(v) > 20000]
+        return [b - a for a, b in zip(loud, loud[1:]) if b - a > 40]
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_there_is_no_gap_between_the_scenes_of_a_sequence(self):
+        """Version 37: the audio of the next one is already behind."""
+        lengths = 0.3, 0.7, 0.211, 0.4          # in no way whole blocks
+        self.tones(*lengths)
+        total = sum(self.store.files[i].samples for i in range(4))
+        left, seen = [], []
+        for _ in range(total // 64 + 20):
+            left += [a for a, _ in self.scenes.audio()]
+            self.scenes.loop()
+            seen.append(self.scene())
+        self.assertEqual(self.silences(left), [])
+        loud = [i for i, v in enumerate(left) if abs(v) > 20000]
+        self.assertLess(abs(loud[-1] - loud[0] - total), 100)
+        at = 0                          # each scene comes with its audio
+        for n in range(1, 4):
+            at += self.store.files[n - 1].samples
+            self.assertLessEqual(abs(seen.index(n + 1) - at / 64), 2)
+        self.assertEqual(seen[-1], 4)
+        self.assertFalse(self.link.state()["playing"])
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_each_joined_audio_has_its_own_settings(self):
+        """Volume, filters and times change at the join, not before."""
+        c = st.Config()
+        f = self.add(self.steady(0.5, 1000))
+        for i, more in enumerate((dict(volume=70, times=2),
+                                  dict(volume=35),
+                                  dict(volume=70, lowpass=True, cutoff=100),
+                                  dict(volume=70))):
+            c.scenes[i] = dataclasses.replace(
+                c.scenes[i], used=True, file=f, goes_on=i < 3, **more)
+        self.store._write_config(0, c.pack())
+        self.load(self.scenes, 1)
+        self.press(self.scenes)
+        n = self.store.files[0].samples
+        left = []
+        for _ in range(5 * n // 64):
+            left += [a for a, _ in self.scenes.audio()]
+            self.scenes.loop()
+
+        def level(a, b):
+            part = left[int(a * n):int(b * n)]
+            return math.sqrt(sum(v * v for v in part) / len(part))
+        base = level(0.2, 1.8)
+        for a, b, want in ((1.9, 1.98, 1), (2.03, 2.2, 0.25),
+                           (2.8, 2.98, 0.25), (3.1, 3.9, 0.01),
+                           (4.05, 4.8, 1)):
+            self.assertAlmostEqual(level(a, b) / base, want, delta=0.06 * max(
+                want, 0.3), msg=(a, b))
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_what_stops_a_sequence_also_drops_the_joined_audio(self):
+        """The mute, SAVE, CTRL and a change from the PC come when the next
+        audio is already decoded: none of it is heard."""
+        p, SCREEN = self.scenes, 0x200091A0 + 0x538
+        self.addCleanup(p.uc.mem_write, SCREEN, bytes(p.uc.mem_read(SCREEN, 4)))
+        for what in ("mute", "save", "ctrl", "pc", "volume"):
+            with self.subTest(what=what):
+                p.uc.mem_write(SCREEN, b"\1\0\0\0")
+                self.store.refresh()
+                self.tones(0.5, 0.5, 0.5)
+                n = 0.5 * 44100 / 64
+                self.blocks(int(n * 0.6))
+                if what == "mute":
+                    self.assertTrue(self.click())
+                elif what == "save":
+                    p.uc.mem_write(SCREEN, b"\3\0\0\0")
+                elif what == "ctrl":
+                    self.press(p)
+                    self.assertEqual(self.scene(), 2)
+                elif what == "volume":
+                    self.turn(1)
+                else:
+                    c = self.store.config(0)
+                    c.scenes[0].goes_on = False
+                    self.store._write_config(0, c.pack())
+                    self.link.reload()
+                p.loop()
+                self.blocks(int(n * (0.5 if what != "ctrl" else 1.1)))
+                self.assertEqual(self.scene(), 2 if what in (
+                    "ctrl", "volume") else 1)
+                if what != "volume":
+                    self.assertFalse(any(self.blocks(40)[0]))
+                    self.assertFalse(self.link.state()["playing"])
+                if what == "save":              # it closes: now it goes on
+                    p.uc.mem_write(SCREEN, b"\1\0\0\0")
+                    self.blocks(20)
+                    self.assertEqual(self.scene(), 2)
+                    self.assertTrue(any(self.blocks(40)[0]))
+                self.reload(p)                  # it takes the mute off
+
+    def sounds_as_it_says(self, seed):
+        """Buttons at any time, also around the joins: what sounds is always
+        the audio of the scene on the screen, or nothing."""
+        p, rng, SCREEN = self.scenes, random.Random(seed), 0x200091A0 + 0x538
+        self.addCleanup(p.uc.mem_write, SCREEN, bytes(p.uc.mem_read(SCREEN, 4)))
+        notes = [500 + 400 * i for i in range(5)]
+        c = st.Config()
+        for i, hz in enumerate(notes):
+            c.scenes[i] = dataclasses.replace(
+                c.scenes[i], used=True, goes_on=i in (0, 1, 3),
+                times=1 + i % 2, file=self.add(self.steady(
+                    0.15 + 0.07 * i, hz), str(hz)))
+        self.store._write_config(0, c.pack())
+        self.load(p, 1)
+        muted, seen, heard = False, set(), 0
+        for step in range(45):
+            what = rng.random()
+            if muted and what < 0.5:
+                self.click()
+                muted = False
+            elif what < 0.2 or not self.link.state()["playing"]:
+                self.press(p)
+            elif what < 0.3:
+                self.click()
+                muted = not muted
+            elif what < 0.35:
+                p.uc.mem_write(SCREEN, bytes((rng.choice((1, 3)), 0, 0, 0)))
+            elif what < 0.4:
+                self.link.reload()
+            else:
+                p.uc.mem_write(SCREEN, b"\1\0\0\0")
+            for _ in range(rng.randint(1, 40)):
+                p.audio()
+                p.loop()
+            for _ in range(3):                  # what was before fades
+                before = self.scene()
+                sound = []
+                for _ in range(12):
+                    sound += [a for a, _ in p.audio()]
+                    p.loop()
+                if self.scene() == before:
+                    break
+            level = [tone(sound, hz) for hz in notes]
+            most = max(range(5), key=lambda i: level[i])
+            if level[most] < 100000 or not self.link.state()["playing"]:
+                continue                        # it ended
+            self.assertFalse(muted, step)
+            self.assertEqual(most + 1, self.scene(), (step, level))
+            seen.add(most)
+            heard += 1
+        self.assertGreater(heard, 10)
+        self.assertGreater(len(seen), 3)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_what_sounds_is_the_scene_shown(self):
+        self.sounds_as_it_says(1)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_what_sounds_is_the_scene_shown_again(self):
+        self.sounds_as_it_says(2)
+
     @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
     def test_a_sequence_waits_for_all_the_times(self):
         self.sequence(1, times=3)

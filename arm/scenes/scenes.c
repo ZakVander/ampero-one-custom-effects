@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 36
+#define VERSION 37
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -743,7 +743,7 @@ static int config_write(uint32_t slot, config_t *c)
 /* --- Player --- */
 #define RING 65536u             /* stereo samples: 1.5 s */
 #define FRAME 960u
-#define PRIME 4                 /* frames ready before starting */
+#define PRIME 7                 /* frames ready, the first already sounding */
 #define STATE_SIZE 28672
 static int16_t ring[2 * RING] BIG;
 static uint8_t decoder[STATE_SIZE] BIG;
@@ -767,7 +767,13 @@ static uint32_t wanted_times;
 static volatile uint32_t written, read;         /* samples, not wrapped */
 static volatile uint32_t last;  /* where it ends; ~0: not known yet */
 static volatile int active, stop;
+static volatile int complete;   /* decoded to its end: not a damaged file */
 static volatile int finished;   /* the audio has sounded all its times */
+/* The audio of the next scene of a sequence, behind this one in the ring. */
+static volatile int joined;     /* it is there, */
+static volatile uint32_t join_at; /* from here, */
+static volatile int crossed;    /* and it sounds: the scene has to follow */
+static int unjoinable;          /* it cannot be: with the end of this one */
 static int muted;               /* with the encoder, all the scenes */
 static volatile int32_t target[2];      /* gain, 65536 = 1: left, right */
 static int32_t gain[2];
@@ -777,18 +783,26 @@ static uint32_t slowest, gaps_heard;            /* measurements */
  * GLOBAL -> Scenes before STORE (version 33, asked by the user). */
 static const config_t *heard = &config;
 
-static void set_gain(void)
+static volatile int32_t target_after[2];        /* of the joined one */
+
+static void gain_of(uint32_t s, volatile int32_t *to)
 {
     /* Squares of both volumes, up to 12 dB: 70 and 70 is about 1. */
-    uint32_t g = general * general, l = levels[scene] * levels[scene];
+    uint32_t g = general * general, l = levels[s] * levels[s];
     uint32_t full = (uint32_t)(((uint64_t)g * l * 4 * 65536) / 100000000u);
     int32_t b = heard->balance;
     /* The balance only lowers the other side, squared as the volumes. */
     for (int c = 0; c < 2; c++) {
         uint32_t less = min(c ? (b < 0 ? -b : 0) : (b > 0 ? b : 0), 100);
-        target[c] = muted ? 0 : (int32_t)(
+        to[c] = muted ? 0 : (int32_t)(
             (uint64_t)full * (100 - less) * (100 - less) / 10000);
     }
+}
+
+static void set_gain(void)
+{
+    gain_of(scene, target);
+    gain_of(min(scene + 1, SCENES - 1), target_after);
 }
 
 /* --- Filters of the audio file ---
@@ -844,19 +858,29 @@ static void set_filter(filter_t *f, int high, uint32_t hz)
 }
 
 /* Main loop, with no audio sounding. */
-static void set_filters(void)
+static uint32_t new_filters(filter_t *to)
 {
     uint32_t n = 0;
-    filters = 0;
     for (uint32_t i = 0; i < FILTERS; i++)
         if (wanted_filter[i].on && wanted_filter[i].hz) {
-            set_filter(&filter[n], wanted_filter[i].high,
-                       wanted_filter[i].hz);
-            filter[n++].from = i;
+            set_filter(&to[n], wanted_filter[i].high, wanted_filter[i].hz);
+            to[n++].from = i;
         }
-    filters = n;
+    return n;
+}
+
+static void set_filters(void)
+{
+    filters = 0;
+    filters = new_filters(filter);
     mono_all = wanted_mono_all;
 }
+
+static struct {                 /* of the joined one */
+    filter_t filter[FILTERS];
+    uint32_t filters;
+    int mono_all;
+} after;
 
 /* The same while the audio sounds (version 33, asked by the user: a STORE
  * changed them only when the scene started again). A filter that stays
@@ -912,7 +936,8 @@ static void play(uint32_t f, int mono, uint32_t times)
     wanted_times = min(times, MOST_TIMES);
     wanted_mono = mono;
     stop = 1;                   /* first: then the interrupt cannot set it */
-    finished = 0;
+    finished = joined = crossed = 0;
+    unjoinable = 0;
 }
 
 static int rewind_file(void)
@@ -1024,10 +1049,12 @@ static void decode_frame(void)
     }
 finish:
     file.decoding = 0;
+    complete = !file.left && !file.again;
     last = written;
 }
 
-static void open_file(uint32_t f)
+/* Gets a file ready to be decoded from its start. */
+static int find_file(uint32_t f, uint32_t times)
 {
     static file_t d;
     if (f >= FILES || !store_read(DIRECTORY * SECTOR + f * sizeof d, &d,
@@ -1035,20 +1062,26 @@ static void open_file(uint32_t f)
         d.crc != crc32(0, &d, sizeof d - 4) ||
         d.channels < 1 || d.channels > 2 || !d.samples ||
         opus_decoder_get_size(d.channels) > STATE_SIZE || !file_ok(&d))
-        return;
+        return 0;
     opened = d;
     file.end = d.bytes;
     file.first = d.skip;
     file.samples = d.samples;
     file.channels = d.channels;
-    if (!rewind_file())
+    file.again = times - 1;
+    return rewind_file();
+}
+
+/* It sounds with the first frame; scenes_tick decodes the others at once. */
+static void open_file(uint32_t f)
+{
+    if (!find_file(f, wanted_times))
         return;
     set_filters();
-    file.again = wanted_times - 1;
     file.decoding = 1;
     written = read = 0;
     last = ~0u;
-    for (int i = 0; i < PRIME && file.decoding; i++)
+    while (file.decoding && !written)
         decode_frame();
     gain[0] = target[0];
     gain[1] = target[1];
@@ -1061,12 +1094,24 @@ static void open_file(uint32_t f)
 /* Audio interrupt: adds a block to the stereo USB audio, which then goes
  * to the DSP. out is the block of the mono ARM voice. Returns 0 to let the
  * original voice run. */
+/* The joined audio starts to sound. */
+FAST static void cross(void)
+{
+    memcpy(filter, after.filter, sizeof filter);
+    filters = after.filters;
+    mono_all = after.mono_all;
+    for (uint32_t c = 0; c < 2; c++)
+        gain[c] = target[c] = target_after[c];
+    joined = 0;
+    crossed = 1;
+}
+
 FAST int scenes_audio(int32_t *out, uint32_t n)
 {
     uint32_t many = filters;
     int mono = mono_all;
     int32_t *usb = USB_BLOCK, g[2], goal[2], step[2];
-    uint32_t have, count;
+    uint32_t have, count, turn;
     int ending = stop;
 
     audio_calls++;
@@ -1081,10 +1126,20 @@ FAST int scenes_audio(int32_t *out, uint32_t n)
     }
     have = min(written, last) - read;
     count = min(have, n);
+    turn = joined && !ending ? join_at - read : ~0u;
     for (uint32_t i = 0; i < n; i++) {
         out[i] = 0;
         if (i >= count)
             continue;
+        if (i == turn) {
+            cross();
+            many = filters;
+            mono = mono_all;
+            for (uint32_t c = 0; c < 2; c++) {
+                g[c] = gain[c];
+                step[c] = 0;
+            }
+        }
         int32_t v[2];
         for (uint32_t c = 0; c < 2; c++) {
             v[c] = ring[2 * ((read + i) % RING) + c] * (1 << EXTRA);
@@ -1102,10 +1157,12 @@ FAST int scenes_audio(int32_t *out, uint32_t n)
         }
     }
     read += count;
+    if (turn <= count && joined)        /* right at the end of the block */
+        cross();
     if (ending || read == last) {
         active = 0;
         /* A damaged file is cut: a sequence stays there. */
-        finished = !ending && !file.left && !file.again;
+        finished = !ending && complete;
     }
     else if (count < n)
         gaps_heard++;
@@ -1116,18 +1173,23 @@ FAST int scenes_audio(int32_t *out, uint32_t n)
 static const scene_t *current(void) { return &config.scene[scene - 1]; }
 
 /* Filters and mono of the scene, for the next file or retune(). */
-static void choose_filters(void)
+static void choose_filters(uint32_t s)
 {
     const config_t *c = heard;
     wanted_mono_all = (c->flags & MONO) != 0;
     for (uint32_t i = 0; i < FILTERS; i++) {
         uint32_t high = !(i & 1), all = i >= 2;
         wanted_filter[i].high = high;
-        wanted_filter[i].on = (all ? c->flags : c->scene[scene - 1].flags) &
+        wanted_filter[i].on = (all ? c->flags : c->scene[s - 1].flags) &
             (high ? HIGHPASS : LOWPASS);
         wanted_filter[i].hz = all ? (high ? c->all_high : c->all_low) :
-            (high ? c->high : c->low)[scene - 1];
+            (high ? c->high : c->low)[s - 1];
     }
+}
+
+static uint32_t times_of(const scene_t *s)
+{
+    return s->times ? s->times - 1u : 1u;
 }
 
 static void start_audio(void)
@@ -1137,9 +1199,20 @@ static void start_audio(void)
         return;
     }
     set_gain();
-    choose_filters();
+    choose_filters(scene);
     play(current()->file, (heard->scene[scene - 1].flags & MONO) != 0,
-         current()->times ? current()->times - 1u : 1);
+         times_of(current()));
+}
+
+/* The same audio with the settings of the scene as they are now. */
+static void sound_again(void)
+{
+    set_gain();
+    if (scene) {
+        choose_filters(scene);
+        wanted_mono = (heard->scene[scene - 1].flags & MONO) != 0;
+        retune();
+    }
 }
 
 /* Each digit, in base MODULES - i: which of the ones left goes in i. */
@@ -1478,18 +1551,82 @@ static int goes_on(uint32_t s)
 
 /* A sequence only runs from its first scene: going to the next one with CTRL
  * leaves the rest to the player. */
-static void go_to(uint32_t s)
+static void take_effects(void)
 {
     static modules_t t;
+    if (scene)
+        scene_modules(scene, &t, 1);
+    apply(scene ? &t : &zero);
+    tell_later(AFTER_SCENE);
+}
+
+static void go_to(uint32_t s)
+{
     if (scene == 0)
         read_modules(&zero);
     scene = s;
     automatic = goes_on(s) && !goes_on(s - 1);
     start_audio();
-    if (s)
-        scene_modules(s, &t, 1);
-    apply(s ? &t : &zero);
-    tell_later(AFTER_SCENE);
+    take_effects();
+}
+
+/* The joined audio is not to follow: it is dropped from the ring. */
+static void unjoin(void)
+{
+    uint32_t masked;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(masked));
+    if (joined) {
+        joined = 0;
+        file.decoding = 0;
+        complete = 1;
+        written = last = join_at;
+    }
+    __asm__ volatile("msr primask, %0" : : "r"(masked));
+}
+
+/* If the next audio has begun to sound, its scene is the current one. */
+static void follow_audio(void)
+{
+    if (!crossed)
+        return;
+    crossed = unjoinable = 0;
+    scene++;
+    sound_again();              /* it could have been changed meanwhile */
+    take_effects();
+}
+
+/* A sequence: when the audio of a scene is all decoded, up to 1.5 s before
+ * its end, that of the next one goes behind it in the ring, and there is no
+ * gap. If it cannot be, follow_sequence() starts it at the end. */
+static void join_next(void)
+{
+    const scene_t *c = &config.scene[scene];    /* of the next one */
+    uint32_t masked;
+    if (!automatic || muted || SCREEN == SAVE_SCREEN || !goes_on(scene)) {
+        unjoin();
+        return;
+    }
+    if (joined || crossed || unjoinable || wanted || !active ||
+        file.decoding || !complete)
+        return;
+    if (!c->file || !times_of(c) || !find_file(c->file - 1u, times_of(c))) {
+        unjoinable = 1;
+        return;
+    }
+    choose_filters(scene + 1u);
+    wanted_mono = (heard->scene[scene].flags & MONO) != 0;
+    after.filters = new_filters(after.filter);
+    after.mono_all = wanted_mono_all;
+    set_gain();
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(masked));
+    if (active && !stop) {              /* not ended meanwhile */
+        join_at = written;
+        last = ~0u;
+        complete = 0;
+        file.decoding = 1;
+        joined = 1;
+    }
+    __asm__ volatile("msr primask, %0" : : "r"(masked));
 }
 
 /* The PC has changed the stored scenes: the pedal stays in the same one.
@@ -1497,9 +1634,12 @@ static void go_to(uint32_t s)
  * modules or parameters are others. */
 static void reread(void)
 {
-    static config_t old;
+    static config_t old BIG;
     static modules_t before, t;
-    uint32_t s = scene;
+    uint32_t s;
+    follow_audio();             /* with the settings it was joined with */
+    unjoin();
+    s = scene;
     old = config;
     if (s)
         scene_modules(s, &before, 1);
@@ -1527,12 +1667,7 @@ static void reread(void)
             apply(&t);
             tell_later(AFTER_SCENE);
         }
-        set_gain();
-        if (scene == s) {           /* filters and mono, while it sounds */
-            choose_filters();
-            wanted_mono = (heard->scene[scene - 1].flags & MONO) != 0;
-            retune();
-        }
+        sound_again();              /* filters and mono, while it sounds */
     }
 }
 
@@ -1550,6 +1685,7 @@ static void next_scene(void)
  * the changes are: they are left to CTRL. */
 static void follow_sequence(void)
 {
+    follow_audio();
     if (!finished || SCREEN == SAVE_SCREEN)
         return;
     finished = 0;
@@ -1762,7 +1898,7 @@ void scenes_patch(uint32_t slot, uint32_t caller)
 
 static void drop_scenes(uint32_t slot)
 {
-    static config_t old;
+    static config_t old BIG;
     if (store_read(config_pos(slot), &old, sizeof old) &&
         old.magic == CONFIG_MAGIC) {
         memset(&old, 0xff, sizeof old);
@@ -1844,7 +1980,7 @@ typedef struct {
 
 static int loses_scenes(uint32_t slot)
 {
-    static config_t old;
+    static config_t old BIG;
     return slot < USER_PATCHES && slot != SLOT &&
         store_read(config_pos(slot), &old, sizeof old) && config_ok(&old);
 }
@@ -2028,6 +2164,7 @@ static void tell_monitor(void)
 /* Each turn of the main loop, on the decoder's stack. */
 void scenes_tick(void)
 {
+    int most = 4;               /* frames each time */
     idle = 0;
     no_stray_fetches();
     if (!started) {
@@ -2050,8 +2187,10 @@ void scenes_tick(void)
         uint32_t f = wanted - 1;
         wanted = 0;
         open_file(f);
+        most = PRIME;
     }
-    for (int i = 0; i < 4 && file.decoding; i++) {
+    join_next();
+    for (int i = 0; i < most && file.decoding; i++) {
         uint32_t ready = written - read;
         if (ready > RING - FRAME || (i && ready > RING / 2))
             break;

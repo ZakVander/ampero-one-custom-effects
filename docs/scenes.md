@@ -1203,3 +1203,31 @@ the device.
 Tests: `Emulated` (sequences, mute, footswitches) and `PedalMenu` (the tab, also
 with touches at random) in `test_arm_scenes.py`; `Page.test_sequences` in
 `test_scenes.py`.
+
+## Version 37: no gap between the scenes of a sequence (2026-12-23)
+
+Asked by the user: with version 36 the next file was opened when the last one
+had ended (its check, and four frames decoded: 15-25 ms by calculation).
+Not yet tested on the device.
+
+- **Joined audio.** The ring holds 1.5 s. When the audio of a scene is all
+  decoded, `join_next` opens that of the next one and decodes it behind, from
+  the sample `join_at`. The audio interrupt changes volume, filters and mono
+  at that sample (`cross`), and the main loop then follows with the scene and
+  its effects (`follow_audio`). As the times of a file already did, there is no
+  gap; silence inside the files is still heard, and the effects of the guitar
+  change just after.
+- What stops a sequence (CTRL, the mute, the SAVE screen, a change of the
+  scenes from the page or in GLOBAL) drops the joined audio from the ring
+  (`unjoin`), up to the last sample. When it can go on, it is joined again.
+- If the next file cannot be opened, or there is no time, it is as in version
+  36: `follow_sequence` starts the scene at the end.
+- A file started by hand sounds with its first frame decoded, not with four;
+  the others are decoded at once (`PRIME`).
+- **Room:** three copies of the scenes of a patch, 2 KB each, went out of
+  scenes.bin to `.big`, which has no initial value. 125696 bytes.
+
+Tests: `test_there_is_no_gap_between_the_scenes_of_a_sequence` (it fails with
+version 36), `test_each_joined_audio_has_its_own_settings`,
+`test_what_stops_a_sequence_also_drops_the_joined_audio` and
+`test_what_sounds_is_the_scene_shown` (buttons at random).

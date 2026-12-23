@@ -301,16 +301,6 @@ static void tidy(config_t *c)
 static int listening;
 static uint8_t kept_general, kept_levels[SCENES];
 
-static void sound_again(void)
-{
-    set_gain();
-    if (scene) {
-        choose_filters();
-        wanted_mono = (heard->scene[scene - 1].flags & MONO) != 0;
-        retune();
-    }
-}
-
 static void hear(void)
 {
     if (!enabled || edit_slot != SLOT || view == V_FACTORY)
@@ -324,6 +314,7 @@ static void hear(void)
     general = min(edit.volume, FULL_VOLUME);
     for (uint32_t s = 1; s < SCENES; s++)
         levels[s] = min(edit.scene[s - 1].volume, FULL_VOLUME);
+    unjoin();                   /* it was with the other values */
     sound_again();
 }
 
@@ -336,6 +327,7 @@ static void stop_hearing(int put_back)
     if (put_back) {
         general = kept_general;
         memcpy(levels, kept_levels, sizeof levels);
+        unjoin();                   /* it was with the other values */
         sound_again();
     }                               /* else reread() does it */
 }
@@ -386,11 +378,6 @@ static int copy_effects(uint32_t to, uint32_t from)
 }
 
 static scene_t *this_scene(void) { return &edit.scene[chosen - 1]; }
-
-static uint32_t times_of(const scene_t *s)
-{
-    return s->times ? s->times - 1u : 1u;
-}
 
 /* --- Sequences: scenes in a row, on and with audio, each with NEXT but the
  * last one. As check_sequences of tools/scene_store.py. --- */

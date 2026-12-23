@@ -232,7 +232,7 @@ file stored in the pedal**, such as a backing track, while you play live. The
 computer is only needed to set it up.
 
 > **Stable so far, still being tested.** Version 35 has been used on one pedal
-> only; 36 (sequences) is still to be tried on it. Some early test versions hung the pedal, several times on
+> only; 37 (sequences) is still to be tried on it. Some early test versions hung the pedal, several times on
 > pressing SAVE, and needed a power cycle; nothing already saved was lost in
 > those hangs. That has not happened since version 25. An early version did
 > lose patches, which had to be put back from a backup: **always keep one**.
@@ -339,7 +339,7 @@ There is no gap between one time and the next, so a loop must be cut exactly.
 
 A **sequence** is two or more scenes in a row that follow one another by
 themselves: when the audio of one has played all its times, the pedal goes to
-the next, and it stays in the last one until you press CTRL. A patch can have
+the next without a gap in the audio, and it stays in the last one until you press CTRL. A patch can have
 up to 8, and scenes on their own between them.
 
 - They are made in the **SEQUENCES** tab of GLOBAL → Scenes (touch the first

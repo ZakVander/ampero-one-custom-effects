@@ -264,11 +264,14 @@ balance and the mono only change the audio file, never the guitar.
 
 ### Install it
 
-The page that sets up the scenes is **for Linux only**. You need:
+The page that sets up the scenes works on **Linux**. The **Windows** version
+is new and **not yet tested on a pedal** (see
+[The page on Windows](#the-page-on-windows)); there is none for macOS. You need:
 
-- Python 3.10 or newer, with nothing to install with pip, and the ALSA library
-  (`libasound.so.2`), which most desktop distributions have.
-- `ffmpeg` with `libopus`, to convert the audio files.
+- Python 3.10 or newer, with nothing to install with pip. On Linux, also the
+  ALSA library (`libasound.so.2`), which most desktop distributions have.
+- `ffmpeg` with `libopus`, to convert the audio files. On Windows, its folder
+  has to be in the PATH.
 - The official firmware V3.1, as for the [normal build](#build-the-firmware-step-by-step).
 
 1. **Back up your patches** with the Ampero Editor.
@@ -299,6 +302,29 @@ steps. The page and the firmware have to be of the same version. Afterwards,
 press "Recover the missing audio files" if the update has erased any file.
 
 **To go back**, install the official firmware, or a build without `--scenes`.
+
+### The page on Windows
+
+**Not yet tested on a pedal.** Use `py` instead of `python3` in the commands
+of this section, for example `py tools\scenes.py gui`.
+
+1. **Close the Ampero Editor.** Many Windows drivers let only one program use
+   the pedal at a time.
+2. Check the connection. This only reads, it writes nothing in the pedal:
+   ```
+   py tools\scenes.py check
+   ```
+   If it does not find the pedal, it lists the MIDI ports of the PC. Give it
+   the name of the right one: `py tools\scenes.py --midi "NAME" check` (and
+   the same with `gui`).
+3. **Save a copy** before changing anything:
+   ```
+   py tools\scenes.py backup before.scenes
+   ```
+4. Open the page with `py tools\scenes.py gui`.
+
+There is no desktop notice if the pedal stops replying; the page does say so.
+`flash.py` is for Linux only: on Windows, install with the Ampero Editor.
 
 ### First scene, step by step
 
@@ -388,7 +414,7 @@ different, and for 16 in normal use. Make some scenes more alike, or use fewer.
 
 It always shows the patch that is loaded on the pedal and follows its changes.
 If you change patch with something not saved on the page, it asks whether to
-keep it. The Ampero Editor can be open at the same time.
+keep it. On Linux, the Ampero Editor can be open at the same time.
 
 | On the page | What it is |
 |---|---|
@@ -562,7 +588,7 @@ Main tools:
 | `sharc_sim.py` | Simulator for the SHARC subset the modules use |
 | `arm_slots.py`, `arm_names.py`, `arm_params.py`, `arm_pedal.py` | ARM patches |
 | `arm_scenes.py` | Installs the scene mode, and rebuilds its binary from the source |
-| `scenes.py` | Page to set up the scenes and load the audio files (Linux) |
+| `scenes.py` | Page to set up the scenes and load the audio files (Linux; Windows, not yet tested on a pedal) |
 | `flash.py` | Installs a firmware from Linux, without the editor |
 | `*_model.py` | Reference models of each effect |
 

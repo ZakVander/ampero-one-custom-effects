@@ -60,7 +60,11 @@ pedal, after saving a copy of its scenes.
 
 - Saving from Ampero Editor over a patch with scenes does not ask first; the
   SAVE screen of the pedal does.
-- `scenes.py` and `flash.py` are for Linux only.
+- `scenes.py` on Windows (`tools/winmm_midi.py`): to be tried on a real PC
+  with the pedal. First `scenes.py check`, which only reads; then the name of
+  the port, writing (are messages of 144 bytes right?), turning the pedal off
+  and on with the page open, and the page with the editor open.
+- `flash.py` is for Linux only, and there is nothing for macOS.
 - Ampero Editor shows an asterisk on entering a patch with scenes, with
   nothing edited. Known and left as it is: avoiding it could make the editor
   show wrong values ("The asterisk of the editor" in `docs/scenes.md`).

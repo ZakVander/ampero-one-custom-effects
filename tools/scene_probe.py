@@ -46,12 +46,13 @@ import wave
 import zlib
 
 import alsa_midi
+import winmm_midi
 
 MODULES = ("FX1", "FX2", "AMP", "NR", "CAB", "EQ", "FX3", "DLY", "RVB")
 CC_MODULE = 0x30
 CC_KNOB = 0x10                  # knob k: CC 16+2k high part, 17+2k low part
 RATE = 44100
-CARD = re.compile(r"ampero|hotone", re.I)
+CARD = re.compile(r"ampero|hotone|mp80", re.I)
 
 
 # Flash gaps (docs/scenes.md): name, first and last address + 1.
@@ -118,6 +119,28 @@ def open_link(port):
         except (OSError, AttributeError):       # no libasound, or no access
             pass
     return open_port(port, None)
+
+
+def open_pedal(pattern=CARD):
+    """MIDI port of the pedal, on Linux or Windows; ends if it is not
+    there. pattern: the name of the port, on Windows."""
+    if sys.platform == "win32":
+        address = winmm_midi.find_port(pattern)
+        if address is None:
+            inputs, outputs = winmm_midi.ports()
+            sys.exit("error: pedal not found (is it connected over USB?)\n"
+                     f"MIDI inputs: {', '.join(inputs) or 'none'}\n"
+                     f"MIDI outputs: {', '.join(outputs) or 'none'}\n"
+                     "If one of them is the pedal, give its name with --midi")
+        try:
+            return winmm_midi.WinPort(address)
+        except OSError as e:
+            sys.exit(f"error: {e}")
+    card = find_card()
+    port = midi_port(card[0]) if card else None
+    if not port:
+        sys.exit("error: pedal not found (is it connected over USB?)")
+    return open_link(port)
 
 
 def open_port(port, flags):

@@ -2,6 +2,7 @@
 with a pedal made of a byte array."""
 
 import contextlib
+import ctypes
 import http.client
 import json
 import os
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import zipfile
 import zlib
 from http.server import ThreadingHTTPServer
@@ -23,6 +25,7 @@ import alsa_midi  # noqa: E402
 import scene_probe  # noqa: E402
 import scene_store as st  # noqa: E402
 import scenes  # noqa: E402
+import winmm_midi  # noqa: E402
 
 
 class FakeLink:
@@ -168,6 +171,127 @@ class SharedPort(unittest.TestCase):
             self.assertEqual(alsa_midi.find_port(scene_probe.CARD, f.name),
                              (20, 0))
             self.assertIsNone(alsa_midi.find_port(re.compile("z"), f.name))
+
+
+class FakeWinmm:
+    """The functions of winmm.dll, with a pedal that answers each message."""
+
+    def __init__(self, names=("Microsoft GS", "HOTONE MIDI"), error=0,
+                 cut=1000):
+        self.names, self.error, self.cut = names, error, cut
+        self.sent, self.buffers, self.open = [], [], set()
+
+    def __getattr__(self, name):            # the ones that only say yes
+        if name.startswith(("midi", "time")):
+            return lambda *a: 0
+        raise AttributeError(name)
+
+    def midiInGetNumDevs(self):
+        return len(self.names)
+
+    midiOutGetNumDevs = midiInGetNumDevs
+
+    def midiInGetDevCapsW(self, n, caps, size):
+        caps._obj.name = self.names[n]
+        return 0
+
+    midiOutGetDevCapsW = midiInGetDevCapsW
+
+    def _open(self, way, handle):
+        if way in self.open:
+            return 4                        # only one program at a time
+        if not self.error:
+            self.open.add(way)
+            handle._obj.value = 1
+        return self.error
+
+    def midiInOpen(self, handle, *_):
+        return self._open("in", handle)
+
+    def midiOutOpen(self, handle, *_):
+        return self._open("out", handle)
+
+    def midiInClose(self, _):
+        self.open.remove("in")
+        return 0
+
+    def midiOutClose(self, _):
+        self.open.remove("out")
+        return 0
+
+    def midiInAddBuffer(self, _, header, size):
+        header._obj.flags &= ~winmm_midi.DONE
+        self.buffers.append(header._obj)
+        return 0
+
+    def midiOutLongMsg(self, _, header, size):
+        h = header._obj
+        m = ctypes.string_at(h.data, h.length)
+        self.sent.append(m)
+        h.flags |= winmm_midi.DONE
+        reply = m[:8] + b"\x12" + m[9:]
+        for i in range(0, len(reply), self.cut):
+            piece, b = reply[i:i + self.cut], self.buffers.pop(0)
+            ctypes.memmove(b.data, piece, len(piece))
+            b.recorded = len(piece)
+            b.flags |= winmm_midi.DONE
+        return 0
+
+
+class WindowsPort(unittest.TestCase):
+    def test_find_port(self):
+        def find(*names):
+            return winmm_midi.find_port(scene_probe.CARD, FakeWinmm(names))
+
+        self.assertEqual(find("Microsoft GS", "HOTONE MIDI"), (1, 1))
+        self.assertEqual(find("Ampero One"), (0, 0))
+        self.assertIsNone(find("Microsoft GS"))
+        self.assertIsNone(find())
+
+    def test_messages(self):
+        """More than there are buffers, whole and in pieces."""
+        for cut in (1000, 32):
+            lib = FakeWinmm(cut=cut)
+            port = winmm_midi.WinPort((1, 1), lib)
+            link = scene_probe.Link(port)
+            for n in range(3 * winmm_midi.BUFFERS):
+                data = bytes((n & 0x7F,)) + bytes(range(120))
+                self.assertEqual(link.send(4, data, 1.0), data)
+            self.assertEqual(port.receive(0.0), b"")
+            port.close()
+            port.close()                    # twice does no harm
+            self.assertEqual(lib.open, set())
+            for use in (lambda: port.send(b"\xf0\xf7"),
+                        lambda: port.receive(0.0)):
+                with self.assertRaises(OSError):
+                    use()
+
+    def test_in_use(self):
+        for error in winmm_midi.IN_USE:
+            with self.assertRaisesRegex(OSError, "in use"):
+                winmm_midi.WinPort((1, 1), FakeWinmm(error=error))
+
+    def test_connect_again(self):
+        """The old port is closed first; a pedal that is not there leaves it
+        closed, and it connects when it comes back."""
+        lib = FakeWinmm()
+        link = scenes.Link.__new__(scenes.Link)
+        scene_probe.Link.__init__(link, winmm_midi.WinPort((1, 1), lib))
+        with unittest.mock.patch.object(winmm_midi, "library", lambda: lib):
+            self.assertTrue(link.connect_again())
+            lib.names = ("Microsoft GS",)
+            self.assertFalse(link.connect_again())
+            with self.assertRaises(OSError):
+                link.request(0)
+            lib.names = ("Microsoft GS", "HOTONE MIDI")
+            self.assertTrue(link.connect_again())
+            self.assertEqual(link.send(4, b"\1", 1.0), b"\1")
+
+    def test_temporary(self):
+        with scenes.temporary(b"abc") as path:
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), b"abc")
+        self.assertFalse(os.path.exists(path))
 
 
 class Store(unittest.TestCase):

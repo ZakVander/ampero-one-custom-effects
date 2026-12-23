@@ -26,11 +26,13 @@ a library: `arm_slots.py` uses their low-level functions.
 
 ## Scene mode (in progress, `docs/scenes.md`)
 
-- `scenes.py` edits the scenes and loads the audio files over USB (Linux;
-  needs `ffmpeg`): `scenes.py gui` opens a page in the browser.
+- `scenes.py` edits the scenes and loads the audio files over USB (Linux, and
+  Windows, not yet tested on a pedal; needs `ffmpeg`): `scenes.py gui` opens a page in the browser.
   All that is done there is written in `work/scenes-log/DATE.txt`.
   `scene_store.py` has the format and the conversion to Opus.
 - `alsa_midi.py`: MIDI ports for those programs, shared with the editor.
+- `winmm_midi.py`: the same for `scenes.py` on Windows. `scenes.py check`
+  tests the connection and only reads.
 - `arm_scenes.py` installs the scene mode (`build_firmware.py --scenes`);
   `--compile --opus DIR` rebuilds `arm/scenes/scenes.bin` from the C source
   (needs `arm-none-eabi-gcc` and the source of libopus 1.6.1; with another

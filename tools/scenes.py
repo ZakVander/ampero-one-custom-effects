@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Scenes and audio files of an Ampero One with the scene mode
-(build_firmware.py --scenes), over USB-MIDI. Linux.
+(build_firmware.py --scenes), over USB-MIDI. Linux and Windows.
 
 Usage:
   scenes.py gui              opens the page to edit them in the browser
+  scenes.py check            tests the connection; it only reads
   scenes.py status           what is stored, and how the player is doing
   scenes.py add FILE...      stores audio files [--mono] [--kbps N]
   scenes.py backup FILE      saves all the patches, scenes and audio in a file
   scenes.py restore FILE     puts them back [--audio: only the missing audio]
 
-The Ampero Editor can be open at the same time.
+On Linux, the Ampero Editor can be open at the same time.
 gui writes all that is done in work/scenes-log/DATE.txt.
 Needs ffmpeg with libopus to convert the files.
 """
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import locale
@@ -34,6 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import alsa_midi
 import scene_probe
 import scene_store as st
+import winmm_midi
 
 VERSION = 35                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -70,6 +73,7 @@ class Link(scene_probe.Link):
     """The pedal, for scene_store.Store."""
 
     heard = 0.0                 # when the last reply came
+    pattern = scene_probe.CARD  # name of its port, on Windows
 
     def __init__(self, port):
         super().__init__(port)
@@ -89,6 +93,14 @@ class Link(scene_probe.Link):
     def connect_again(self):
         """After a restart of the pedal, which leaves our port connected to
         nothing. Returns 0 if the pedal is not there."""
+        if isinstance(self.port, winmm_midi.WinPort):
+            self.port.close()           # only one can be open
+            self.pending = b""
+            address = winmm_midi.find_port(self.pattern)
+            if address is None:
+                return False
+            self.port = winmm_midi.WinPort(address)
+            return True
         if not isinstance(self.port, alsa_midi.SeqPort):
             return scene_probe.find_card() is not None
         address = alsa_midi.find_port(scene_probe.CARD)
@@ -161,8 +173,8 @@ class Link(scene_probe.Link):
 
     def _write(self, op, sector, data):
         assert len(data) == st.SECTOR
-        piece = PIECE_SHARED if isinstance(
-            getattr(self, "port", None), alsa_midi.SeqPort) else PIECE
+        port = getattr(self, "port", None)
+        piece = PIECE_SHARED if isinstance(port, alsa_midi.SeqPort) else PIECE
         for _ in range(3):                  # if the data arrives damaged
             for o in range(0, st.SECTOR, piece):
                 self.check(4, number(o, 2) + pack7(data[o:o + piece]),
@@ -175,6 +187,8 @@ class Link(scene_probe.Link):
                 raise st.StoreError("The pedal stopped replying while "
                                     f"writing sector {sector}" +
                                     " of the patches" * (op == 14))
+            if isinstance(port, winmm_midi.WinPort):
+                piece = PIECE_SHARED    # in case Windows cuts them too
             if r != b"\2":              # not damaged on the way: the flash
                 raise st.StoreError("The pedal could not write to its "
                                     "memory: " + self.last_fault())
@@ -333,6 +347,18 @@ class Guard:
                 self.journal.write("ERROR", f"watching the pedal: {e!r}")
 
 
+@contextlib.contextmanager
+def temporary(data=None):
+    """Path of a temporary file, closed: Windows does not let anyone open
+    again a NamedTemporaryFile that is still open."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "file")
+        if data is not None:
+            with open(path, "wb") as f:
+                f.write(data)
+        yield path
+
+
 class App:
     """What the page asks for. One request at a time."""
 
@@ -409,12 +435,12 @@ class App:
 
     def backup(self):
         """(contents of the file, summary)"""
-        with tempfile.NamedTemporaryFile() as f:
+        with temporary() as path:
             try:
-                n = st.save_copy(self.store, f.name, self._progress)
+                n = st.save_copy(self.store, path, self._progress)
             finally:
                 self.progress = None
-            with open(f.name, "rb") as g:
+            with open(path, "rb") as g:
                 return g.read(), n
 
     def restore(self, path, scenes):
@@ -627,15 +653,11 @@ def handler(app, token, journal=None):
                               ", ".join(lost))
                 return data
             if path == "/restore":
-                with tempfile.NamedTemporaryFile() as f:
-                    f.write(body)
-                    f.flush()
-                    return app.restore(f.name, q.get("scenes") == "1")
+                with temporary(body) as name:
+                    return app.restore(name, q.get("scenes") == "1")
             if path == "/add":
-                with tempfile.NamedTemporaryFile() as f:
-                    f.write(body)
-                    f.flush()
-                    return app.add(q["name"], f.name, q.get("mono") == "1",
+                with temporary(body) as name:
+                    return app.add(q["name"], name, q.get("mono") == "1",
                                    int(q["kbps"]) if q.get("kbps") else None)
             raise ValueError(path)
 
@@ -669,6 +691,37 @@ def gui(link, browser=True):
     finally:
         server.server_close()
         journal.write("program", "closed")
+
+
+def check(link):
+    """Tests the connection. It only sends requests that read: state, name of
+    the patches and contents of the flash."""
+    state = link.state()
+    n = state["patch"]
+    name = f" {link.name(n)}" if n < st.USER_PATCHES else ""
+    print(f"scene mode {VERSION}, patch {n + 1}{name}, "
+          f"scene {state['scene']}")
+    times = []
+    for _ in range(200):
+        start = time.perf_counter()
+        link.state()
+        times.append(1000 * (time.perf_counter() - start))
+    times.sort()
+    print(f"200 requests: {times[100]:.1f} ms each, the slowest "
+          f"{times[-1]:.1f} ms")
+    start, bad = time.perf_counter(), 0
+    sectors = [st.DIRECTORY, *range(st.CONFIGS, st.CONFIGS + 19)]
+    for sector in sectors:
+        try:
+            link.read_sector(sector)        # it compares the CRC
+        except st.StoreError as e:
+            bad += 1
+            print(f"sector {sector}: {e}")
+    print(f"{len(sectors)} sectors read in "
+          f"{time.perf_counter() - start:.1f} s, {bad} with errors")
+    print("result:", "NOT right" if bad else
+          "the connection works. Nothing has been written")
+    return not bad
 
 
 def status(link):
@@ -735,9 +788,15 @@ def restore(link, path, scenes):
 def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    if sys.platform == "win32":
+        p.add_argument("--midi", metavar="NAME", help="name of the MIDI port "
+                       "of the pedal, or part of it, if it is not found")
+        # A name the console cannot show must not stop the program.
+        sys.stdout.reconfigure(errors="replace")
     sub = p.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gui")
     g.add_argument("--no-browser", action="store_true")
+    sub.add_parser("check")
     sub.add_parser("status")
     a = sub.add_parser("add")
     a.add_argument("files", nargs="+")
@@ -749,14 +808,15 @@ def main():
     b.add_argument("file")
     b.add_argument("--audio", action="store_true")
     a = p.parse_args()
-    card = scene_probe.find_card()
-    port = scene_probe.midi_port(card[0]) if card else None
-    if not port:
-        sys.exit("error: pedal not found (is it connected over USB?)")
-    midi = scene_probe.open_link(port)
+    if getattr(a, "midi", None):
+        Link.pattern = re.compile(re.escape(a.midi), re.I)
+    link, midi = None, scene_probe.open_pedal(Link.pattern)
     try:
         link = Link(midi)
-        if a.cmd == "gui":
+        if a.cmd == "check":
+            if not check(link):
+                sys.exit(1)
+        elif a.cmd == "gui":
             gui(link, not a.no_browser)
         elif a.cmd == "status":
             status(link)
@@ -774,7 +834,7 @@ def main():
     except (st.StoreError, OSError) as e:
         sys.exit(f"error: {e}")
     finally:
-        midi.close()
+        (link.port if link else midi).close()   # a new one if it reconnected
 
 
 if __name__ == "__main__":

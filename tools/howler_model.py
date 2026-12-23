@@ -36,7 +36,7 @@ JOBS = int(os.environ.get("JOBS", os.cpu_count() or 1))
 N = 64
 PARAMS = ("Amount", "Mode", "Harmonic", "Attack", "Release", "Growl",
           "Wander", "Sens", "Track")
-DEFAULTS = (180, 0, 64, 90, 60, 64, 50, 128, 180)
+DEFAULTS = (180, 0, 64, 90, 140, 64, 50, 128, 180)
 HARMONICS = 6
 
 # --- Pitch detection
@@ -235,8 +235,7 @@ class Howler:
         before = self.levels[-28]           # 41 ms ago
         self.levels = self.levels[1:] + [level]
         start = 10 ** ((-28 - 30 * sens) / 20)
-        # Mode II listens to the string until it is much weaker.
-        end = start * 10 ** ((-14 - 14 * mode) / 20)
+        end = start * 10 ** (-28 / 20)
         if level > 2.0 * min(self.levels[-28:]) and level > start and \
                 self.since > 40:
             self.since = self.unclear = 0
@@ -261,7 +260,7 @@ class Howler:
                 self.unclear = 0
 
         hold = mode and p[4] >= 250
-        tail = 0.05 * 60 ** release
+        tail = 0.2 * 50 ** release
         if self.on:
             if self.age < 50 or level > self.ref:
                 self.ref = level
@@ -272,7 +271,15 @@ class Howler:
                     self._stop(0.03, "mute")
                     self.muted = True
                 elif level < end:
-                    self._stop(min(tail, 0.15) if mode else tail, "end")
+                    # Slowly: the string can no longer be heard, but nobody
+                    # stopped it, and the note goes on for a while.
+                    # A palm mute falls at more than 60 dB/s from the start.
+                    fall = db(self.ref) - db(level)
+                    if level < 0.4 * before or fall > 60 * self.age * N / FS:
+                        self._stop(0.03, "mute")
+                        self.muted = True
+                    else:
+                        self._stop(tail, "end")
 
         time = 0.01 * 50 ** attack if mode else 0.1 * 40 ** attack
         if self.on:

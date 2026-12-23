@@ -225,6 +225,16 @@ class Howler:
 
     def _follow(self, f, level, mode, track):
         """A new reading of the pitch."""
+        if self.on and self.since >= 60:
+            # With no attack, an octave of the note is still the note: it does
+            # not jump there, but it follows its bends. Its third harmonic
+            # says nothing.
+            k = round(max(f, self.f0) / min(f, self.f0))
+            same = f / k if f > self.f0 else f * k
+            if k in (2, 4) and abs(cents(same, self.f0)) < 100:
+                f = same
+            elif k == 3 and abs(cents(same, self.f0)) < 35:
+                return
         if self.on and abs(cents(f, self.f0)) < 130:
             c = 0.5 if self.age < 40 else 0.6 * track
             self.f0 += c * (f - self.f0)
@@ -244,12 +254,7 @@ class Howler:
         self.other = (f, n)
         need = 2
         if self.on:
-            ratio = max(f, self.f0) / min(f, self.f0)
-            whole = abs(cents(ratio, round(ratio))) < 100
             attack = self.since < 60
-            if whole and not attack:        # an octave: a wrong reading
-                self.other = (0.0, 0)
-                return
             need = 3 if attack else 5
             if self.clear < 0.93 and not attack:    # several strings
                 need *= 2

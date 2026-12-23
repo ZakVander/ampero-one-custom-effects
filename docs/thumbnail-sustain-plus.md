@@ -12,7 +12,8 @@ effect. The desktop editor (Ampero Editor) shows one thumbnail per effect in
 the FX1 block effect list; it must look like one more of the same family.
 
 Thumbnails to attach with this text, as a style reference: `Leslie.png` (the
-closest one: nine controls and a graphic panel), `Wave Shaper.png` and
+closest one: nine controls and a graphic panel, although its knobs are
+placed differently), `Wave Shaper.png` and
 `Asym Gate.png`, from `effects/thumbnails/280px`. Their style must be
 imitated, none of them copied.
 
@@ -64,9 +65,18 @@ imitated, none of them copied.
   7. **Wander**: slow drift of pitch and level.
   8. **Sens**: sensitivity.
   9. **Track**: how closely it follows bends.
-- **Layout:** as in `Leslie.png` and in the editor's own panel: 5 small
-  controls on top (Amount, Mode, Harmonic, Attack, Release) and 4 below
-  (Growl, Wander, Sens, Track), all nine with their name.
+- **Layout:** the same as the effect's panel in the editor, symmetrical, with
+  the **Mode switch in the center** and four small knobs on each side of it:
+
+  | Left | | Center | Right | |
+  |---|---|---|---|---|
+  | Amount | Harmonic | **Mode** | Attack | Release |
+  | Growl | Wander | **I / II** | Sens | Track |
+
+  The switch is vertical, about as tall as the space between the two rows of
+  knobs, centered between them, with "I" at the top, "II" at the bottom and
+  "Mode" underneath. The knobs are the same size, aligned in two rows and four
+  columns, each one with its name.
 
 ## Suggested look
 
@@ -102,10 +112,12 @@ imitated, none of them copied.
 > "Sustain+", subtitle "Feedback & Sustain": it makes a guitar note grow into
 > singing feedback, or holds it for as long as you like. Deep crimson body,
 > darker towards the bottom, cream lettering, and the "+" as a glowing amber
-> accent. Small controls in two rows, each with its name underneath: on top
-> Amount, Mode (a small two-position switch marked I and II), Harmonic,
-> Attack, Release; below Growl, Wander, Sens, Track. In the middle, the name,
-> large. Under it, a dark panel with one glowing string that vibrates as a
+> accent. The controls go at the top, in a symmetrical layout: a vertical
+> two-position switch in the center, marked I (up) and II (down), with its name
+> "Mode" underneath, and four small equal knobs on each side, in two rows. Top
+> row, from left to right: Amount, Harmonic, (switch), Attack, Release. Bottom
+> row: Growl, Wander, (switch), Sens, Track. Each knob has its name underneath.
+> Below the controls, the name, large. Under it, a dark panel with one glowing string that vibrates as a
 > standing wave and grows from left to right, with one or two fainter
 > harmonics inside. At the bottom, an amber LED and a metal footswitch. "OUT"
 > on the left edge and "IN" on the right. It must be easy to read at 140 px
@@ -116,6 +128,8 @@ imitated, none of them copied.
 - [ ] Two PNG files with a transparent background, 280 x 498 and 140 x 249 px,
   named `Sustain+.png`.
 - [ ] Nine controls with the exact names above; Mode is a switch (I / II).
+- [ ] Symmetrical: the switch in the center, four knobs on each side, in the
+  order of the table.
 - [ ] The name reads "Sustain+", with the plus sign clearly visible.
 - [ ] Same family as the reference thumbnails: top view, knobs, jacks, LED,
   footswitch.

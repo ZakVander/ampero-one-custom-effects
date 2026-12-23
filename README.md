@@ -231,8 +231,8 @@ A **scene** is another version of the same patch, and it can start an **audio
 file stored in the pedal**, such as a backing track, while you play live. The
 computer is only needed to set it up.
 
-> **Stable so far, still being tested.** Version 35 has been used on one pedal
-> only; 37 (sequences) is still to be tried on it. Some early test versions hung the pedal, several times on
+> **Stable so far, still being tested.** The current version is 37, used on one
+> pedal only. Some early test versions hung the pedal, several times on
 > pressing SAVE, and needed a power cycle; nothing already saved was lost in
 > those hangs. That has not happened since version 25. An early version did
 > lose patches, which had to be put back from a backup: **always keep one**.

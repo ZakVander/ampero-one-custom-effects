@@ -1170,8 +1170,8 @@ as painted whole).
 
 ## Version 36: sequences, a mute for all, and CTRL at once (2026-12-23)
 
-Asked by the user, with previews approved before the code. Not yet tested on
-the device.
+Asked by the user, with previews approved before the code. On the device since
+version 37.
 
 - **Sequences.** Flag 16 of a scene (`NEXT`): when its audio ends, the pedal
   goes to the next number. A run of scenes with it, and the one after them, is
@@ -1208,7 +1208,7 @@ with touches at random) in `test_arm_scenes.py`; `Page.test_sequences` in
 
 Asked by the user: with version 36 the next file was opened when the last one
 had ended (its check, and four frames decoded: 15-25 ms by calculation).
-Not yet tested on the device.
+Tried on the device by the user on 2026-12-23: it works.
 
 - **Joined audio.** The ring holds 1.5 s. When the audio of a scene is all
   decoded, `join_next` opens that of the next one and decodes it behind, from

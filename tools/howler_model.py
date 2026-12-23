@@ -140,6 +140,18 @@ def strongest(h):
     return PARTIALS[i] * 2 ** (s / 12)
 
 
+class Voice:
+    """The oscillators of one note."""
+
+    def __init__(self):
+        self.osc = [(1.0, 0.0)] * HARMONICS
+        self.w = [0.0] * HARMONICS          # weights, where they go and
+        self.target_w = [0.0] * HARMONICS   # the turn per sample
+        self.turns = [(1.0, 0.0)] * HARMONICS
+        self.env = self.gain = self.pull = 0.0
+        self.dc = [0.0, 0.0]
+
+
 class Howler:
     def __init__(self):
         self.lp = [[0.0, 0.0] for _ in ANTIALIAS]
@@ -148,18 +160,18 @@ class Howler:
         self.energy = [0.0] * 10            # of the last blocks: 14.5 ms
         self.levels = [0.0] * 48            # 70 ms
         self.count = 0
-        self.osc = [(1.0, 0.0)] * HARMONICS
-        self.w = [0.0] * HARMONICS
+        # The note, and the one before it while it fades out.
+        self.voice, self.old = Voice(), Voice()
         self.on = False                     # there is a note
         self.f0, self.ref, self.age = 0.0, 0.0, 0
-        self.grown, self.env, self.gain = 0.0, 0.0, 0.0
+        self.grown = 0.0
+        self.old_fade, self.clearing = 0.0, False
         self.fade = 0.0                     # factor per block when it ends
         self.muted = False                  # stopped, and no attack since
         self.other = (0.0, 0)               # another note, times seen
         self.since = 999                    # blocks since the last attack
         self.clear, self.lift = 0.0, 1
         self.seed, self.drift = 1, [0.0, 0.0]
-        self.dc = [0.0, 0.0]
         self.growl = None
         self.events = []                    # for the measurements
 
@@ -186,6 +198,13 @@ class Howler:
         return v - v * v * v / 3
 
     def _start(self, f, level, mode):
+        # The new note comes in while the last one fades out. If one was still
+        # fading, the weaker of the two makes room.
+        if self.voice.gain >= self.old.gain:
+            self.voice, self.old = self.old, self.voice
+        self.clearing = True                # what is left of the weaker one
+        self.old.pull = 0.0
+        self.old_fade = math.exp(-N / FS / (0.05 if mode else 0.12))
         self.on, self.f0, self.ref, self.age = True, f, level, 0
         self.grown, self.fade, self.other = 0.0, 0.0, (0.0, 0)
         self.lift = 1
@@ -217,7 +236,10 @@ class Howler:
             ratio = max(f, self.f0) / min(f, self.f0)
             whole = abs(cents(ratio, round(ratio))) < 60
             # An octave with no attack is almost always an error.
-            need = 14 if whole and self.since > 60 else 3
+            attack = self.since < 60
+            need = 3 if attack else 14 if whole else 8
+            if self.clear < 0.93:           # several strings
+                need *= 2
         if n >= need:
             self._start(f, level, mode)
 
@@ -255,7 +277,11 @@ class Howler:
                 # Once after each attack.
                 if self.unclear >= UNCLEAR and (
                         not self.on or self.age > self.since):
-                    self._start(strongest(self.hist), level, mode)
+                    f = strongest(self.hist)
+                    if self.on and abs(cents(f, self.f0)) < 130:
+                        self.age = 0        # the same note goes on
+                    else:
+                        self._start(f, level, mode)
             else:
                 self.unclear = 0
 
@@ -282,7 +308,16 @@ class Howler:
                         self._stop(tail, "end")
 
         time = 0.01 * 50 ** attack if mode else 0.1 * 40 ** attack
-        if self.on:
+        v = self.voice
+        if self.clearing:                   # in some 20 ms, without a click
+            v.env, v.pull = 0.7 * v.env, 0.0
+            if v.gain < 3e-4:
+                v.env = v.gain = 0.0
+                v.dc = [0.0, 0.0]
+                self.clearing = False
+        if self.clearing:
+            pass
+        elif self.on:
             self.grown = min(1.0, self.grown + N / FS / time)
             g = self.grown
             shape = g * g * (3 - 2 * g)
@@ -291,9 +326,11 @@ class Howler:
                 target = self.ref * lost * min(1.0, 4 * amount)
             else:
                 target = self.ref * 1.4 * amount
-            self.env = target * shape * 2 ** 0.5
+            # Never at once: 10 ms up and 30 ms down.
+            target *= shape * 2 ** 0.5
+            v.env += (0.135 if target > v.env else 0.047) * (target - v.env)
         else:
-            self.env *= self.fade
+            v.env *= self.fade
 
         # Drift of pitch and level, a slow random walk.
         for i in (0, 1):
@@ -311,37 +348,35 @@ class Howler:
         w = [v if (h + 1) * base < 5000 else 0.0 for h, v in enumerate(w)]
         size = math.sqrt(sum(v * v for v in w))
         w = [v / size for v in w] if size else [1.0] + [0.0] * 5
-        self.target_w = w
+        self.old.env *= self.old_fade
+        if self.clearing:
+            return swell
+        v.target_w = w
         turn = 2 * math.pi * base / FS
-        self.turns = [(math.cos(turn * h), math.sin(turn * h))
-                      for h in range(1, HARMONICS + 1)]
+        v.turns = [(math.cos(turn * h), math.sin(turn * h))
+                   for h in range(1, HARMONICS + 1)]
         # How much the guitar pulls their phase: only while it is clear.
         heard = self.on and self.clear > 0.8 and level > 2 * end
         pull = 0.25 * 2 * math.pi * self.f0 / FS * (
             1.0 if self.age < 40 else track)
-        self.pull = pull / max(level, 1e-6) if heard else 0.0
-        return self.env * swell
+        pull = pull / max(level, 1e-6) if heard else 0.0
+        # Little by little, or it clicks; at once while it is silent.
+        v.pull = pull if v.gain < 1e-3 else v.pull + 0.1 * (pull - v.pull)
+        return swell
 
     # --- Once per sample
 
-    def block(self, x, p):
-        gain = self._control(x, p)
-        g, dg = self.gain, (gain - self.gain) / N
-        self.gain = gain
-        w, dw = self.w, [(t - v) / N for t, v in zip(self.target_w, self.w)]
-        osc, turns, pull = self.osc, self.turns, self.pull
+    def _add(self, voice, x, out, swell):
+        """Adds a voice to out."""
+        gain = voice.env * swell
+        g, dg = voice.gain, (gain - voice.gain) / N
+        voice.gain = gain
+        w = voice.w
+        dw = [(t - v) / N for t, v in zip(voice.target_w, w)]
+        osc, turns, pull = voice.osc, voice.turns, voice.pull
         drive, bias, makeup = self.drive, self.bias, self.makeup
-        dc_x, dc_y = self.dc
-        (s1, s2), (s3, s4) = self.lp
-        (b0, b1, b2, a1, a2), (c0, c1, c2, d1, d2) = ANTIALIAS
-        out, low = [], []
+        dc_x, dc_y = voice.dc
         for n, v in enumerate(x):
-            y = b0 * v + s1
-            s1, s2 = b1 * v - a1 * y + s2, b2 * v - a2 * y
-            z = c0 * y + s3
-            s3, s4 = c1 * y - d1 * z + s4, c2 * y - d2 * z
-            if n % DEC == 0:
-                low.append(z)
             g += dg
             mix = 0.0
             for h in range(HARMONICS):
@@ -354,10 +389,26 @@ class Howler:
             q = makeup * self._clip(drive * mix + bias)
             dc_y = q - dc_x + 0.9985 * dc_y
             dc_x = q
-            out.append(v + g * dc_y)
+            out[n] += g * dc_y
+        voice.dc = [dc_x, dc_y]
+
+    def block(self, x, p):
+        swell = self._control(x, p)
+        (s1, s2), (s3, s4) = self.lp
+        (b0, b1, b2, a1, a2), (c0, c1, c2, d1, d2) = ANTIALIAS
+        out, low = list(x), []
+        for n, v in enumerate(x):
+            y = b0 * v + s1
+            s1, s2 = b1 * v - a1 * y + s2, b2 * v - a2 * y
+            z = c0 * y + s3
+            s3, s4 = c1 * y - d1 * z + s4, c2 * y - d2 * z
+            if n % DEC == 0:
+                low.append(z)
         self.lp = [[s1, s2], [s3, s4]]
-        self.dc = [dc_x, dc_y]
         self.hist = self.hist[len(low):] + low
+        self._add(self.voice, x, out, swell)
+        if self.old.gain > 1e-5:
+            self._add(self.old, x, out, swell)
         return out
 
 

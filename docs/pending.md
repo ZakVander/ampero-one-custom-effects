@@ -1,7 +1,7 @@
 # Pending work
 
 What is still open in the scene mode (`docs/scenes.md`,
-`build_firmware.py --scenes`). Last review: 2026-12-21, firmware version 35
+`build_firmware.py --scenes`). Last review: 2026-12-21, firmware version 36
 (on the pedal, released in v1.1.0): stable in use so far, still being
 tested.
 

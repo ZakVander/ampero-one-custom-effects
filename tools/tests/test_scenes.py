@@ -571,6 +571,43 @@ class Page(unittest.TestCase):
         self.assertEqual(json.loads(self.ask(
             "POST", "/save?slot=3", "null")[1])["exists"], False)
 
+    def test_sequences(self):
+        """Version 36: runs of scenes on and with audio."""
+        patch = json.loads(self.ask("POST", "/patch?slot=3")[1])
+        self.app.store.files[0] = st.File("a", ((st.DIRECTORY + 1, 1),), 100,
+                                          48000, 0, 2, 0)
+        self.app.store._write_directory()
+        sc = patch["scenes"]
+        for s in sc:
+            self.assertIs(s["goes_on"], False)
+            s.update(used=True, file=0)
+
+        def save():
+            return self.ask("POST", "/save?slot=3", json.dumps(patch))
+        for n in (1, 2, 7, 15):                 # E2-E4, E8-E9, E16
+            sc[n]["goes_on"] = n != 15
+        status, data = save()
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["scenes"], sc)
+        c = self.app.store.config(3)
+        self.assertEqual(st.sequences(c.scenes), [(2, 4), (8, 9)])
+        for n, key, wrong in ((1, "used", False), (3, "used", False),
+                              (2, "file", None), (3, "times", 0),
+                              (8, "file", None), (15, "goes_on", True)):
+            good, sc[n][key] = sc[n][key], wrong
+            status, data = save()
+            sc[n][key] = good
+            self.assertEqual(status, 400, (n, key))
+        self.assertEqual(self.app.store.config(3), c)
+        sc[4].update(used=False, file=None, times=0)    # in none
+        self.assertEqual(save()[0], 200)
+        with self.assertRaises(st.StoreError):          # used by scenes
+            self.app.store.delete(0)
+        for s in sc:                            # a page of before
+            del s["goes_on"]
+        self.assertEqual(save()[0], 200)
+        self.assertEqual(st.sequences(self.app.store.config(3).scenes), [])
+
     def test_watch_notices_a_save(self):
         def ask(path):
             return json.loads(self.ask("POST", path)[1])

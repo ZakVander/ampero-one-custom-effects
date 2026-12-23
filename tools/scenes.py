@@ -35,7 +35,7 @@ import alsa_midi
 import scene_probe
 import scene_store as st
 
-VERSION = 35                     # arm/scenes/scenes.c
+VERSION = 36                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "scenes.html")
 LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work",
@@ -374,6 +374,7 @@ class App:
             dict(used=s.used, file=s.file, mono=s.mono, volume=s.volume,
                  times=s.times, lowpass=s.lowpass, cutoff=s.cutoff,
                  highpass=s.highpass, high_cutoff=s.high_cutoff,
+                 goes_on=s.goes_on,
                  parameters=len(s.places()) - effects(s) - s.own_order
                  - s.own_pedal - s.own_quick, effects=effects(s),
                  order=s.own_order, pedal=s.own_pedal > 0,
@@ -388,7 +389,8 @@ class App:
             (bool(s["used"]), None if s["file"] is None else int(s["file"]),
              bool(s["mono"]), int(s["volume"]), int(s["times"]),
              bool(s["lowpass"]), int(s["cutoff"]),
-             bool(s["highpass"]), int(s["high_cutoff"])) for s in data["scenes"]]
+             bool(s["highpass"]), int(s["high_cutoff"]),
+             bool(s.get("goes_on"))) for s in data["scenes"]]
         self.store.set_config(slot, data and int(data["volume"]), scenes,
                               data and int(data["balance"]),
                               data and filters_of(data["master"]))
@@ -487,7 +489,8 @@ def describe(app, path, q, body):
                     "no audio" if s["file"] is None else audio(s["file"])) +
                     f", {s['times']} {'time' if s['times'] == 1 else 'times'}"
                     f", volume {s['volume']}" + ", mono" * bool(s["mono"])
-                    + filters_text(s)
+                    + filters_text(s) +
+                    ", goes on to the next one" * bool(s.get("goes_on"))
                     for i, s in enumerate(data["scenes"]) if s["used"])
         if path == "/copy":
             return (f"copy scene {q['source']} to {q['scene']} "

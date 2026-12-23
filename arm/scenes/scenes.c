@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 35
+#define VERSION 36
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -62,6 +62,8 @@
 #define MUTED       (*(volatile uint32_t *)0x2000621cu)
 #define SLOT        (*(volatile uint16_t *)(STATE + 0x1e6))   /* loaded patch */
 #define MILLIS      (*(volatile uint32_t *)(STATE + 0x5a4))
+#define SCREEN      (*(volatile uint32_t *)(STATE + 0x538))     /* 1: home */
+#define SAVE_SCREEN 3u
 #define HOME_EDIT   (*(volatile uint8_t *)(0x200053fc + 3))   /* home screen: value being edited */
 /* Number of effects of a module; a larger one stops the pedal. */
 #define EFFECTS(m)  (*(const volatile uint16_t *)(0x803655c0 + 2 * (m)))
@@ -73,6 +75,9 @@
 #define USER_PATCHES 99
 #define FLASH_SIZE 0x800000u
 #define SECTOR  4096u
+
+/* For the audio interrupt: the rest is compiled to be small. */
+#define FAST __attribute__((optimize("O2")))
 
 static uint32_t min(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
@@ -638,7 +643,9 @@ typedef struct {
 #define FILES 64
 _Static_assert(sizeof(file_t) == 64, "file_t");
 
-enum { USED = 1, MONO = 2, LOWPASS = 4, HIGHPASS = 8 };
+/* NEXT, only in a scene: when its audio ends, the pedal goes to the next
+ * number. Scenes that follow one another so are a sequence. */
+enum { USED = 1, MONO = 2, LOWPASS = 4, HIGHPASS = 8, NEXT = 16 };
 typedef struct {
     uint8_t flags, file;        /* file: number + 1, 0 = none */
     uint8_t volume;
@@ -760,7 +767,8 @@ static uint32_t wanted_times;
 static volatile uint32_t written, read;         /* samples, not wrapped */
 static volatile uint32_t last;  /* where it ends; ~0: not known yet */
 static volatile int active, stop;
-static int muted;               /* with the encoder, until another scene */
+static volatile int finished;   /* the audio has sounded all its times */
+static int muted;               /* with the encoder, all the scenes */
 static volatile int32_t target[2];      /* gain, 65536 = 1: left, right */
 static int32_t gain[2];
 static uint32_t slowest, gaps_heard;            /* measurements */
@@ -878,7 +886,7 @@ static void retune(void)
 
 /* Sample of a channel, with EXTRA bits more. What each division leaves is
  * added to the next one: without it, low cutoffs would not get to 0. */
-static int32_t filtered(filter_t *f, uint32_t channel, int32_t x)
+FAST static int32_t filtered(filter_t *f, uint32_t channel, int32_t x)
 {
     int32_t s1 = f->channel[channel].s1, s2 = f->channel[channel].s2;
     int32_t v = x - s2, v1, v2;
@@ -903,7 +911,8 @@ static void play(uint32_t f, int mono, uint32_t times)
     wanted = times ? f : 0;
     wanted_times = min(times, MOST_TIMES);
     wanted_mono = mono;
-    stop = 1;
+    stop = 1;                   /* first: then the interrupt cannot set it */
+    finished = 0;
 }
 
 static int rewind_file(void)
@@ -1052,7 +1061,7 @@ static void open_file(uint32_t f)
 /* Audio interrupt: adds a block to the stereo USB audio, which then goes
  * to the DSP. out is the block of the mono ARM voice. Returns 0 to let the
  * original voice run. */
-int scenes_audio(int32_t *out, uint32_t n)
+FAST int scenes_audio(int32_t *out, uint32_t n)
 {
     uint32_t many = filters;
     int mono = mono_all;
@@ -1093,8 +1102,11 @@ int scenes_audio(int32_t *out, uint32_t n)
         }
     }
     read += count;
-    if (ending || read == last)
+    if (ending || read == last) {
         active = 0;
+        /* A damaged file is cut: a sequence stays there. */
+        finished = !ending && !file.left && !file.again;
+    }
     else if (count < n)
         gaps_heard++;
     return 1;
@@ -1120,7 +1132,6 @@ static void choose_filters(void)
 
 static void start_audio(void)
 {
-    muted = 0;
     if (scene == 0) {
         play(0, 0, 0);
         return;
@@ -1217,7 +1228,8 @@ static void refresh(void)
         return;
     stale = 0;
     scene = 0;
-    muted = 0;
+    if (!saved)
+        muted = 0;
     play(0, 0, 0);
     if (loaded)
         read_modules(&stored);
@@ -1456,12 +1468,23 @@ static uint32_t scene_state(void)
         telling << 16;
 }
 
+static uint8_t automatic;       /* in a sequence, and CTRL has not cut it */
+
+static int goes_on(uint32_t s)
+{
+    return s && s < SCENES - 1 && (config.scene[s - 1].flags & NEXT) &&
+        (config.scene[s].flags & USED);
+}
+
+/* A sequence only runs from its first scene: going to the next one with CTRL
+ * leaves the rest to the player. */
 static void go_to(uint32_t s)
 {
     static modules_t t;
     if (scene == 0)
         read_modules(&zero);
     scene = s;
+    automatic = goes_on(s) && !goes_on(s - 1);
     start_audio();
     if (s)
         scene_modules(s, &t, 1);
@@ -1520,6 +1543,20 @@ static void next_scene(void)
         if (config.scene[s - 1].flags & USED)
             break;
     go_to(s < SCENES ? s : 0);
+}
+
+/* The audio of a scene has ended. Not on the SAVE screen, which would store
+ * the changes in another scene: when it closes. Muted, nobody hears where
+ * the changes are: they are left to CTRL. */
+static void follow_sequence(void)
+{
+    if (!finished || SCREEN == SAVE_SCREEN)
+        return;
+    finished = 0;
+    if (automatic && !muted && goes_on(scene)) {
+        go_to(scene + 1u);
+        automatic = 1;
+    }
 }
 
 /* Scenes being written, in order, and the bytes of values so far. */
@@ -1638,46 +1675,52 @@ static int keep_scenes(const modules_t *patch)
 
 /* --- Entries from the firmware --- */
 
-/* Mode of each CTRL, a bit each at STATE + 0x4d4: 0 its modules (the next
- * scene here), 1 tap tempo. Holding a CTRL changes it, as FUN_00009344
- * does; the presses of [0x20004d10 + 0xc] and the time of the last one at
- * + 0x10 start again with tap tempo. */
-#define ctrl_mode   FN(0x0001607c, void, uint16_t *, uint32_t)
+/* What a footswitch does when pressed (0-2): 8 is CTRL. In a patch, a CTRL
+ * can turn modules on and off (0), tap the tempo (1) or be the switch of the
+ * pedal (2); as the first, here it goes to the next scene. Holding it makes
+ * it tap the tempo, a bit each at STATE + 0x4d4, but not with scenes. */
+#define FOOT(n)     (*(volatile uint16_t *)(STATE + 0x1fa + 2 * (n)))
+#define FOOT_HELD(n) (*(volatile uint16_t *)(STATE + 0x202 + 2 * (n)))
+#define CTRL_USE(n) (*(volatile uint16_t *)(STATE + 0x4d6) >> 2 * (n) & 3)
+#define CTRL_TAPS(n) (*(volatile uint16_t *)(STATE + 0x4d4) >> (n) & 1)
+#define F_CTRL      8u
 #define set_mode    FN(0x00029c64, void, uint32_t, uint32_t)
-#define TAPS        ((volatile uint32_t *)0x20004d1cu)
 
-/* CTRL footswitch. Events 2-5 are a press of CTRL 1-4, 6-9 holding it.
- * Returns 1 if it has been handled. With scenes a press goes to the next
- * scene; held, the CTRL taps the tempo, as without them, until it is held
- * again (version 34). */
-int scenes_button(uint32_t event)
+/* Events of the footswitches, on every screen (version 36). Byte 7: 0x40 to
+ * 0x42 each one, 0x50 and 0x51 two at once; byte 6: 1 pressed, 0 released, 2
+ * held for half a second, 3 still held. The firmware does CTRL when it is
+ * released, to know if it is being held; with scenes it goes to the next one
+ * when it is pressed, and nothing else. Returns 1 if the firmware must not
+ * see the event. */
+int scenes_foot(const uint8_t *event)
 {
-    uint32_t ctrl = event - 2, held_down = event >= 6 && event <= 9;
-    uint16_t mode = 0;
-    if (held_down)
-        ctrl = event - 6;
-    if (ctrl > 3)
-        return 0;
+    static uint8_t before, was_automatic;       /* scene + 1; 0: none */
+    uint32_t n = event[7] & 15, what = event[6];
     refresh();
     if (!enabled)
         return 0;
-    ctrl_mode(&mode, ctrl);
-    if (held_down) {
-        if (mode) {
-            set_mode(0, ctrl);
-            set_ctrl(scene != 0, ctrl);         /* its light, as it was */
-        } else {
-            set_mode(1, ctrl);
-            TAPS[0] = 0;
-            TAPS[1] = 0;
+    if (event[7] >> 4 == 5) {   /* two at once: it was not a CTRL */
+        if (before) {
+            go_to(before - 1u);
+            automatic = was_automatic;
+            set_ctrl(scene != 0, n + 1);
+            before = 0;
         }
-        return 1;
+        return 0;
     }
-    if (mode)
-        return 0;               /* a tap: FUN_00009344 measures it */
-    next_scene();
-    set_ctrl(scene != 0, ctrl);
-    return 1;
+    if (event[7] >> 4 != 4 || n > 2 || FOOT(n) != F_CTRL || CTRL_USE(n))
+        return 0;
+    if (what == 1) {
+        before = scene + 1;
+        was_automatic = automatic;
+        if (CTRL_TAPS(n))       /* held in a patch without scenes */
+            set_mode(0, n);
+        next_scene();
+        set_ctrl(scene != 0, n);
+        return 0;               /* it does nothing more than take note */
+    }
+    before = 0;                 /* released or held: it was a CTRL */
+    return what == 0 || FOOT_HELD(n) == F_CTRL;
 }
 
 /* Before loading a patch, the firmware cuts its parameters to their range,
@@ -1828,10 +1871,11 @@ void scenes_save_screen(const message_t *m)
     save_screen(m);
 }
 
-/* Event on the home screen. In scenes 1-16 the encoder changes the volume
- * of their audio, and a click mutes it, except while a value chosen on the
- * screen is being edited. In scene 0, which has no audio, both do what they
- * did (asked by the user, version 31). */
+/* Event on the home screen, except while a value chosen on it is being
+ * edited. In scenes 1-16 the encoder changes the volume of their audio; in
+ * scene 0, which has none, it does what it did (asked by the user, version
+ * 31). A click, in any of them, mutes the audio of all the scenes, until
+ * another one or another patch (asked by the user, version 36). */
 int scenes_home(const uint8_t *event)
 {
     uint8_t *v = &levels[scene];
@@ -1839,11 +1883,9 @@ int scenes_home(const uint8_t *event)
     if ((event[7] != 0x30 && !pressed) || HOME_EDIT)
         return 0;
     refresh();
-    if (!enabled || !scene)
+    if (!enabled || (!scene && !pressed))
         return 0;
     if (pressed) {              /* the audio goes on, in silence */
-        if (!current()->file)
-            return 0;
         muted = !muted;
         set_gain();
         return 1;
@@ -1859,7 +1901,6 @@ int scenes_home(const uint8_t *event)
 /* --- Scene on the home screen: "E1 name" ---
  * Only in patches with scenes. "ERR" if the last SAVE could not be done. */
 #define HOME       0x200053fcu
-#define SCREEN     (*(volatile uint32_t *)(STATE + 0x538))      /* 1: home */
 #define HOME_WINDOW (*(volatile uint32_t *)(HOME + 0x40))
 #define HOME_PATCH (*(volatile uint16_t *)(HOME + 0x18))        /* chosen */
 #define HOME_SLOT  (*(volatile uint16_t *)(HOME + 0x1a))        /* loaded */
@@ -2001,6 +2042,7 @@ void scenes_tick(void)
     restart_queue();
     store_fault();
     refresh();
+    follow_sequence();
     show_scene();
     tell_editor();
     tell_monitor();

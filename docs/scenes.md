@@ -1167,3 +1167,39 @@ box in the screen of a scene, and STORE when it lights up. In the emulator a
 step of the knob went from 8.8 to 2.0 million instructions. Test:
 `PedalMenu.test_only_what_changes_is_painted_again` (the screen is the same
 as painted whole).
+
+## Version 36: sequences, a mute for all, and CTRL at once (2026-12-23)
+
+Asked by the user, with previews approved before the code. Not yet tested on
+the device.
+
+- **Sequences.** Flag 16 of a scene (`NEXT`): when its audio ends, the pedal
+  goes to the next number. A run of scenes with it, and the one after them, is
+  a sequence, so nothing else is stored and they cannot overlap. Older
+  versions ignore the flag. `check_sequences` (`scene_store.py`) and `ui.c`
+  only let scenes that are on, with a file and times over 0.
+- The audio interrupt says when a file has sounded whole (`finished`), not
+  when it is stopped or cut by a damaged packet; the main loop
+  (`follow_sequence`) then changes the scene. `automatic` is set on going into
+  the first scene of a sequence, by any means, and cleared by any other change:
+  so CTRL in the middle leaves the rest to the player. On screen 3 (SAVE) it
+  waits, or the changes would be stored in another scene.
+- **Mute.** A click of MENU/VALUE on the home screen mutes the audio of all
+  the scenes, also in scene 0 (`M0`), where the click no longer does what the
+  firmware did. It lasts until another click or another patch; SAVE keeps it.
+  The end of an audio while muted is not used: CTRL decides.
+- **CTRL at once.** The firmware runs a CTRL when it is *released* (byte 6 of
+  the event 0), to know if it is being held (2, after half a second). The hook
+  is now at `FUN_0000ed28`, which gets the events of the footswitches on all
+  the screens, instead of `FUN_00009344`: with scenes, the next one starts at
+  the press (byte 6 = 1) and the rest of that press is dropped, so holding is
+  one press and there is no tap tempo. Only for a CTRL whose use is modules
+  (0 at `STATE + 0x4D6`); patches without scenes are as they were.
+- Two footswitches at once (byte 7 = `0x50`, `0x51`) come after the press of
+  the first: if it was a CTRL, the scene goes back, and its audio starts again.
+- **Room:** our code is compiled with `-Os`, and the audio interrupt with
+  `-O2` (`FAST`); libopus stays as it was.
+
+Tests: `Emulated` (sequences, mute, footswitches) and `PedalMenu` (the tab, also
+with touches at random) in `test_arm_scenes.py`; `Page.test_sequences` in
+`test_scenes.py`.

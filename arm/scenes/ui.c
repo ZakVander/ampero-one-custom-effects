@@ -179,8 +179,8 @@ void scenes_global_update(void)
 
 /* --- What the screens change --- */
 
-enum { V_LIST, V_SCENE, V_COPY_FROM, V_FACTORY };
-enum { NO_QUESTION, ASK_REMOVE, ASK_COPY, ASK_BACK, TOLD_FULL };
+enum { V_LIST, V_SCENE, V_COPY_FROM, V_FACTORY, V_SEQUENCES };
+enum { NO_QUESTION, ASK_REMOVE, ASK_COPY, ASK_BACK, TOLD_FULL, ASK_OFF };
 #define NONE 0xffu
 
 static config_t edit BIG;       /* what is shown, not stored yet */
@@ -194,6 +194,7 @@ static uint8_t view, side, chosen, question, source, focus, dirty, redraw;
  * a scene, bit 7 STORE. */
 static uint8_t changed;
 static uint8_t held = NONE, was_pressed, leave, shown_scene;
+static uint8_t first, picked;   /* of the new sequence; of the chosen one */
 
 static void default_config(config_t *c)
 {
@@ -231,7 +232,7 @@ static void load_edit(void)
     if (!store_read(config_pos(edit_slot), &edit, sizeof edit) ||
         !config_ok(&edit))
         default_config(&edit);
-    dirty = 0;
+    dirty = first = picked = 0;
 }
 
 /* As tools/scene_store.py reads and packs a config, so that both write the
@@ -384,14 +385,93 @@ static int copy_effects(uint32_t to, uint32_t from)
     return put_config(&edit);
 }
 
-/* --- Values: the row of three below, as in GLOBAL --- */
-
 static scene_t *this_scene(void) { return &edit.scene[chosen - 1]; }
 
 static uint32_t times_of(const scene_t *s)
 {
     return s->times ? s->times - 1u : 1u;
 }
+
+/* --- Sequences: scenes in a row, on and with audio, each with NEXT but the
+ * last one. As check_sequences of tools/scene_store.py. --- */
+
+static int linked(uint32_t s)           /* s goes on to s + 1 */
+{
+    return s && s < SCENES - 1 && (edit.scene[s - 1].flags & NEXT);
+}
+
+static int in_sequence(uint32_t s) { return linked(s) || linked(s - 1); }
+
+static uint32_t start_of(uint32_t s)
+{
+    while (linked(s - 1))
+        s--;
+    return s;
+}
+
+static uint32_t end_of(uint32_t s)
+{
+    while (linked(s))
+        s++;
+    return s;
+}
+
+static uint32_t sequence_number(uint32_t s)
+{
+    uint32_t n = 0;
+    for (uint32_t i = 1; i <= s; i++)
+        n += linked(i) && !linked(i - 1);
+    return n;
+}
+
+static void remove_sequence(uint32_t s)
+{
+    for (uint32_t end = end_of(s), i = start_of(s); i < end; i++)
+        edit.scene[i - 1].flags &= ~NEXT;
+    first = picked = 0;
+    dirty = 1;
+}
+
+static int can_join(uint32_t s)
+{
+    const scene_t *c = &edit.scene[s - 1];
+    return s < SCENES && (c->flags & USED) && c->file &&
+        have_file[c->file - 1] && times_of(c) && !in_sequence(s);
+}
+
+/* Can be touched now: the first scene of a new one, with another after it,
+ * or, once it is chosen, the last one. */
+static int can_choose(uint32_t s)
+{
+    if (!first)
+        return can_join(s) && (can_join(s + 1) || can_join(s - 1));
+    for (uint32_t i = first; i <= s; i++)
+        if (!can_join(i))
+            return 0;
+    return s >= first;
+}
+
+static void touch_sequence(uint32_t s)
+{
+    uint32_t from = first;
+    if (from && s > from && can_choose(s)) {
+        for (uint32_t i = from; i < s; i++)
+            edit.scene[i - 1].flags |= NEXT;
+        dirty = 1;
+        first = 0;
+        picked = from;
+        return;
+    }
+    first = picked = 0;
+    if (from)                           /* any other place: not now */
+        return;
+    if (in_sequence(s))
+        picked = start_of(s);
+    else if (can_join(s) && can_join(s + 1))
+        first = s;
+}
+
+/* --- Values: the row of three below, as in GLOBAL --- */
 
 static int step_hz(uint32_t hz, int dir)
 {
@@ -472,13 +552,17 @@ static void turn(uint32_t k, int dir)
         scene_t *s = this_scene();
         uint16_t flags = s->flags;
         if (side == 0 && k == 0) {      /* the files there are, and none */
-            int f = s->file;
-            do
+            int f = s->file, must = in_sequence(chosen);
+            for (uint32_t i = 0; i <= FILES; i++) {
                 f = (f + dir + FILES + 1) % (FILES + 1);
-            while (f && !have_file[f - 1]);
-            s->file = f;
+                if (f ? have_file[f - 1] : !must) {
+                    s->file = f;        /* in a sequence, never none */
+                    break;
+                }
+            }
         } else if (side == 0 && k == 1) {
-            uint32_t t = clamp((int)times_of(s) + dir, 0, MOST_TIMES);
+            uint32_t t = clamp((int)times_of(s) + dir,
+                               in_sequence(chosen), MOST_TIMES);
             s->times = t == 1 ? 0 : t + 1;
         } else if (side == 0) {
             s->volume = clamp(s->volume + 2 * dir, 0, 100);
@@ -629,7 +713,7 @@ static void button(int x, int y, int w, int h, const char *label, int lit,
 
 /* Places that can be touched. */
 enum {
-    T_BACK = 1, T_STORE, T_REMOVE, T_LEFT, T_RIGHT, T_ON_OFF, T_COPY, T_TEST,
+    T_BACK = 1, T_STORE, T_REMOVE, T_REMOVE_ONE, T_TAB0, T_TAB1, T_LEFT, T_RIGHT, T_ON_OFF, T_COPY, T_TEST,
     T_VALUE0, T_VALUE1, T_VALUE2,         /* the row below */
     T_SETTING0 = 16,                  /* 6 boxes of a scene */
     T_TILE0 = 32,                     /* E0 is T_TILE0, E1-E16 after it */
@@ -686,8 +770,14 @@ static uint32_t hit(int x, int y)
         return NONE;
     if (view != V_COPY_FROM && inside(x, y, 633, 4, 146, 70))
         return T_STORE;
-    if (view == V_LIST && inside(x, y, 10, 228, 96, 126))
-        return T_REMOVE;
+    if (view == V_LIST || view == V_SEQUENCES) {
+        if (inside(x, y, 10, 228, 96, 126))
+            return T_REMOVE;
+        if (inside(x, y, 176, 0, 448, 82))
+            return x < 400 ? T_TAB0 : T_TAB1;
+    }
+    if (view == V_SEQUENCES && inside(x, y, 10, 92, 96, 126))
+        return T_REMOVE_ONE;
     if (view == V_COPY_FROM && inside(x, y, 10, 92, 96, 262))
         return T_TILE0;
     if (view != V_SCENE) {
@@ -708,7 +798,7 @@ static uint32_t hit(int x, int y)
         if (inside(x, y, 502, 282, 200, 70))
             return T_COPY;
     }
-    if (view == V_COPY_FROM)
+    if (view == V_COPY_FROM || view == V_SEQUENCES)
         return NONE;
     if (inside(x, y, 11, 372, 86, 100))
         return T_LEFT;
@@ -720,9 +810,20 @@ static uint32_t hit(int x, int y)
     return NONE;
 }
 
+/* Without a title, the two tabs of the scenes. */
 static void header(const char *title, const char *sub, int store)
 {
     char line[40];
+    if (!title) {
+        for (int i = 0; i < 2; i++) {
+            int on = i == (view == V_SEQUENCES), x = 178 + 224 * i;
+            text(x, 4, 220, 38, i ? "SEQUENCES" : "SCENES", F30, on ? WHITE :
+                 GREY, CENTRE);
+            gui_color(on ? MAIN : DIM);
+            gui_fill(x + 10, 42, x + 209, on ? 45 : 42);
+        }
+        title = "";
+    }
     button(20, 4, 146, 70, "< BACK", 0, 0, held == T_BACK);
     if (store)
         button(633, 4, 146, 70, "STORE", dirty, !dirty, held == T_STORE);
@@ -732,39 +833,58 @@ static void header(const char *title, const char *sub, int store)
             sub = join(num(line, edit_slot + 1), " "), sub = line;
         if (sub == line)
             join(line + strlen(line), fit(patch_name(edit_slot), 16));
-        text(167, 46, 465, 30, sub, F24, MAIN, CENTRE);
+        text(167, 48, 465, 30, sub, F24, MAIN, CENTRE);
     }
     gui_color(EDGE);
     gui_fill(0, 82, 799, 83);
 }
 
+static const uint8_t x_of_text[] = {30, 12};
+
 static void tiles(void)
 {
+    int tab = view == V_SEQUENCES;
     for (uint32_t i = 1; i < SCENES; i++) {
         const scene_t *s = &edit.scene[i - 1];
         int x, y, used = s->flags & USED;
-        int off = !used || (view == V_COPY_FROM && !usable_source(i));
-        int lit = view == V_COPY_FROM ? held == T_TILE0 + i : i == scene &&
+        uint32_t in = tab && in_sequence(i) ? start_of(i) : 0;
+        int off = tab ? !(can_choose(i) || (in && !first)) : !used ||
+            (view == V_COPY_FROM && !usable_source(i));
+        int lit = tab ? i == first || (in && in == picked) :
+            view == V_COPY_FROM ? held == T_TILE0 + i : i == scene &&
             edit_slot == SLOT;
+        int left = x_of_text[tab];
         char label[8];
         tile_place(i, &x, &y);
         box(x, y, 164, 60, off ? BG : PANEL, lit || held == T_TILE0 + i ?
             MAIN : EDGE, lit ? 3 : 2);
         gui_color(off ? DIM : MAIN);
-        gui_fill(x + 10, y + 22, x + 23, y + 35);
+        if (!tab)
+            gui_fill(x + 10, y + 22, x + 23, y + 35);
         join(num(join(label, "E"), i), "");
-        text(x + 30, y + 4, 60, 30, label, F30, off ? DIM : WHITE, LEFT |
+        text(x + left, y + 4, 60, 30, label, F30, off ? DIM : WHITE, LEFT |
              VCENTRE);
-        if (off)
+        if (!used || (off && !tab))
             continue;
+        if (in) {
+            gui_color(off ? DIM : MAIN);
+            gui_fill(x + 104, y + 8, x + 153, y + 31);
+            join(num(join(label, "S"), sequence_number(i)), "");
+            text(x + 104, y + 8, 50, 24, label, F20, BG, CENTRE);
+            gui_color(off ? DIM : WHITE);
+            for (int d = 0; linked(i) && d < 9; d++)
+                gui_fill(x + 142 + d, y + 36 + d, x + 142 + d, y + 53 - d);
+        }
         if (s->file && have_file[s->file - 1]) {
-            text(x + 30, y + 32, 128, 24, fit(names[s->file - 1], 13), F20,
-                 MAIN, LEFT | VCENTRE);
+            text(x + left, y + 32, 128, 24, fit(names[s->file - 1], 13), F20,
+                 off ? DIM : MAIN, LEFT | VCENTRE);
             join(num(join(label, "x"), times_of(s)), "");
-            text(x + 104, y + 4, 54, 30, label, F24, GREY, RIGHT | VCENTRE);
+            if (!tab)
+                text(x + 104, y + 4, 54, 30, label, F24, GREY,
+                     RIGHT | VCENTRE);
         } else {
-            text(x + 30, y + 32, 128, 24, "only effects", F20, GREY,
-                 LEFT | VCENTRE);
+            text(x + left, y + 32, 128, 24, tab ? "no audio" :
+                 "only effects", F20, off ? DIM : GREY, LEFT | VCENTRE);
         }
     }
 }
@@ -860,10 +980,18 @@ static void values_row(const char *const *labels)
     }
 }
 
+/* "S1: E2 to E4". Returns where it ends. */
+static char *sequence_text(char *p, uint32_t s, const char *between)
+{
+    p = join(num(join(p, "S"), sequence_number(s)), between);
+    return num(join(num(p, start_of(s)), " to E"), end_of(s));
+}
+
 static void draw_question(void)
 {
     static const char *const title[] = {
-        "", "REMOVE ALL SCENES?", "", "UNSAVED CHANGES", "IT DOES NOT FIT"};
+        "", "REMOVE ALL SCENES?", "", "UNSAVED CHANGES", "IT DOES NOT FIT",
+        ""};
     static const char *const lines[][2] = {
         {"", ""},
         {"The 16 scenes of this patch are removed.",
@@ -872,27 +1000,70 @@ static void draw_question(void)
          "saved in the other one. Its audio does not change."},
         {"There are changes that are not stored.", ""},
         {"There are too many different effects",
-         "in the scenes of this patch."}};
+         "in the scenes of this patch."},
+        {"", "That sequence will be removed."}};
     static const char *const labels[][3] = {
         {""}, {"CANCEL", "REMOVE"}, {"CANCEL", "COPY"},
-        {"STORE", "DISCARD", "CANCEL"}, {"OK"}};
-    char t[40];
+        {"STORE", "DISCARD", "CANCEL"}, {"OK"}, {"CANCEL", "TURN OFF"}};
+    char t[40], why[40];
+    const char *first_line = lines[question][0];
     box(60, 60, 680, 330, BG, MAIN, 3);
     if (question == ASK_COPY) {
         char *p = join(t, "COPY ");
         p = source ? num(join(p, "SCENE "), source) : join(p, "PATCH");
         num(join(p, " TO SCENE "), chosen);
+    } else if (question == ASK_OFF) {
+        join(num(join(t, "TURN SCENE "), chosen), " OFF?");
+        join(sequence_text(join(why, "It is in "), chosen, " (E"), ").");
+        first_line = why;
     } else {
         join(t, title[question]);
     }
     text(100, 80, 600, 44, t, F34, MAIN, CENTRE);
     for (uint32_t k = 0; k < 2; k++)
-        text(80, 150 + 40 * k, 640, 36, lines[question][k], F24, WHITE,
-             CENTRE);
+        text(80, 150 + 40 * k, 640, 36, k ? lines[question][1] : first_line,
+             F24, WHITE, CENTRE);
     for (uint32_t i = 0; i < answers(); i++)
         button(answer_x(i), 300, 140, 60, labels[question][i],
                i == (question == ASK_BACK ? 0 : 1) && question != TOLD_FULL,
                0, held == T_ANSWER0 + i);
+}
+
+/* The boxes at the left of the tiles: two lines. */
+static void remove_box(int y, uint32_t what, const char *line, int on)
+{
+    int now = held == what && on;
+    uint32_t c = now ? 0 : on ? WHITE : DIM;
+    box(10, y, 96, 126, now ? MAIN : PANEL, now ? MAIN : EDGE, 2);
+    text(10, y + 22, 96, 40, "REMOVE", F20, c, CENTRE);
+    text(10, y + 56, 96, 40, line, F20, c, CENTRE);
+}
+
+static void paint_sequences(void)
+{
+    char t[48], after[48];
+    int some = 0;
+    for (uint32_t i = 1; i < SCENES; i++)
+        some |= linked(i);
+    header(0, "", 1);
+    join(num(join(t, "S"), sequence_number(picked)), "");
+    remove_box(92, T_REMOVE_ONE, picked ? t : "ONE", picked);
+    remove_box(228, T_REMOVE, "ALL", some);
+    tiles();
+    gui_color(EDGE);
+    gui_fill(0, 362, 799, 363);
+    if (picked) {
+        uint32_t end = end_of(picked), next = end + 1;
+        sequence_text(t, picked, ": E");
+        while (next < SCENES && !(edit.scene[next - 1].flags & USED))
+            next++;
+        join(num(join(num(join(after, "It stays in E"), end),
+                      ". CTRL then goes to E"), next % SCENES), ".");
+    }
+    text(20, 376, 760, 44, picked ? t : first ? "Now touch the last one" :
+         "Touch the first scene of a sequence", F30, WHITE, CENTRE);
+    text(20, 422, 760, 40, picked ? after :
+         "Scenes in a row, on and with audio.", F24, GREY, CENTRE);
 }
 
 static void paint(void)
@@ -918,19 +1089,16 @@ static void paint(void)
         return;
     }
     if (view == V_LIST) {
-        header("SCENES", "", 1);
+        header(0, "", 1);
         box(10, 92, 96, 126, PANEL, edit_slot == SLOT && scene == 0 ? MAIN :
             EDGE, 2);
         text(10, 106, 96, 50, "E0", F42, WHITE, CENTRE);
         text(10, 162, 96, 40, "patch", F20, GREY, CENTRE);
-        box(10, 228, 96, 126, held == T_REMOVE ? MAIN : PANEL, held == T_REMOVE ?
-            MAIN : EDGE, 2);
-        text(10, 250, 96, 40, "REMOVE", F20, held == T_REMOVE ? 0 : WHITE,
-             CENTRE);
-        text(10, 284, 96, 40, "ALL", F20, held == T_REMOVE ? 0 : WHITE,
-             CENTRE);
+        remove_box(228, T_REMOVE, "ALL", 1);
         tiles();
         values_row(list_labels);
+    } else if (view == V_SEQUENCES) {
+        paint_sequences();
     } else if (view == V_SCENE) {
         num(join(t, "SCENE "), chosen);
         header(t, "", 1);
@@ -985,6 +1153,9 @@ static void act(uint32_t what)
                 return;
             }
             view = V_SCENE;
+        } else if (q == ASK_OFF && i == 1) {
+            remove_sequence(chosen);
+            this_scene()->flags &= ~USED;
         } else if (q == ASK_BACK && i < 2) {
             if (i == 0)
                 put_config(&edit);
@@ -1008,7 +1179,21 @@ static void act(uint32_t what)
             put_config(&edit);
         break;
     case T_REMOVE:
-        question = ASK_REMOVE;
+        if (view == V_LIST)
+            question = ASK_REMOVE;
+        else                            /* until STORE they can come back */
+            for (uint32_t s = 1; s < SCENES; s++)
+                if (linked(s))
+                    remove_sequence(s);
+        break;
+    case T_REMOVE_ONE:
+        if (picked)
+            remove_sequence(picked);
+        break;
+    case T_TAB0:
+    case T_TAB1:
+        view = what == T_TAB0 ? V_LIST : V_SEQUENCES;
+        first = picked = 0;
         break;
     case T_LEFT:
     case T_RIGHT:
@@ -1017,6 +1202,10 @@ static void act(uint32_t what)
             focus = 0;
         break;
     case T_ON_OFF:
+        if (in_sequence(chosen)) {
+            question = ASK_OFF;
+            break;
+        }
         this_scene()->flags ^= USED;
         dirty = 1;
         break;
@@ -1034,7 +1223,9 @@ static void act(uint32_t what)
             focus = what - T_VALUE0;
         break;
     default:
-        if (what >= T_TILE0 && view == V_COPY_FROM) {
+        if (what > T_TILE0 && view == V_SEQUENCES) {
+            touch_sequence(what - T_TILE0);
+        } else if (what >= T_TILE0 && view == V_COPY_FROM) {
             if (usable_source(what - T_TILE0)) {
                 source = what - T_TILE0;
                 question = ASK_COPY;

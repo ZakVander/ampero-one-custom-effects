@@ -56,6 +56,7 @@ THE_ORDER = 9, 0                # after the modules: order of the chain
 THE_PEDAL = 10                  # to 13: the expression pedals
 THE_QUICK = 14                  # the parameters on the home screen
 USED, MONO, LOWPASS, HIGHPASS = 1, 2, 4, 8
+NEXT = 16                       # of a scene: a sequence goes on to the next one
 LOWEST, HIGHEST = 20, 20000     # of the filters, Hz
 CUTOFF, HIGH_CUTOFF = 5000, 100 # if not chosen: low-pass, high-pass
 MODULES = ("FX1", "FX2", "AMP", "NR", "CAB", "EQ", "FX3", "DLY", "RVB")
@@ -171,6 +172,7 @@ class Scene:
     cutoff: int = CUTOFF        # Hz
     highpass: bool = False      # the same, before the low-pass
     high_cutoff: int = HIGH_CUTOFF
+    goes_on: bool = False       # to the next number, when its audio ends
 
     def places(self):
         """[(module, parameter or THE_EFFECT)] of its values."""
@@ -249,7 +251,7 @@ class Config:
             data += struct.pack(
                 "<4B3H",
                 s.used * USED | s.mono * MONO | s.lowpass * LOWPASS |
-                s.highpass * HIGHPASS,
+                s.highpass * HIGHPASS | s.goes_on * NEXT,
                 0 if s.file is None else s.file + 1, s.volume,
                 0 if s.times == 1 else s.times + 1,     # 0: as before 22
                 s.power_mask, s.power, len(s.values))
@@ -293,9 +295,35 @@ def unpack_config(data):
                             bool(flags & LOWPASS),
                             chosen(cutoffs[SCENES + i], CUTOFF),
                             bool(flags & HIGHPASS),
-                            chosen(cutoffs[i], HIGH_CUTOFF)))
+                            chosen(cutoffs[i], HIGH_CUTOFF),
+                            bool(flags & NEXT)))
         at = min(at + n, end)
     return Config(volume, balance, master, scenes)
+
+
+def sequences(scenes):
+    """[(first, last)] of the scenes that go on by themselves, from 1."""
+    out, first = [], None
+    for n, s in enumerate(scenes, 1):
+        if s.goes_on:
+            first = first or n
+        elif first:
+            out.append((first, n))
+            first = None
+    return out + [(first, len(scenes))] * bool(first)
+
+
+def check_sequences(scenes):
+    """All the scenes of a sequence are on and have an audio that sounds."""
+    if scenes[-1].goes_on:
+        raise StoreError("The last scene cannot go on to another one")
+    for k, (first, last) in enumerate(sequences(scenes), 1):
+        for n in range(first, last + 1):
+            s = scenes[n - 1]
+            if not s.used or s.file is None or not s.times:
+                raise StoreError(f"Scene {n} is in sequence {k}: it has to be "
+                                 "on and with audio. Shorten or remove the "
+                                 "sequence first")
 
 
 def check_cutoffs(*hz):
@@ -387,7 +415,8 @@ class Store:
     def set_config(self, slot, volume, scenes, balance=None, master=None):
         """Changes what is chosen on the PC; what SAVE stored on the pedal
         (modules and parameters) stays. scenes: [(used, file, mono,
-        volume[, times[, lowpass, cutoff[, highpass, cutoff]]])], or None to
+        volume[, times[, lowpass, cutoff[, highpass, cutoff[, goes on]]]])],
+        or None to
         remove the scenes of the patch. balance, master: None leaves them as
         they are."""
         if not 0 <= slot < USER_PATCHES:
@@ -402,7 +431,7 @@ class Store:
                     raise StoreError("That audio file is no longer in the pedal")
                 if not 0 <= level <= 100:
                     raise StoreError("The volume goes from 0 to 100")
-                check_cutoffs(*times[2::2])
+                check_cutoffs(*times[2:5:2])
                 if times and not 0 <= times[0] <= MOST_TIMES:
                     raise StoreError("The audio can play from 0 to "
                                      f"{MOST_TIMES} times")
@@ -414,13 +443,15 @@ class Store:
                 raise StoreError("The balance goes from -100 to 100")
             master = master or old.master
             check_cutoffs(master.high_cutoff, master.cutoff)
-            new = replace(old, volume=volume, balance=balance, master=master,
-                          scenes=[
+            scenes = [
                 replace(s, used=used, file=file, mono=mono, volume=level,
                         **dict(zip(("times", "lowpass", "cutoff", "highpass",
-                                    "high_cutoff"), times)))
-                for s, (used, file, mono, level, *times) in zip(old.scenes, scenes)
-            ]).pack()
+                                    "high_cutoff", "goes_on"), times)))
+                for s, (used, file, mono, level, *times)
+                in zip(old.scenes, scenes)]
+            check_sequences(scenes)
+            new = replace(old, volume=volume, balance=balance, master=master,
+                          scenes=scenes).pack()
         self._write_config(slot, new)
         self.link.reload()
 

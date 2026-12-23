@@ -3,9 +3,11 @@
 An FX1 effect, in place of Fast Gate (FX1 10; FX2 and NR keep theirs). Build
 option `--sustain-plus` (firmware and editor). It finds the note that is
 played and keeps up to six oscillators on its harmonics, locked in phase to
-the guitar, under the dry signal. **Status: on trial. With the first version the
-pedal went silent after some minutes, until the patch was loaded again; the
-cause is being looked for.**
+the guitar, under the dry signal. **Status: works on the
+pedal, still on trial. Twice, with an earlier build, the pedal went silent after
+some minutes until a patch was loaded again. The cause was not found; since the
+guards against broken samples, endless tails and too much level were added it
+has not happened in more than 10 minutes of playing, in another patch.**
 
 It is meant for single notes and has to go before any distortion or amp (a
 fuzz fits in FX2). With chords it follows the strongest partial.

@@ -93,7 +93,11 @@ TB_POSITIONS = ((83, 133), (228, 133), (373, 133))  # like Green Drive
 LS_POSITIONS = ((52, 70), (139, 70), (226, 70), (313, 70), (400, 70),
                 (95, 188), (182, 188), (269, 188), (356, 188))
 LS_KNOB_SIZE = 52
-# Sustain+: like the Leslie, with the I/II menu of Fast Gate for Mode.
+# Sustain+: Mode (the I/II menu of Fast Gate, drawn as a tall switch) in the
+# middle, with four small knobs on each side. The switch is drawn towards the
+# left of its box and has its name below: hence (235, 121), not (226, 129).
+SP_POSITIONS = ((52, 70), (235, 121), (139, 70), (313, 70), (400, 70),
+                (52, 188), (139, 188), (313, 188), (400, 188))
 SP_KINDS = ("knob", "menu") + ("knob",) * 7
 MENU = ("I", "II")
 MENU_SIZE = (80, 90)                # Fast Gate's is 100 x 90
@@ -266,7 +270,7 @@ LESLIE = _target(None, LS_REPLACES, LS_EFFECT, DESCRIPTION_LS, LS_PARAMS,
                  LS_DEFAULTS, LS_POSITIONS, slots=(("FX3", str(LS_SLOT)),))
 LESLIE.knob_size = LS_KNOB_SIZE
 SUSTAIN_PLUS = _target(None, SP_REPLACES, SP_EFFECT, DESCRIPTION_SP,
-                       SP_PARAMS, SP_DEFAULTS, LS_POSITIONS, kinds=SP_KINDS,
+                       SP_PARAMS, SP_DEFAULTS, SP_POSITIONS, kinds=SP_KINDS,
                        slots=(("FX1", str(SP_SLOT)),))
 SUSTAIN_PLUS.knob_size = LS_KNOB_SIZE
 SUSTAIN_PLUS.thumbnail = "Wave Shaper"      # until it has its own

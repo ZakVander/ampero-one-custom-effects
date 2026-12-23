@@ -52,7 +52,7 @@ PARTIALS = [440 * 2 ** ((m - 69) / 12) for m in range(39, 80)]
 # Weight of each harmonic at five positions of the knob.
 SHAPES = ((1, 0, 0, 0, 0, 0), (1, .6, .3, .2, 0, 0), (0, 1, 0, .25, 0, 0),
           (0, 0, 1, 0, 0, .2), (0, 0, .5, 1, .7, .4))
-LIFT = 220.0                            # Hz: mode I takes notes above this
+LIFT = 213.7                            # Hz: mode I takes notes above this
 
 
 def dot(a, b):
@@ -206,7 +206,10 @@ class Howler:
         self.clearing = True                # what is left of the weaker one
         self.old.pull = 0.0
         self.old_fade = math.exp(-N / FS / (0.02 if mode else 0.03))
-        self.on, self.f0, self.ref, self.age = True, f, level, 0
+        # With no attack it goes on as loud as the last one.
+        if not self.on or self.since < 60:
+            self.ref = level
+        self.on, self.f0, self.age = True, f, 0
         self.grown, self.fade, self.other = 0.0, 0.0, (0.0, 0)
         self.duck, self.peak = False, level
         self.lift = 1
@@ -242,10 +245,12 @@ class Howler:
         need = 2
         if self.on:
             ratio = max(f, self.f0) / min(f, self.f0)
-            whole = abs(cents(ratio, round(ratio))) < 60
-            # An octave with no attack is almost always an error.
+            whole = abs(cents(ratio, round(ratio))) < 100
             attack = self.since < 60
-            need = 3 if attack else 14 if whole else 5
+            if whole and not attack:        # an octave: a wrong reading
+                self.other = (0.0, 0)
+                return
+            need = 3 if attack else 5
             if self.clear < 0.93 and not attack:    # several strings
                 need *= 2
         if n >= need:
@@ -298,7 +303,7 @@ class Howler:
         hold = mode and p[4] >= 250
         tail = 0.2 * 50 ** release
         if self.on:
-            if self.age < 50 or level > self.ref:
+            if level > self.ref or self.age < 50 and self.since < 110:
                 self.ref = level
                 self.peak = max(self.peak, level)
             elif mode and amount < 0.97:    # the note still fades, slower

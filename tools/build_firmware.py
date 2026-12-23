@@ -117,6 +117,15 @@ LS_EFFECT = "Leslie"
 LS_PARAMS = ("Speed", "Ramp", "Balance", "Depth", "Drive", "Level", "Width",
              "Mix", "Tone")             # leslie_model.PARAMS
 LS_DEFAULTS = (25, 50, 50, 60, 20, 50, 100, 100, 50)
+# Sustain+ (feedback and sustainer) only in FX1, before any distortion: FX2
+# keeps its Fast Gate. Mode is that of Fast Gate (I and II) and needs nothing.
+SP_SLOT, SP_REPLACES = 10, "Fast Gate"
+SP_MODULES = (("FX1", SP_SLOT, os.path.join(ROOT, "effects", "sustain-plus",
+                                            "sustain_plus_fx1.asm")),)
+SP_EFFECT = "Sustain+"
+SP_PARAMS = ("Amount", "Mode", "Harmonic", "Attack", "Release", "Growl",
+             "Wander", "Sens", "Track")     # sustain_plus_model.PARAMS
+SP_DEFAULTS = (70, 0, 25, 35, 55, 25, 20, 50, 70)
 CPU_LOAD_MODULE = (("FX1", 89, os.path.join(ROOT, "effects", "cpu-load",
                                              "load.asm")),)   # Sound Clone 4
 # Tested on the pedal: stable with the pedal at rest and with less latency
@@ -127,7 +136,7 @@ PEDAL_CONFIRM = 63
 
 
 def effects(gate=True, wave_shaper=True, bazz=False, fuzz=False,
-            tone_bender=False):
+            tone_bender=False, sustain_plus=False):
     """[(arm_slots.Effect, modules)] of the chosen effects."""
     out = []
     if gate:
@@ -147,6 +156,9 @@ def effects(gate=True, wave_shaper=True, bazz=False, fuzz=False,
     if tone_bender:
         out.append((arm_slots.Effect(TB_EFFECT, *TB_SLOT, TB_PARAMS,
                                      TB_DEFAULTS, ()), TB_MODULES))
+    if sustain_plus:
+        out.append((arm_slots.Effect(SP_EFFECT, SP_SLOT, None, SP_PARAMS,
+                                     SP_DEFAULTS, ()), SP_MODULES))
     return out
 
 
@@ -161,7 +173,7 @@ def _sources(modules):
 def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
           counts=None, lowpass=False, deadband=None, lpf_filter=None,
           cpu_load=False, fuzz=False, bazz=False, tone_bender=False,
-          scenes=False, leslie=False):
+          scenes=False, leslie=False, sustain_plus=False):
     """Applies the chosen modifications; returns the new firmware.
     confirm: pedal confirmation counter (None = PEDAL_CONFIRM).
     counts: pedal threshold in counts (None = PEDAL_COUNTS).
@@ -173,7 +185,8 @@ def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
     cpu_load: installs the load module in FX1's Sound Clone 4.
     gate, wave_shaper, bazz, fuzz, tone_bender: the custom effects.
     scenes: the scene mode, with the monitor of GLOBAL.
-    leslie: the Leslie in FX3 (instead of Dirty Octa)."""
+    leslie: the Leslie in FX3 (instead of Dirty Octa).
+    sustain_plus: Sustain+ in FX1 (instead of Fast Gate)."""
     if (confirm is not None or counts is not None or lowpass) and not pedal:
         raise AsmError("the pedal variants require the pedal "
                        "patch")
@@ -193,7 +206,8 @@ def build(fw, pedal=True, gate=True, wave_shaper=True, confirm=None,
             fw, PEDAL_COUNTS if counts is None else counts)
         fw = arm_pedal.set_confirm_count(
             fw, PEDAL_CONFIRM if confirm is None else confirm)
-    chosen = effects(gate, wave_shaper, bazz, fuzz, tone_bender)
+    chosen = effects(gate, wave_shaper, bazz, fuzz, tone_bender,
+                     sustain_plus)
     modules = [m for _, mods in chosen for m in mods]
     if cpu_load:
         modules += list(CPU_LOAD_MODULE)
@@ -270,6 +284,9 @@ def main():
                     help=f"install the Bazz Fuss (instead of {BZ_REPLACES})")
     ap.add_argument("--tone-bender", action="store_true",
                     help=f"install the Tone Bender (instead of {TB_REPLACES})")
+    ap.add_argument("--sustain-plus", action="store_true",
+                    help=f"install Sustain+ in FX1 (instead of "
+                         f"{SP_REPLACES})")
     ap.add_argument("--leslie", action="store_true",
                     help=f"install the Leslie in FX3 (instead of "
                     f"{LS_REPLACES})")
@@ -284,7 +301,8 @@ def main():
                     lowpass=a.pedal_lpf, deadband=a.pedal_zone,
                     lpf_filter=a.pedal_filter, cpu_load=a.load,
                     fuzz=a.fuzz, bazz=a.bazz, tone_bender=a.tone_bender,
-                    scenes=a.scenes, leslie=a.leslie)
+                    scenes=a.scenes, leslie=a.leslie,
+                    sustain_plus=a.sustain_plus)
     except AsmError as e:
         sys.exit(f"error: {e}")
     os.makedirs(os.path.dirname(a.output) or ".", exist_ok=True)
@@ -307,6 +325,7 @@ def main():
                             ("bazz fuss", a.bazz),
                             ("tone bender", a.tone_bender),
                             ("leslie", a.leslie),
+                            ("sustain+", a.sustain_plus),
                             ("scenes", a.scenes)) if on]
     print(f"{a.output}: {', '.join(mods) or 'no changes'}, "
           f"checksum 0x{new[patch.CHECKSUM_OFFSET]:02X}")

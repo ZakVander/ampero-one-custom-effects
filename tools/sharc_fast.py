@@ -70,7 +70,8 @@ def _int(tok):
 
 
 FLOAT_OPS = [
-    (r"(F\d+) \* (F\d+)", "{0}*{1}", False), (r"(F\d+) \+ (F\d+)", "{0}+{1}", True),
+    (r"(F\d+) \* (F\d+)", "{0}*{1}", False),
+    (r"(F\d+) \+ (F\d+)", "{0}+{1}", True),
     (r"(F\d+) - (F\d+)", "{0}-{1}", True), (r"-(F\d+)", "-{0}", True),
     (r"PASS (F\d+)", "{0}+0.0f", True), (r"ABS (F\d+)", "fabsf({0})", True),
     (r"FLOAT (R\d+)", "(float)(s){0}", True),
@@ -310,7 +311,8 @@ class Machine:
     steps and cycles count what has run."""
 
     ERRORS = {1: "PC outside the code", 2: "too many steps",
-              3: "address out of range", 4: "the PC stack was not left empty",
+              3: "address out of range",
+              4: "the PC stack was not left empty",
               5: "the loop stack was not left empty", 6: "loop with LCNTR <= 0"}
 
     def __init__(self, prog):

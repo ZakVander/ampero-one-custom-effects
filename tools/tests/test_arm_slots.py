@@ -133,6 +133,41 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class OnlyFx1(unittest.TestCase):
+    """Sustain+ replaces Fast Gate in FX1 and leaves FX2 as it was, checked
+    by emulating the pedal's own functions."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import arm_emulator as emu
+        except ImportError as e:
+            raise unittest.SkipTest(f"no emulator: {e}")
+        with open(FW, "rb") as f:
+            cls.fw = f.read()
+        effects = [e for e, _ in bf.effects(sustain_plus=True)]
+        cls.old = emu.Pedal(sl.install(cls.fw, effects[:-1]))
+        cls.new = emu.Pedal(sl.install(cls.fw, effects))
+
+    def info(self, p, block, alg):
+        n = p.call(0x18954, block, alg)
+        values = p.u32(p.u32(ap.DEFAULTS + 4 * block) + 4 * alg)
+        return (p.string(p.call(0x15A68, block, alg)),
+                [p.string(p.call(0x1758C, block, alg, k)) for k in range(n)],
+                [p.u16(values + 2 * k) for k in range(n)],
+                [p.call(0x168CC, block, alg, k) for k in range(n)])
+
+    def test_only_that_slot_changes(self):
+        self.assertEqual(self.info(self.new, sl.FX1, bf.SP_SLOT), (
+            bf.SP_EFFECT, list(bf.SP_PARAMS), list(bf.SP_DEFAULTS),
+            [100, 1] + [100] * 7))
+        for block in (sl.FX1, sl.FX2):
+            for alg in range(86):
+                if (block, alg) != (sl.FX1, bf.SP_SLOT):
+                    self.assertEqual(self.info(self.new, block, alg),
+                                     self.info(self.old, block, alg))
+
+
 class Fx3(unittest.TestCase):
     """The Leslie in FX3 (in place of Dirty Octa), checked by emulating the
     pedal's own functions: GetPareNum, GetParaName, GetParaMaxVal, the

@@ -47,7 +47,9 @@ a library: `arm_slots.py` uses their low-level functions.
 
 `gate_model.py` and `wave_shaper_model.py`: the effects in Python, in
 float32 and with the same order of operations as the SHARC modules, which
-must match bit for bit in the simulator (`sharc_sim.py`).
+must match bit for bit in the simulator (`sharc_sim.py`). `sharc_fast.py` is
+the same simulator translated to C (it needs gcc), to run whole recordings
+and estimate cycles.
 
 `fuzz_factory_model.py`: simulation of the Fuzz Factory circuit with the DK
 method (float64), validated against ngspice; `fuzz_ref.py` generates the

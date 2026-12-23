@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reference model of the Howler: guitar feedback and sustainer (FX1).
+"""Reference model of Sustain+: guitar feedback and sustainer (FX1).
 
 It finds the note that is played and keeps up to six oscillators on its
 harmonics, locked in phase to the guitar, before the amplifier:
@@ -17,9 +17,9 @@ The pitch detection is the normalized square difference of McLeod and Wyvill
 Blocks of N samples, as on the pedal. Knobs from 0 to 255, Mode 0 or 1.
 
 Usage:
-  howler_model.py check               measures it with a synthetic guitar
-  howler_model.py demo FOLDER         WAV files to listen to
-  howler_model.py run IN.wav OUT.wav [Knob=VALUE...]   0-100, as on the pedal
+  sustain_plus_model.py check               measures it with a synthetic guitar
+  sustain_plus_model.py demo FOLDER         WAV files to listen to
+  sustain_plus_model.py run IN.wav OUT.wav [Knob=VALUE...]   0-100, as on the pedal
 """
 
 import array
@@ -152,7 +152,7 @@ class Voice:
         self.dc = [0.0, 0.0]
 
 
-class Howler:
+class SustainPlus:
     def __init__(self):
         self.lp = [[0.0, 0.0] for _ in ANTIALIAS]
         self.hist = [0.0] * LONG
@@ -447,7 +447,7 @@ def knobs(**values):
 
 
 def render(x, p, model=None):
-    m, out = model or Howler(), []
+    m, out = model or SustainPlus(), []
     for i in range(0, len(x) - N + 1, N):
         out += m.block(x[i:i + N], p(i / FS) if callable(p) else p)
     return out, m

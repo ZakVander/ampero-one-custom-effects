@@ -45,8 +45,9 @@ WINDOW, LAG_MIN, LAG_MAX = 256, 8, 162  # 68 Hz to 1378 Hz
 HOP = 4                                 # blocks: 5.8 ms
 CLEAR = 0.86                            # clarity of a single note
 
-# Chords have no clear pitch: after UNCLEAR blocks, the strongest partial.
-UNCLEAR, LONG = 90, 1024                # 131 ms; samples at 11025 Hz: 93 ms
+# Chords have no clear pitch: after UNCLEAR blocks, the strongest partial of
+# LONG samples taken at LISTEN (the pedal needs the blocks in between).
+LISTEN, UNCLEAR, LONG = 92, 116, 1024   # 134 and 168 ms; at 11025 Hz: 93 ms
 PARTIALS = [440 * 2 ** ((m - 69) / 12) for m in range(39, 80)]
 
 # Weight of each harmonic at five positions of the knob.
@@ -80,6 +81,11 @@ def db(v):
 
 def cents(a, b):
     return 1200 * math.log2(a / b)
+
+
+def near(a, b, limit):
+    """Less than limit cents apart."""
+    return max(a, b) < min(a, b) * 2 ** (limit / 1200)
 
 
 def pitch(h):
@@ -123,7 +129,7 @@ def pitch(h):
 
 def strongest(h):
     """Hz of the strongest partial between 80 and 780 Hz (a DFT at each
-    semitone, with a Hann window). On the pedal, a few per block."""
+    semitone, with a Hann window). On the pedal, two per block."""
     n = len(h)
     x = [v * (0.5 - 0.5 * math.cos(2 * math.pi * i / n))
          for i, v in enumerate(h)]
@@ -158,7 +164,9 @@ class SustainPlus:
         self.hist = [0.0] * LONG
         self.unclear = 0                    # blocks without a clear pitch
         self.energy = [0.0] * 10            # of the last blocks: 14.5 ms
-        self.levels = [0.0] * 48            # 70 ms
+        self.levels = [0.0] * 28            # 41 ms
+        self.window = self.hist             # what pitch() is working on
+        self.chord = None                   # and strongest()
         self.count = 0
         # The note, and the one before it while it fades out.
         self.voice, self.old = Voice(), Voice()
@@ -179,8 +187,12 @@ class SustainPlus:
     # --- Once per block
 
     def _noise(self):
-        self.seed = (self.seed * 1664525 + 1013904223) & 0xFFFFFFFF
-        return self.seed / 2 ** 31 - 1.0
+        s = self.seed                       # xorshift32
+        s ^= s << 13 & 0xFFFFFFFF
+        s ^= s >> 17
+        s ^= s << 5 & 0xFFFFFFFF
+        self.seed = s
+        return (s - (s >> 31 << 32)) / 2 ** 31
 
     def _shape_for(self, g):
         """Growl: asymmetric soft clipping, with the level of a sine kept."""
@@ -229,13 +241,14 @@ class SustainPlus:
             # With no attack, an octave of the note is still the note: it does
             # not jump there, but it follows its bends. Its third harmonic
             # says nothing.
-            k = round(max(f, self.f0) / min(f, self.f0))
-            same = f / k if f > self.f0 else f * k
-            if k in (2, 4) and abs(cents(same, self.f0)) < 100:
-                f = same
-            elif k == 3 and abs(cents(same, self.f0)) < 35:
-                return
-        if self.on and abs(cents(f, self.f0)) < 130:
+            for k, limit in ((2, 100), (4, 100), (3, 35)):
+                same = f / k if f > self.f0 else f * k
+                if near(same, self.f0, limit):
+                    if k == 3:
+                        return
+                    f = same
+                    break
+        if self.on and near(f, self.f0, 130):
             c = 0.5 if self.age < 40 else 0.6 * track
             self.f0 += c * (f - self.f0)
             self.other = (0.0, 0)
@@ -243,14 +256,14 @@ class SustainPlus:
                 self.duck = False
             return
         if not self.on and self.f0 and self.since < 28 and \
-                abs(cents(f, self.f0)) < 60:
+                near(f, self.f0, 60):
             return              # the samples may still be of the last note
         if self.on and self.since > 60 and level < 0.1 * self.peak:
             # The string is dying and its fundamental may go first: with no
             # attack, that is not another note.
             return
         seen, n = self.other
-        n = n + 1 if seen and abs(cents(f, seen)) < 60 else 1
+        n = n + 1 if seen and near(f, seen, 60) else 1
         self.other = (f, n)
         need = 2
         if self.on:
@@ -272,19 +285,21 @@ class SustainPlus:
 
         self.energy = self.energy[1:] + [dot(x, x)]
         level = math.sqrt(sum(self.energy) / (10 * N))
-        before = self.levels[-28]           # 41 ms ago
+        before = self.levels[0]             # 41 ms ago
         self.levels = self.levels[1:] + [level]
         start = 10 ** ((-28 - 30 * sens) / 20)
         end = start * 10 ** (-28 / 20)
-        if level > 2.0 * min(self.levels[-28:]) and level > start and \
+        if level > 2.0 * min(self.levels) and level > start and \
                 self.since > 40:
             self.since = self.unclear = 0
             # Perhaps another note: this one makes room before it is known.
             self.duck = self.on and self.age > 40
             self.muted = False
 
-        if self.count % HOP == 0:           # on the pedal, in four parts
-            f, self.clear = pitch(self.hist)
+        if self.count % HOP == 0:
+            self.window = self.hist
+        if self.count % HOP == HOP - 1:     # on the pedal, in four parts
+            f, self.clear = pitch(self.window)
             # The rest of a string being stopped is not another note.
             steady = level > 0.7 * before or not self.muted
             if self.clear > CLEAR:
@@ -295,10 +310,15 @@ class SustainPlus:
             elif level > start and steady:
                 self.unclear += HOP
                 # Once after each attack.
-                if self.unclear >= UNCLEAR and (
-                        not self.on or self.age > self.since):
-                    f = strongest(self.hist)
-                    if self.on and abs(cents(f, self.f0)) < 130:
+                wanted = not self.on or self.age > self.since
+                if not wanted or self.unclear < LISTEN:
+                    self.chord = None
+                elif self.chord is None:
+                    self.chord = self.count, self.hist
+                elif self.count - self.chord[0] >= UNCLEAR - LISTEN:
+                    f = strongest(self.chord[1])
+                    self.chord = None
+                    if self.on and near(f, self.f0, 130):
                         self.age = 0        # the same note goes on
                     else:
                         self._start(f, level, mode)

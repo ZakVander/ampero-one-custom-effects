@@ -860,6 +860,235 @@ class Emulated(unittest.TestCase):
         self.link.go_to(3)
         self.assertEqual(self.quick(), patch)
 
+    def patch_volume(self, value=None):
+        """Patch Volume, 0-255; with a value, as its knob sets it."""
+        if value is not None:
+            self.scenes.call(0x2B15C, value)
+        return self.scenes.u16(0x200091A0 + 0x2F4)
+
+    def test_each_scene_has_its_patch_volume(self):
+        """Version 38: what is saved in one, also in 0, is only of it."""
+        p = self.scenes
+        self.load(p, 1)
+        patch = self.patch_volume()
+        self.use(1, 2, 3)
+        self.reload(p)
+        volumes = {0: patch, 1: 255, 2: 0, 3: patch}
+        for n in (1, 2):
+            self.link.go_to(n)
+            self.assertEqual(self.patch_volume(), patch)
+            self.patch_volume(volumes[n])
+            self.save()
+            self.assertEqual(self.patch_volume(), volumes[n])
+        for new in (patch, 77, 254):
+            self.link.go_to(0)
+            self.patch_volume(new)
+            self.save()                         # of the patch
+            volumes[0] = new
+            for again in (False, True):
+                for n in (3, 0, 2, 1, 2, 0, 1, 3, 0):
+                    self.link.go_to(n)
+                    self.assertEqual(self.patch_volume(), volumes[n], (n, new))
+                self.reload(p)
+                self.assertEqual(self.patch_volume(), new)
+        self.assertEqual([s.own_volume for s in self.store.config(0).scenes[:4]],
+                         [True, True, True, False])
+        self.link.go_to(1)                      # not saved: lost
+        self.patch_volume(10)
+        self.link.go_to(2)
+        self.link.go_to(1)
+        self.assertEqual(self.patch_volume(), 255)
+        self.link.go_to(0)                      # as the other values of 0
+        self.patch_volume(33)
+        self.link.go_to(1)
+        self.link.go_to(0)
+        self.assertEqual(self.patch_volume(), 33)
+
+    def test_the_patch_volume_goes_to_the_dsp_and_to_the_editor(self):
+        p, sent = self.scenes, []
+        self.load(p, 1)
+        patch = self.patch_volume()
+        self.use(1, 2)
+        self.reload(p)
+        self.link.go_to(1)
+        self.patch_volume(200)
+        self.save()
+        self.link.go_to(0)
+        self.told(p, 1000, 40)
+        p.stub(0x3D80, lambda v, *_: sent.append(v) or 1)
+        self.addCleanup(p.stubs.pop, 0x3D80)
+        said = []
+        p.stub(0x26250, lambda v, *_: said.append(v) or 0)
+        self.addCleanup(p.stubs.pop, 0x26250)
+        self.link.go_to(1)
+        self.assertEqual(sent, [200])           # once
+        self.told(p, 1000, 40)
+        self.assertEqual(said[-1], 200)
+        self.link.go_to(2)
+        self.link.go_to(0)                      # the same: not again
+        self.assertEqual(sent, [200, patch])
+        self.told(p, 1000, 40)
+        self.assertEqual(said[-1], patch)
+
+    def test_the_patch_volume_is_copied_with_the_scenes(self):
+        p = self.scenes
+        self.load(p, 1)
+        patch = self.patch_volume()
+        self.use(1, 2)
+        self.reload(p)
+        self.link.go_to(1)
+        self.patch_volume(222)
+        self.save()
+        self.save(7)                            # to another position
+        self.assertEqual(p.call(0x25878, 7, 1, emu.PATCH), 0)
+        p.loop()
+        for n, want in ((0, patch), (1, 222), (2, patch)):
+            self.link.go_to(n)
+            self.assertEqual(self.patch_volume(), want)
+        self.reload(p)
+        self.store.copy_effects(0, 2, 1)
+        self.link.go_to(2)
+        self.assertEqual(self.patch_volume(), 222)
+        c = self.store.config(0)                # out of its range
+        c.scenes[0].values = bytes((0x91, 0x80 | 0x2C, 2))
+        self.store._write_config(0, c.pack())
+        self.reload(p)
+        self.link.go_to(1)
+        self.assertEqual(self.patch_volume(), patch)
+
+    @unittest.skipUnless(have_opus(), "ffmpeg with libopus not available")
+    def test_a_sequence_changes_the_patch_volume(self):
+        self.tones(0.3, 0.3)
+        self.link.go_to(2)
+        self.patch_volume(60)
+        self.save()
+        self.link.go_to(0)
+        patch = self.patch_volume()
+        self.assertNotEqual(patch, 60)
+        for shared, then in ((False, 60), (True, patch)):
+            self.one_volume_kept(shared)
+            self.link.go_to(0)
+            self.press(self.scenes)
+            self.assertEqual(self.patch_volume(), patch)
+            self.assertEqual(self.until_it_ends(), 2)
+            self.assertEqual(self.patch_volume(), then)
+
+    def one_volume_kept(self, on):
+        """As one_volume, with all the rest of the scenes as it is."""
+        c = self.store.config(0)
+        c.master.one_volume = on
+        self.store._write_config(0, c.pack())
+        self.link.reload()
+
+    def one_volume(self, on):
+        """GLOBAL or INDIVIDUAL, stored as the page does it."""
+        c = self.store.config(0)
+        self.store.set_config(0, c.volume, [
+            (s.used, s.file, s.mono, s.volume, s.times) for s in c.scenes],
+            master=dataclasses.replace(c.master, one_volume=on))
+
+    def test_one_patch_volume_for_all_the_scenes(self):
+        p = self.scenes
+        self.load(p, 1)
+        self.use(1, 2, 3)
+        self.reload(p)
+        self.patch_volume(50)
+        self.save()
+        for n, v in ((1, 70), (2, 40)):
+            self.link.go_to(n)
+            self.patch_volume(v)
+            self.save()
+
+        def all_are(*want):
+            for n in (1, 2, 0, 3, 0, 2):
+                self.link.go_to(n)
+                self.assertEqual(self.patch_volume(), want[n], n)
+        own = self.patch_volume
+        self.link.go_to(3)
+        third = own()
+        all_are(50, 70, 40, third)
+        self.link.go_to(1)
+        self.patch_volume(99)                   # not saved
+        self.one_volume(True)
+        self.assertEqual(self.patch_volume(), 50)       # at once: that of 0
+        all_are(50, 50, 50, 50)
+        self.patch_volume(60)                   # in scene 2: for all
+        all_are(60, 60, 60, 60)
+        self.save()                             # in a scene: not stored
+        all_are(60, 60, 60, 60)
+        self.reload(p)
+        all_are(50, 50, 50, 50)
+        self.patch_volume(60)
+        self.link.go_to(0)
+        self.save()                             # in scene 0: stored
+        self.reload(p)
+        all_are(60, 60, 60, 60)
+        self.save(7)                            # to another position
+        self.assertEqual(p.call(0x25878, 7, 1, emu.PATCH), 0)
+        p.loop()
+        self.assertTrue(self.store.config(7).master.one_volume)
+        all_are(60, 60, 60, 60)
+        self.load_slot(0)
+        self.link.go_to(2)
+        self.one_volume(False)
+        self.assertEqual(self.patch_volume(), 40)       # at once: its own
+        all_are(60, 70, 40, third)
+        self.reload(p)
+        all_are(60, 70, 40, third)
+
+    def load_slot(self, slot):
+        p = self.scenes
+        self.assertEqual(p.call(0x25878, slot, 1, emu.PATCH), 0)
+        p.loop()
+
+    def patch_volume_at_random(self, seed):
+        """Against a model of what the user has been told."""
+        p, r = self.scenes, random.Random(seed)
+        self.load(p, 1)
+        self.use(1, 2, 3)
+        self.reload(p)
+        live = zero = patch = self.patch_volume()
+        own, scene, shared, log = [None] + [patch] * 3, 0, False, []
+        for _ in range(90):
+            what = r.choice(("go", "go", "turn", "turn", "save", "switch",
+                             "reload"))
+            log.append(what)
+            if what == "turn":
+                live = r.randrange(256)
+                self.patch_volume(live)
+                log.append(live)
+                if shared or not scene:
+                    zero = live
+            elif what == "go":
+                scene = r.randrange(4)
+                self.link.go_to(scene)
+                log.append(scene)
+                live = zero if shared or not scene else own[scene]
+            elif what == "save":
+                self.save()
+                if not scene:
+                    patch = live
+                elif not shared:
+                    own[scene] = live
+            elif what == "switch":
+                shared = not shared
+                self.one_volume(shared)
+                if scene:
+                    live = zero if shared else own[scene]
+            else:
+                self.reload(p)
+                scene, live, zero = 0, patch, patch
+            self.assertEqual(self.patch_volume(), live, log)
+
+    def test_patch_volume_at_random_1(self):
+        self.patch_volume_at_random(1)
+
+    def test_patch_volume_at_random_2(self):
+        self.patch_volume_at_random(2)
+
+    def test_patch_volume_at_random_3(self):
+        self.patch_volume_at_random(3)
+
     def test_copy_and_restore_of_all_the_patches(self):
         p = self.scenes
         area = emu.USER_PATCHES, emu.USER_PATCHES + 14 * 4096
@@ -2847,6 +3076,29 @@ class PedalMenu(unittest.TestCase):
     def start(self, config):
         self.store._write_config(0, config.pack())
         self.link.reload()
+
+    def test_global_or_individual_patch_volume(self):
+        c = st.Config()
+        c.scenes[0].used = c.scenes[1].used = True
+        c.scenes[0].values = bytes((0x91, 0x46))
+        self.start(c)
+        before = self.raw()
+        self.open_menu()
+        self.touch(self.RIGHT)
+        self.touch(self.value(2))
+        for cancel in (True, False):
+            self.p.encoder(1)
+            self.touch(self.answer(0 if cancel else 1, 2))
+            self.assertEqual(self.raw(), before)        # only with STORE
+            if cancel:
+                self.touch(self.STORE)
+                self.assertEqual(self.raw(), before)    # nothing to store
+        self.touch(self.STORE)
+        c.master.one_volume = True
+        self.assertEqual(self.raw(), c.pack())  # their own ones stay
+        self.p.encoder(1)                       # back, without a question
+        self.touch(self.STORE)
+        self.assertEqual(self.raw(), before)
 
     def with_values(self):
         """Scenes 1, 2 and 3, the last two with effects of their own."""

@@ -53,9 +53,11 @@ SCENES, VALUES = 16, 1808      # bytes of values: 1876 up to version 23,
 #                                1844 up to 28
 THE_EFFECT = 15                 # in a value, instead of a parameter
 THE_ORDER = 9, 0                # after the modules: order of the chain
+THE_VOLUME = 9, 1               # Patch Volume, 0-255
 THE_PEDAL = 10                  # to 13: the expression pedals
 THE_QUICK = 14                  # the parameters on the home screen
 USED, MONO, LOWPASS, HIGHPASS = 1, 2, 4, 8
+ONE_VOLUME = 32                 # of the patch: the Patch Volume of scene 0 for all
 NEXT = 16                       # of a scene: a sequence goes on to the next one
 LOWEST, HIGHEST = 20, 20000     # of the filters, Hz
 CUTOFF, HIGH_CUTOFF = 5000, 100 # if not chosen: low-pass, high-pass
@@ -191,6 +193,11 @@ class Scene:
         return THE_ORDER in self.places()
 
     @property
+    def own_volume(self):
+        """It has another Patch Volume."""
+        return THE_VOLUME in self.places()
+
+    @property
     def own_pedal(self):
         """Bytes of the expression pedals that are not as in the patch."""
         return sum(THE_PEDAL <= m < THE_QUICK for m, _ in self.places())
@@ -203,12 +210,14 @@ class Scene:
 
 @dataclass
 class Master:
-    """For all the scenes: filters, after their own, and then mono."""
+    """For all the scenes: filters, after their own, and then mono; and if
+    they have one Patch Volume (GLOBAL) or each its own (INDIVIDUAL)."""
     highpass: bool = False
     high_cutoff: int = HIGH_CUTOFF
     lowpass: bool = False
     cutoff: int = CUTOFF
     mono: bool = False
+    one_volume: bool = False    # Patch Volume: that of scene 0 in all of them
 
 
 def chosen(cutoff, default):
@@ -246,7 +255,7 @@ class Config:
         m = self.master
         data = struct.pack("<4sBbH", CONFIG_MAGIC, self.volume, self.balance,
                            m.lowpass * LOWPASS | m.highpass * HIGHPASS |
-                           m.mono * MONO)
+                           m.mono * MONO | m.one_volume * ONE_VOLUME)
         for s in self.scenes:
             data += struct.pack(
                 "<4B3H",
@@ -283,7 +292,7 @@ def unpack_config(data):
         high, low, cutoffs[:SCENES] = 0, 0, [0] * SCENES
     master = Master(bool(all_ & HIGHPASS), chosen(high, HIGH_CUTOFF),
                     bool(all_ & LOWPASS), chosen(low, CUTOFF),
-                    bool(all_ & MONO))
+                    bool(all_ & MONO), bool(all_ & ONE_VOLUME))
     end = at + VALUES
     for i in range(SCENES):
         flags, file, level, times, mask, power, n = struct.unpack_from(

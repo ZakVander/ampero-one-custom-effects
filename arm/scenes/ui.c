@@ -180,7 +180,8 @@ void scenes_global_update(void)
 /* --- What the screens change --- */
 
 enum { V_LIST, V_SCENE, V_COPY_FROM, V_FACTORY, V_SEQUENCES };
-enum { NO_QUESTION, ASK_REMOVE, ASK_COPY, ASK_BACK, TOLD_FULL, ASK_OFF };
+enum { NO_QUESTION, ASK_REMOVE, ASK_COPY, ASK_BACK, TOLD_FULL, ASK_OFF,
+       ASK_SAME };
 #define NONE 0xffu
 
 static config_t edit BIG;       /* what is shown, not stored yet */
@@ -495,7 +496,7 @@ static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; 
 
 static int has_value(uint32_t k)
 {
-    return !(view == V_LIST && side == 1 && k == 2);
+    return k < 3;
 }
 
 /* What the value k of the row is: its bar and how far the finger slides
@@ -505,7 +506,7 @@ enum { K_NONE, K_TOGGLE, K_FILE, K_LEVEL, K_BALANCE, K_TIMES, K_HPF, K_LPF };
 static uint32_t kind(uint32_t k)
 {
     static const uint8_t list[2][3] = {{K_LEVEL, K_BALANCE, K_TOGGLE},
-                                       {K_HPF, K_LPF, K_NONE}};
+                                       {K_HPF, K_LPF, K_TOGGLE}};
     static const uint8_t one[2][3] = {{K_FILE, K_TIMES, K_LEVEL},
                                       {K_TOGGLE, K_HPF, K_LPF}};
     if (k > 2 || side > 1)
@@ -533,8 +534,13 @@ static void turn(uint32_t k, int dir)
         else if (k == 1)
             turn_filter(&edit.flags, LOWPASS, &edit.all_low, USUAL_LOW, 0,
                         dir);
-        else
+        else if (edit.flags & ONE_VOLUME)
+            edit.flags &= ~ONE_VOLUME;
+        else {
+            question = ASK_SAME;
+            redraw = 1;             /* GLOBAL only if answered so */
             return;
+        }
     } else if (view == V_SCENE) {
         scene_t *s = this_scene();
         uint16_t flags = s->flags;
@@ -633,6 +639,8 @@ static void value_text(char *out, uint32_t k)
             hz_text(out, edit.flags & HIGHPASS, edit.all_high, USUAL_HIGH);
         else if (k == 1)
             hz_text(out, edit.flags & LOWPASS, edit.all_low, USUAL_LOW);
+        else
+            join(out, edit.flags & ONE_VOLUME ? "GLOBAL" : "INDIVIDUAL");
     } else {
         const scene_t *s = this_scene();
         uint32_t row = k / 3, col = k % 3;
@@ -978,7 +986,7 @@ static void draw_question(void)
 {
     static const char *const title[] = {
         "", "REMOVE ALL SCENES?", "", "UNSAVED CHANGES", "IT DOES NOT FIT",
-        ""};
+        "", "SWITCH TO GLOBAL VOLUME?"};
     static const char *const lines[][2] = {
         {"", ""},
         {"The 16 scenes of this patch are removed.",
@@ -988,10 +996,13 @@ static void draw_question(void)
         {"There are changes that are not stored.", ""},
         {"There are too many different effects",
          "in the scenes of this patch."},
-        {"", "That sequence will be removed."}};
+        {"", "That sequence will be removed."},
+        {"All scenes will use the Patch Volume of E0.",
+         "To restore their own volumes, go back to INDIVIDUAL."}};
     static const char *const labels[][3] = {
         {""}, {"CANCEL", "REMOVE"}, {"CANCEL", "COPY"},
-        {"STORE", "DISCARD", "CANCEL"}, {"OK"}, {"CANCEL", "TURN OFF"}};
+        {"STORE", "DISCARD", "CANCEL"}, {"OK"}, {"CANCEL", "TURN OFF"},
+        {"CANCEL", "SWITCH"}};
     char t[40], why[40];
     const char *first_line = lines[question][0];
     box(60, 60, 680, 330, BG, MAIN, 3);
@@ -1056,7 +1067,7 @@ static void paint_sequences(void)
 static void paint(void)
 {
     static const char *const list_labels[] = {
-        "VOLUME", "BALANCE", "MONO", "HPF", "LPF", ""};
+        "VOLUME", "BALANCE", "MONO", "HPF", "LPF", "PATCH VOLUME"};
     static const char *const scene_labels[] = {
         "AUDIO", "TIMES", "VOLUME", "MONO", "HPF", "LPF"};
     static const char *const setting_names[] = {
@@ -1143,6 +1154,9 @@ static void act(uint32_t what)
         } else if (q == ASK_OFF && i == 1) {
             remove_sequence(chosen);
             this_scene()->flags &= ~USED;
+        } else if (q == ASK_SAME && i == 1) {
+            edit.flags |= ONE_VOLUME;
+            dirty = 1;
         } else if (q == ASK_BACK && i < 2) {
             if (i == 0)
                 put_config(&edit);

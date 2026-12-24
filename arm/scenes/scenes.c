@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 37
+#define VERSION 38
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -46,6 +46,11 @@
 #define send_exp_range FN(0x00025f88, void, uint32_t, uint32_t, \
                           const uint16_t *, const uint16_t *, const uint16_t *)
 #define EXP         ((exp_t *)(STATE + 0x49a))
+/* Patch Volume, 0-255 (0 to 100 on the screens), its function, which also
+ * sends it to the DSP and to the editor, and only the notice. */
+#define PATCH_VOLUME (*(volatile uint16_t *)(STATE + 0x2f4))
+#define set_volume  FN(0x0002b15c, void, uint32_t)
+#define send_volume FN(0x00026250, void, uint32_t)
 /* The three parameters at hand on the home screen. */
 #define QUICK       ((quick_t *)(STATE + 0x4f6))
 #define send_quick  FN(0x0002611c, void, uint32_t, uint32_t, uint32_t, uint32_t)
@@ -645,7 +650,8 @@ _Static_assert(sizeof(file_t) == 64, "file_t");
 
 /* NEXT, only in a scene: when its audio ends, the pedal goes to the next
  * number. Scenes that follow one another so are a sequence. */
-enum { USED = 1, MONO = 2, LOWPASS = 4, HIGHPASS = 8, NEXT = 16 };
+enum { USED = 1, MONO = 2, LOWPASS = 4, HIGHPASS = 8, NEXT = 16,
+       ONE_VOLUME = 32 };       /* only of the patch: Patch Volume, GLOBAL */
 typedef struct {
     uint8_t flags, file;        /* file: number + 1, 0 = none */
     uint8_t volume;
@@ -659,7 +665,7 @@ typedef struct {
     uint32_t magic;             /* CONFIG_MAGIC */
     uint8_t volume;             /* general volume */
     int8_t balance;             /* -100: only left, 100: only right */
-    uint16_t flags;             /* LOWPASS, HIGHPASS, MONO: for all of them */
+    uint16_t flags;             /* LOWPASS, HIGHPASS, MONO, ONE_VOLUME */
     scene_t scene[SCENES - 1];
     /* What is not as in the stored patch, scene after scene: a byte with
      * module << 4 | parameter (or THE_EFFECT), and the value, 7 bits per
@@ -704,12 +710,16 @@ typedef struct {
     uint8_t on[MODULES];
     exp_t exp;
     quick_t quick;
+    uint16_t volume;            /* Patch Volume */
 } modules_t;
 /* After the modules, in the place of a value: the order of the chain, if it
  * is not that of the patch, as a number under 9! (3 bytes). Versions before 26
  * skip it. */
 #define THE_ORDER (MODULES << 4)
 #define ORDERS    362880u
+/* The Patch Volume, if it is not that of the patch. Versions before 38 skip
+ * it. */
+#define THE_VOLUME (THE_ORDER + 1)
 /* And then each byte of exp_t that is not that of the patch. Versions before
  * 27 skip them. */
 #define THE_EXP   (THE_ORDER + 16)
@@ -1275,6 +1285,7 @@ static int quick_ok(const quick_t *q)
 
 static void read_modules(modules_t *t)
 {
+    t->volume = PATCH_VOLUME;
     t->quick = *QUICK;
     t->exp = *EXP;
     memcpy(t->order, ORDER, sizeof t->order);
@@ -1292,6 +1303,7 @@ static void read_modules(modules_t *t)
 #define AFTER_SAVE  500u        /* the editor changes its copy after asking */
 static void tell_later(uint32_t wait);
 static uint32_t telling;
+static int one_volume;         /* ONE_VOLUME, as it sounds now */
 static int saved;               /* SAVE loads the patch again */
 
 static void refresh(void)
@@ -1310,6 +1322,7 @@ static void refresh(void)
     enabled = slot < USER_PATCHES &&
         store_read(config_pos(slot), &config, sizeof config) &&
         config_ok(&config);
+    one_volume = enabled && (config.flags & ONE_VOLUME);
     telling = 0;
     if (enabled)
         tell_later(saved ? AFTER_SAVE : AFTER_SCENE);
@@ -1354,6 +1367,8 @@ static void scene_modules(uint32_t s, modules_t *t, int sounding)
         }
         if (where == THE_ORDER && value < ORDERS)
             number_order(value, t->order);
+        if (where == THE_VOLUME && value < 256)
+            t->volume = value;
         if (where >= THE_EXP && where - THE_EXP < sizeof t->exp)
             ((uint8_t *)&t->exp)[where - THE_EXP] = value;
         if (where >= THE_QUICK && where - THE_QUICK < QUICKS)
@@ -1418,6 +1433,8 @@ static void quick_in_use(void)
 
 static void apply(const modules_t *t)
 {
+    if (t->volume != PATCH_VOLUME)
+        set_volume(t->volume);
     if (memcmp(t->order, ORDER, sizeof t->order))
         set_order(t->order);
     for (uint32_t m = 0; m < MODULES; m++) {
@@ -1519,6 +1536,8 @@ static void tell_editor(void)
     if (telling == 1) {
         send_loaded(SLOT);
         send_order(ORDER);
+    } else if (telling == MODULES + 7) {
+        send_volume(PATCH_VOLUME);
     } else if (telling == MODULES + 6) {
         tell_quick();
     } else if (telling > MODULES + 1) {
@@ -1532,7 +1551,7 @@ static void tell_editor(void)
                 send_value(m, effect, i, PARAM(m, i));
         /* The editor has the others right: they come with the patch. */
     }
-    telling = telling > MODULES + 5 ? 0 : telling + 1;
+    telling = telling > MODULES + 6 ? 0 : telling + 1;
 }
 
 static uint32_t scene_state(void)
@@ -1549,19 +1568,32 @@ static int goes_on(uint32_t s)
         (config.scene[s].flags & USED);
 }
 
+/* With ONE_VOLUME the Patch Volume is that of scene 0 in all of them, and
+ * changing it in any changes it for all, until another patch is loaded; SAVE
+ * in scene 0 stores it. The scenes keep theirs, without using it. */
+static void share_volume(void)
+{
+    if (one_volume && scene)
+        zero.volume = PATCH_VOLUME;
+}
+
 /* A sequence only runs from its first scene: going to the next one with CTRL
  * leaves the rest to the player. */
 static void take_effects(void)
 {
     static modules_t t;
-    if (scene)
+    if (scene) {
         scene_modules(scene, &t, 1);
+        if (one_volume)
+            t.volume = zero.volume;
+    }
     apply(scene ? &t : &zero);
     tell_later(AFTER_SCENE);
 }
 
 static void go_to(uint32_t s)
 {
+    share_volume();
     if (scene == 0)
         read_modules(&zero);
     scene = s;
@@ -1590,6 +1622,7 @@ static void follow_audio(void)
     if (!crossed)
         return;
     crossed = unjoinable = 0;
+    share_volume();
     scene++;
     sound_again();              /* it could have been changed meanwhile */
     take_effects();
@@ -1636,13 +1669,17 @@ static void reread(void)
 {
     static config_t old BIG;
     static modules_t before, t;
-    uint32_t s;
+    uint32_t s, was = 0;
+    int shared = one_volume;
     follow_audio();             /* with the settings it was joined with */
     unjoin();
+    share_volume();
     s = scene;
     old = config;
-    if (s)
+    if (s) {
         scene_modules(s, &before, 1);
+        was = one_volume ? zero.volume : before.volume;
+    }
     stale = 1;
     if (!enabled) {
         refresh();
@@ -1653,9 +1690,12 @@ static void reread(void)
     stale = 0;
     if (!enabled || (s && !(config.scene[s - 1].flags & USED))) {
         go_to(0);
-        if (!enabled)
+        if (!enabled) {
+            one_volume = 0;
             return;
+        }
     }
+    one_volume = (config.flags & ONE_VOLUME) != 0;
     if (config.volume != old.volume)
         general = min(config.volume, FULL_VOLUME);
     for (uint32_t i = 1; i < SCENES; i++)
@@ -1663,6 +1703,15 @@ static void reread(void)
             levels[i] = min(config.scene[i - 1].volume, FULL_VOLUME);
     if (scene) {
         scene_modules(scene, &t, 1);
+        if (one_volume)
+            t.volume = zero.volume;
+        /* The other changes that are not saved stay; one of the volume too,
+         * if INDIVIDUAL or GLOBAL has not been changed. */
+        if (t.volume != (shared != one_volume ? PATCH_VOLUME : was)) {
+            set_volume(t.volume);
+            tell_later(AFTER_SCENE);
+        }
+        before.volume = t.volume;
         if (memcmp(&t, &before, sizeof t)) {
             apply(&t);
             tell_later(AFTER_SCENE);
@@ -1733,6 +1782,8 @@ static int put_scene(uint32_t s, const modules_t *t, const modules_t *patch)
     }
     if (memcmp(t->order, patch->order, sizeof t->order))
         fits &= add_value(THE_ORDER, order_number(t->order));
+    if (t->volume != patch->volume)
+        fits &= add_value(THE_VOLUME, t->volume);
     for (uint32_t i = 0; i < sizeof t->exp; i++) {
         uint32_t value = ((const uint8_t *)&t->exp)[i];
         if (value != ((const uint8_t *)&patch->exp)[i])
@@ -1774,6 +1825,10 @@ static int with_this_scene(void)
 {
     uint32_t at = 0;
     read_modules(&now);
+    if (one_volume && scene) {          /* its own one stays */
+        scene_modules(scene, &kept, 0);
+        now.volume = kept.volume;
+    }
     start_next();
     for (uint32_t s = 1; s < SCENES; s++) {
         uint32_t n = config.scene[s - 1].bytes;
@@ -1921,6 +1976,7 @@ int scenes_save(uint32_t slot, uint32_t caller)
     refresh();
     if (slot >= USER_PATCHES)
         return 0;
+    share_volume();
     if (enabled)
         quick_in_use();
     if (scene && slot == SLOT) {

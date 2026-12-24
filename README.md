@@ -231,10 +231,10 @@ A **scene** is another version of the same patch, and it can start an **audio
 file stored in the pedal**, such as a backing track, while you play live. The
 computer is only needed to set it up.
 
-> **Stable so far, still being tested.** The current version is 37, used on one
-> pedal only. Some early test versions hung the pedal, several times on
-> pressing SAVE, and needed a power cycle; nothing already saved was lost in
-> those hangs. That has not happened since version 25. An early version did
+> **Stable so far, still being tested.** The current version is 38, used on one
+> pedal only. Some early
+> test versions hung the pedal, several times on pressing SAVE, and needed a
+> power cycle; nothing already saved was lost in those hangs. That has not happened since version 25. An early version did
 > lose patches, which had to be put back from a backup: **always keep one**.
 > What is still open is in `docs/pending.md`.
 
@@ -252,17 +252,23 @@ Scene 0 is the patch as always, without audio. Each of your 99 patches can have
 up to **16 more scenes**; factory patches cannot have any (copy them to one of
 yours first). Patches without scenes work as before.
 
-| Each scene has its own | The patch has, for the audio of all its scenes |
+| Each scene has its own | The patch has, for all its scenes |
 |---|---|
 | Blocks on and off, effects and knob values | General volume |
 | Order of the blocks in the chain | Balance between left and right |
 | Expression pedal: what it moves, its ranges, and whether it is on | High-pass and low-pass filter, added to those of each scene |
 | The three quick parameters of the home screen | Mono |
+| Patch Volume, if the patch has it as INDIVIDUAL | Patch Volume INDIVIDUAL, or GLOBAL: that of scene 0 for all |
 | Audio file, how many times it sounds, volume, mono, high-pass and low-pass filter | |
 
 Scenes are **independent**: what you save in one, also in scene 0, does not
 change the others. A new scene starts as a copy of the patch. The filters, the
 balance and the mono only change the audio file, never the guitar.
+
+With the Patch Volume in **GLOBAL** (GLOBAL > Scenes, button `>`, or the page),
+changing it in any scene changes it for all of them, and only SAVE in scene 0
+stores it. The scenes keep their own volumes for when you go back to
+**INDIVIDUAL**.
 
 ### Install it
 

@@ -1231,3 +1231,34 @@ Tests: `test_there_is_no_gap_between_the_scenes_of_a_sequence` (it fails with
 version 36), `test_each_joined_audio_has_its_own_settings`,
 `test_what_stops_a_sequence_also_drops_the_joined_audio` and
 `test_what_sounds_is_the_scene_shown` (buttons at random).
+
+## Version 38: each scene has its Patch Volume (2026-12-23)
+
+Asked by the user: it was of the patch, the same in all its scenes, and SAVE in
+a scene did not store it. Works on the pedal (user, 2026-12-23).
+
+- Live at `STATE + 0x2F4`, 0 to 255 (0 to 100 on the screens).
+  `FUN_0002b15c(value)` sets it and sends it to the DSP (`FUN_00003d80`) and to
+  the editor (`FUN_00026250`).
+- It is one more of the values of a scene (`modules_t`): stored if it is not as
+  in the patch, in place 9, 1. The format is the same: scenes stored before
+  have the volume of the patch, and older versions skip the value.
+- As the others: SAVE in a scene stores it only there, SAVE in scene 0 does not
+  change that of the scenes, and what is not saved is lost on leaving.
+
+INDIVIDUAL or GLOBAL, one choice for each patch, INDIVIDUAL if nothing is
+chosen (GLOBAL > Scenes, button `>`, and the Scenes tab of the page). In GLOBAL:
+
+- All the scenes sound with the Patch Volume of scene 0. Changing it in any of
+  them changes it for all, also for scene 0.
+- SAVE in scene 0 stores it. SAVE in another scene stores its effects, but not
+  that volume; without SAVE in scene 0, it is lost on loading the patch again.
+- The scenes keep the volumes of their own without using them, and have them
+  again on going back to INDIVIDUAL. So only the change to GLOBAL asks first.
+- The choice is applied and stored with STORE. If it changes while a scene
+  sounds, the volume changes at once, also if it had been moved without SAVE.
+- Stored as 32 in the flags of the patch (`ONE_VOLUME`), which older
+  versions ignore.
+
+Tests: `patch_volume` in `test_arm_scenes.py`; three of them compare random
+actions with a model of these rules.

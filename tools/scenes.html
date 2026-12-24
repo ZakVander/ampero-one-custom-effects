@@ -237,6 +237,9 @@ itself.</p>
     <output id="balanceText"></output></label>
   <datalist id="centre"><option value="0"></option></datalist>
   <button id="balanceCentre">Centre</button>
+  <label>Patch Volume of the scenes
+    <select id="patchVolume"><option value="">Individual</option>
+      <option value="1">Global (that of E0)</option></select></label>
 </div>
 <div class="row"><span>Audio filters of all the scenes:</span>
   <div id="master"></div>
@@ -255,8 +258,10 @@ itself.</p>
 </div>
 <p class="small">The effects of each scene are set on the pedal: go to the
 scene, change what you want, also the order of the modules, the expression
-pedal and the quick parameters, and press SAVE. On the home screen, the knob
-changes the volume of the audio, and pressing it mutes that of all the scenes,
+pedal, the quick parameters and the Patch Volume, and press SAVE. With "Global",
+all the scenes use the Patch Volume of E0: changing it in any of them changes it
+for all, and SAVE in E0 stores it; their own ones are kept for "Individual". On
+the home screen, the knob changes the volume of the audio, and pressing it mutes that of all the scenes,
 until it is pressed again or another patch is loaded. Storing here does not
 erase those changes. "Times" is how many times in a row the audio plays when
 the scene starts; after that only the guitar is left. "HPF" removes from the
@@ -344,7 +349,8 @@ function nameOf(e) {
   const row = e.closest("#scenes tr"), file = e.closest("#files tr");
   const text = e.tagName === "BUTTON" ? e.textContent :
     {file: "File", volume: "General volume", balance: "Balance", kbps: "Quality",
-     copy: "Copy", monoAll: "Mono in all the scenes", theme: "Colours", fileMono: "Store in mono"}[e.id] || e.ariaLabel || "Audio";
+     copy: "Copy", monoAll: "Mono in all the scenes",
+     patchVolume: "Patch Volume of the scenes", theme: "Colours", fileMono: "Store in mono"}[e.id] || e.ariaLabel || "Audio";
   return (row ? "scene " + row.cells[0].textContent + ", " : "") +
     (file ? "«" + file.cells[0].textContent + "», " : "") +
     text.replace(/ (of )?scene \d+$/, "").replace(/^Scene \d+ /, "");
@@ -465,6 +471,7 @@ function drawBalance() {
   $("master").replaceChildren(...drawFilters(patch.master,
     "of all the scenes"));
   $("monoAll").checked = patch.master.mono;
+  $("patchVolume").value = patch.master.one_volume ? "1" : "";
   const b = patch.balance, side = b < 0 ? "left" : "right";
   $("balance").value = b;
   $("balanceText").textContent = !b ? "centre" : Math.abs(b) === 100 ?
@@ -658,6 +665,8 @@ function drawScenes() {
     if (s.order) changes.push("another order in the chain");
     if (s.pedal) changes.push("another expression pedal");
     if (s.quick) changes.push("other quick parameters");
+    if (s.patch_volume) changes.push("another Patch Volume" +
+      (patch.master.one_volume ? " (not in use: Global)" : ""));
     if (s.parameters) changes.push(s.parameters + " different parameters");
     row.append(
       make("td", {textContent: i + 1 + (k ? " · S" + k : "")}),
@@ -745,6 +754,17 @@ $("volume").oninput = e => { patch.volume = +e.target.value;
   $("volumeText").textContent = patch.volume; touched(); };
 $("monoAll").onchange = e => { patch.master.mono = e.target.checked;
   touched(); };
+$("patchVolume").onchange = e => {
+  const one = e.target.value === "1";
+  if (one && !sure("Switch to global volume? All scenes will use the Patch " +
+      "Volume of E0. To restore their own volumes, go back to Individual."))
+    e.target.value = "";
+  else {
+    patch.master.one_volume = one;
+    draw();
+    touched();
+  }
+};
 $("balance").oninput = e => { patch.balance = +e.target.value;
   drawBalance(); touched(); };
 $("balanceCentre").onclick = () => { patch.balance = 0;
@@ -870,7 +890,7 @@ async function follow() {
     patch.name = fresh.name;
     fresh.scenes.forEach((s, i) => {
       for (const k of ["own", "modules", "parameters", "effects", "order",
-                       "pedal", "quick"])
+                       "pedal", "quick", "patch_volume"])
         patch.scenes[i][k] = s[k];
     });
   } else if (fresh) patch = fresh;

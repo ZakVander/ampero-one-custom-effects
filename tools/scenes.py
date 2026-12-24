@@ -35,7 +35,7 @@ import alsa_midi
 import scene_probe
 import scene_store as st
 
-VERSION = 37                     # arm/scenes/scenes.c
+VERSION = 38                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "scenes.html")
 LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work",
@@ -376,9 +376,10 @@ class App:
                  highpass=s.highpass, high_cutoff=s.high_cutoff,
                  goes_on=s.goes_on,
                  parameters=len(s.places()) - effects(s) - s.own_order
-                 - s.own_pedal - s.own_quick, effects=effects(s),
+                 - s.own_pedal - s.own_quick - s.own_volume,
+                 effects=effects(s),
                  order=s.own_order, pedal=s.own_pedal > 0,
-                 quick=s.own_quick > 0,
+                 quick=s.own_quick > 0, patch_volume=s.own_volume,
                  own=s.power_mask != 0,
                  modules=[name for m, name in enumerate(st.MODULES)
                           if (s.power & s.power_mask) >> m & 1])
@@ -434,7 +435,8 @@ class App:
 
 def filters_of(d):
     return st.Master(bool(d["highpass"]), int(d["high_cutoff"]),
-                     bool(d["lowpass"]), int(d["cutoff"]), bool(d["mono"]))
+                     bool(d["lowpass"]), int(d["cutoff"]), bool(d["mono"]),
+                     bool(d.get("one_volume")))
 
 
 def filters_text(d):
@@ -485,6 +487,8 @@ def describe(app, path, q, body):
                 (f", balance {abs(b)} to the {'right' if b > 0 else 'left'}"
                  if b else "") + filters_text(data["master"]) + \
                 ", all in mono" * bool(data["master"]["mono"]) + \
+                ", global Patch Volume" * bool(
+                    data["master"].get("one_volume")) + \
                 "".join(f"; scene {i + 1}: " + (
                     "no audio" if s["file"] is None else audio(s["file"])) +
                     f", {s['times']} {'time' if s['times'] == 1 else 'times'}"

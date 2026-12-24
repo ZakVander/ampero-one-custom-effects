@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 38
+#define VERSION 39
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -1569,8 +1569,8 @@ static int goes_on(uint32_t s)
 }
 
 /* With ONE_VOLUME the Patch Volume is that of scene 0 in all of them, and
- * changing it in any changes it for all, until another patch is loaded; SAVE
- * in scene 0 stores it. The scenes keep theirs, without using it. */
+ * changing it in any changes it for all; SAVE in any stores it. The scenes
+ * keep theirs, without using it. */
 static void share_volume(void)
 {
     if (one_volume && scene)
@@ -1961,6 +1961,51 @@ static void drop_scenes(uint32_t slot)
     }
 }
 
+/* Changes only the Patch Volume of the stored patch, whose last two bytes are
+ * the sum of the others. */
+static int store_volume(uint32_t slot, uint16_t volume)
+{
+    static uint8_t patch[RECORD] BIG;
+    uint32_t addr = PATCHES_START + slot * RECORD;
+    uint16_t sum = 0, was;
+    if (!flash_bytes(addr, patch, RECORD))
+        return 0;
+    memcpy(&was, patch + RECORD - 2, 2);
+    for (uint32_t i = 0; i < RECORD - 2; i++)
+        sum += patch[i];
+    if (sum != was)
+        return 0;
+    sum -= patch[0x14] + patch[0x15];
+    memcpy(patch + 0x14, &volume, 2);
+    sum += patch[0x14] + patch[0x15];
+    memcpy(patch + RECORD - 2, &sum, 2);
+    return flash_write(patch, addr, RECORD) == 0;
+}
+
+/* SAVE in a scene, with ONE_VOLUME: next has the scenes with this one as it
+ * is now, and the volume of all goes to the patch. The scenes that had that
+ * of the patch as their own have it apart from now on. */
+static int save_shared_volume(void)
+{
+    static config_t before BIG;
+    static modules_t patch;
+    int fits;
+    patch = stored;
+    patch.volume = zero.volume;
+    before = config;
+    config = next;
+    fits = keep_scenes(&patch);
+    config = before;
+    if (!fits)
+        return 0;
+    store_config(SLOT, &next);
+    if (memcmp(&config, &next, sizeof next) ||
+        !store_volume(SLOT, patch.volume))
+        return 0;
+    stored.volume = patch.volume;
+    return 1;
+}
+
 /* The patch is about to be stored in a user position. Returns 1 if the
  * firmware must not do it. */
 int scenes_save(uint32_t slot, uint32_t caller)
@@ -1980,9 +2025,11 @@ int scenes_save(uint32_t slot, uint32_t caller)
     if (enabled)
         quick_in_use();
     if (scene && slot == SLOT) {
-        if (with_this_scene())
+        if (!with_this_scene())
+            failed = 1;
+        else if (!one_volume || zero.volume == stored.volume)
             store_config(SLOT, &next);
-        else
+        else if (!save_shared_volume())
             failed = 1;
         tell_later(AFTER_SAVE);
         return 1;

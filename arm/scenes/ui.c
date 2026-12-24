@@ -1134,6 +1134,8 @@ static void paint(void)
 
 /* --- Touches and the encoder --- */
 
+static uint8_t slid;            /* the finger has changed a value sliding */
+
 static void act(uint32_t what)
 {
     redraw = 1;
@@ -1220,8 +1222,11 @@ static void act(uint32_t what)
     case T_VALUE0:
     case T_VALUE1:
     case T_VALUE2:
-        if (has_value(what - T_VALUE0))
+        if (has_value(what - T_VALUE0)) {
             focus = what - T_VALUE0;
+            if (kind(focus) == K_TOGGLE && !slid)
+                turn(focus, 1);
+        }
         break;
     default:
         if (what > T_TILE0 && view == V_SEQUENCES) {
@@ -1242,14 +1247,30 @@ static void act(uint32_t what)
 }
 
 /* A finger on a value slides it sideways as the knob turns it: a step each
- * slide_px pixels, to the right up (the finger may leave the box). */
+ * slide_px pixels, to the right up (the finger may leave the box). A switch
+ * changes with a touch; sliding, on to the right and off to the left, once. */
+#define SWITCH_PX 24
 static int slide_from;
-static uint8_t slid;
+
+static int is_on(void)
+{
+    return view == V_SCENE ? this_scene()->flags & MONO :
+        edit.flags & (side ? ONE_VOLUME : MONO);
+}
 
 static void slide(int x)
 {
     uint32_t k = held - T_VALUE0;
     int px = slide_px[kind(k)];
+    if (kind(k) == K_TOGGLE && !slid &&
+        (x - slide_from >= SWITCH_PX || slide_from - x >= SWITCH_PX)) {
+        int right = x > slide_from;
+        slid = 1;
+        focus = k;
+        redraw = 1;
+        if (right != (is_on() != 0))
+            turn(k, right ? 1 : -1);
+    }
     if (!px)
         return;
     while (x - slide_from >= px || slide_from - x >= px) {

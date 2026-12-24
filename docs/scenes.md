@@ -1252,7 +1252,7 @@ chosen (GLOBAL > Scenes, button `>`, and the Scenes tab of the page). In GLOBAL:
 - All the scenes sound with the Patch Volume of scene 0. Changing it in any of
   them changes it for all, also for scene 0.
 - SAVE in scene 0 stores it. SAVE in another scene stores its effects, but not
-  that volume; without SAVE in scene 0, it is lost on loading the patch again.
+  that volume (changed in version 39: SAVE in any scene stores it).
 - The scenes keep the volumes of their own without using them, and have them
   again on going back to INDIVIDUAL. So only the change to GLOBAL asks first.
 - The choice is applied and stored with STORE. If it changes while a scene
@@ -1262,3 +1262,29 @@ chosen (GLOBAL > Scenes, button `>`, and the Scenes tab of the page). In GLOBAL:
 
 Tests: `patch_volume` in `test_arm_scenes.py`; three of them compare random
 actions with a model of these rules.
+
+## Version 39: SAVE in any scene stores the GLOBAL volume, switches (2026-12-23)
+
+Works on the pedal (user, 2026-12-24).
+
+**The volume was lost.** In version 38 only SAVE in scene 0 stored the volume in
+GLOBAL. The user changed it from 40 to 27 in scene 1 with the editor, saved
+there and in scene 3, loaded another patch, and had 40 again: seen in the MIDI
+messages (`00 02 06 07` is the editor's save). Nothing said it was not stored.
+
+- Now, in GLOBAL, SAVE in any scene stores it, from the pedal or the editor. Of
+  the patch only the volume changes (record `+0x14`) and the sum at its end:
+  other changes of scene 0 without SAVE stay so.
+- The scenes that had no volume of their own had that of the patch: they get it
+  as their own first, so INDIVIDUAL is as it was.
+- The scenes are written first and then the patch, each with the write that a
+  power cut does not spoil. As in any SAVE, a patch that lies in two sectors
+  (one of each seven or so) takes two of them.
+
+**Switches.** PATCH VOLUME and MONO, of the patch and of a scene, only changed
+with the knob; a touch just chose them. Now a touch changes them, and so does
+sliding: to the right GLOBAL or ON, to the left INDIVIDUAL or OFF, once each
+time. GLOBAL still asks, and nothing is stored without STORE.
+
+Tests: `shared_volume`, `the_editor_saves_the_shared_volume` (what the user did,
+with the messages of the editor) and `with_the_finger`.

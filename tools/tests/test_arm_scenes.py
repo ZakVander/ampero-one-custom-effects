@@ -1014,14 +1014,15 @@ class Emulated(unittest.TestCase):
         all_are(50, 50, 50, 50)
         self.patch_volume(60)                   # in scene 2: for all
         all_are(60, 60, 60, 60)
-        self.save()                             # in a scene: not stored
-        all_are(60, 60, 60, 60)
-        self.reload(p)
+        self.reload(p)                          # not saved
         all_are(50, 50, 50, 50)
-        self.patch_volume(60)
-        self.link.go_to(0)
-        self.save()                             # in scene 0: stored
-        self.reload(p)
+        for n, v in ((1, 61), (3, 255), (0, 5), (2, 60)):
+            self.link.go_to(n)
+            self.patch_volume(v)
+            self.save()                         # in any: stored
+            all_are(v, v, v, v)
+            self.reload(p)
+            all_are(v, v, v, v)
         all_are(60, 60, 60, 60)
         self.save(7)                            # to another position
         self.assertEqual(p.call(0x25878, 7, 1, emu.PATCH), 0)
@@ -1035,6 +1036,104 @@ class Emulated(unittest.TestCase):
         all_are(60, 70, 40, third)
         self.reload(p)
         all_are(60, 70, 40, third)
+
+    def test_shared_volume_changes_only_that_of_the_patch(self):
+        """As SAVE in scene 0 with only the volume changed, byte by byte."""
+        p = self.scenes
+        for slot in (0, 7):                     # 7 lies in two sectors
+            for n in range(9):
+                a = emu.USER_PATCHES + n * RECORD
+                o = emu.FACTORY_PATCHES + (n + 1) * RECORD
+                p.flash[a:a + RECORD] = p.flash[o:o + RECORD]
+            c = st.Config(master=st.Master(one_volume=True))
+            c.scenes[0].used = c.scenes[1].used = True
+            self.store._write_config(slot, c.pack())
+            self.load_slot(slot)
+            area = slice(emu.USER_PATCHES, emu.USER_PATCHES + 9 * RECORD)
+            self.link.go_to(0)
+            self.save(slot)                     # as the firmware writes it
+            self.load_slot(slot)
+            before = bytes(p.flash[area])
+            self.patch_volume(200)
+            self.save(slot)
+            want = bytes(p.flash[area])
+            self.assertNotEqual(want, before)
+            p.flash[area] = before
+            self.load_slot(slot)
+            live = p.live()
+            p.call(0x2AEEC, 2, live[2][0], 1, 33)   # of scene 0, no SAVE
+            self.assertNotEqual(p.live(), live)
+            self.link.go_to(1)
+            self.patch_volume(200)
+            self.save(slot)
+            self.assertEqual(bytes(p.flash[area]), want, slot)
+
+    def test_the_editor_saves_the_shared_volume(self):
+        """As the user did it on 2026-12-23, with the editor's messages."""
+        p = self.scenes
+        self.load(p, 1)
+        self.use(1, 2, 3)
+        self.one_volume(True)
+        self.reload(p)
+        before = self.patch_volume()
+        self.link.go_to(1)
+        self.patch_volume(70)
+        self.assertNotEqual(before, 70)
+        p.usb(HEADER + bytes.fromhex("120002060701 00 f7"))
+        name = b"A PATCH".ljust(17, b"\0")
+        p.usb(HEADER + bytes.fromhex("12100000000100") + name + b"\xf7")
+        for _ in range(20):
+            p.loop()
+        self.load_slot(1)
+        self.load_slot(0)
+        self.assertEqual(self.patch_volume(), 70)
+        self.link.go_to(3)
+        self.assertEqual(self.patch_volume(), 70)
+
+    def shared_volume_cut(self, part):
+        """The power goes at one of each four commands to the flash."""
+        p = self.scenes
+        self.saved_patches()
+        self.one_volume(True)
+        self.reload(p, 0)
+        self.link.go_to(1)
+        self.patch_volume(222)
+        ready, flash = p.snapshot(), bytes(p.flash)
+        area = slice(0x778000, 0x77A000)
+        old = flash[area]
+        p.fault, p.commands = lambda n, name, addr: None, 0
+        p.call(0x28980, 0)
+        total, new = p.commands, bytes(p.flash[area])
+        self.assertNotEqual(old, new)
+        self.assertGreater(total, 70)
+        for at in range(1 + part, total + 1, 4):
+            p.flash[:] = flash
+            p.power_on(ready)
+
+            def fault(n, name, addr):
+                if n == at:
+                    size = {"erase": 4096, "program": 256}.get(name, 0)
+                    for i in range(size // 2):
+                        p.flash[addr + i] = 0xFF if size > 256 else 0
+                    raise emu.PowerCut
+            p.fault, p.commands = fault, 0
+            with self.assertRaises(emu.PowerCut):
+                p.call(0x28980, 0)
+            self.turn_on()
+            self.assertIn(bytes(p.flash[area]), (old, new), at)
+            self.assertTrue(self.store.config(0).master.one_volume, at)
+
+    def test_shared_volume_survives_a_cut_1(self):
+        self.shared_volume_cut(0)
+
+    def test_shared_volume_survives_a_cut_2(self):
+        self.shared_volume_cut(1)
+
+    def test_shared_volume_survives_a_cut_3(self):
+        self.shared_volume_cut(2)
+
+    def test_shared_volume_survives_a_cut_4(self):
+        self.shared_volume_cut(3)
 
     def load_slot(self, slot):
         p = self.scenes
@@ -1066,9 +1165,9 @@ class Emulated(unittest.TestCase):
                 live = zero if shared or not scene else own[scene]
             elif what == "save":
                 self.save()
-                if not scene:
+                if shared or not scene:
                     patch = live
-                elif not shared:
+                else:
                     own[scene] = live
             elif what == "switch":
                 shared = not shared
@@ -3100,6 +3199,68 @@ class PedalMenu(unittest.TestCase):
         self.touch(self.STORE)
         self.assertEqual(self.raw(), before)
 
+    def test_mono_changes_with_the_finger(self):
+        self.switch_with_the_finger(False)
+
+    def test_patch_volume_changes_with_the_finger(self):
+        self.switch_with_the_finger(True)
+
+    def switch_with_the_finger(self, right):
+        c = st.Config()
+        c.scenes[0].used = True
+        self.start(c)
+        self.open_menu()
+
+        def is_now(what):
+            self.touch(self.STORE)
+            got = st.unpack_config(self.raw())
+            self.assertEqual(what(got), want)
+        x, y = self.value(2)
+        if right:
+            self.touch(self.RIGHT)
+
+        def what(got):
+            return got.master.one_volume if right else got.master.mono
+        for want in (True, False, True, False):             # a touch
+            self.touch((x, y))
+            if right and want:
+                self.touch(self.answer(1, 2))
+            is_now(what)
+        for xs, want in (((x, x - 90), False), ((x, x + 90), True),
+                         ((x, x + 40, x + 90, x - 90), True),
+                         ((x, x - 90), False),
+                         ((x, x + 10), True)):              # as a touch
+            was = what(st.unpack_config(self.raw()))
+            self.p.drag(y, *xs)
+            if right and want and not was:
+                self.touch(self.answer(1, 2))
+            is_now(what)
+        if right:
+            return
+        self.touch(self.tile(1))                # the mono of a scene
+        self.touch(self.RIGHT)
+        x, y = self.value(0)
+        for want in (True, False):
+            self.touch((x, y))
+            is_now(lambda g: g.scenes[0].mono)
+        want = True
+        self.p.drag(y, x, x + 60)
+        is_now(lambda g: g.scenes[0].mono)
+
+    def test_touching_patch_volume_asks_and_can_be_cancelled(self):
+        c = st.Config()
+        c.scenes[0].used = True
+        self.start(c)
+        before = self.raw()
+        self.open_menu()
+        self.touch(self.RIGHT)
+        x, y = self.value(2)
+        for slide in (False, True):
+            self.p.drag(y, x, x + 90) if slide else self.touch((x, y))
+            self.touch(self.answer(0, 2))
+            self.touch(self.STORE)
+            self.assertEqual(self.raw(), before)
+
     def with_values(self):
         """Scenes 1, 2 and 3, the last two with effects of their own."""
         c = st.Config()
@@ -3186,8 +3347,7 @@ class PedalMenu(unittest.TestCase):
         p.encoder(3)                            # general volume: 76
         self.touch(self.value(1))
         p.encoder(-2)                           # balance: L 10
-        self.touch(self.value(2))
-        p.encoder(1)                            # mono for all
+        self.touch(self.value(2))               # mono for all: a switch
         self.touch(self.RIGHT)
         self.touch(self.value(0))
         p.encoder(3)                            # HPF on, 2 steps up
@@ -3200,8 +3360,7 @@ class PedalMenu(unittest.TestCase):
         self.touch(self.value(2))
         p.encoder(-5)                           # volume 60
         self.touch(self.RIGHT)
-        self.touch(self.value(0))
-        p.encoder(1)                            # mono
+        self.touch(self.value(0))               # mono
         self.touch(self.value(1))
         p.encoder(1)                            # HPF on, 100 Hz
         self.touch(self.value(2))

@@ -231,7 +231,7 @@ A **scene** is another version of the same patch, and it can start an **audio
 file stored in the pedal**, such as a backing track, while you play live. The
 computer is only needed to set it up.
 
-> **Stable so far, still being tested.** The current version is 38, used on one
+> **Stable so far, still being tested.** The current version is 39, used on one
 > pedal only. Some early
 > test versions hung the pedal, several times on pressing SAVE, and needed a
 > power cycle; nothing already saved was lost in those hangs. That has not happened since version 25. An early version did
@@ -266,7 +266,7 @@ change the others. A new scene starts as a copy of the patch. The filters, the
 balance and the mono only change the audio file, never the guitar.
 
 With the Patch Volume in **GLOBAL** (GLOBAL > Scenes, button `>`, or the page),
-changing it in any scene changes it for all of them, and only SAVE in scene 0
+changing it in any scene changes it for all of them, and SAVE in any of them
 stores it. The scenes keep their own volumes for when you go back to
 **INDIVIDUAL**.
 

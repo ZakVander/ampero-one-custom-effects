@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 35
+#define VERSION 39
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -46,6 +46,11 @@
 #define send_exp_range FN(0x00025f88, void, uint32_t, uint32_t, \
                           const uint16_t *, const uint16_t *, const uint16_t *)
 #define EXP         ((exp_t *)(STATE + 0x49a))
+/* Patch Volume, 0-255 (0 to 100 on the screens), its function, which also
+ * sends it to the DSP and to the editor, and only the notice. */
+#define PATCH_VOLUME (*(volatile uint16_t *)(STATE + 0x2f4))
+#define set_volume  FN(0x0002b15c, void, uint32_t)
+#define send_volume FN(0x00026250, void, uint32_t)
 /* The three parameters at hand on the home screen. */
 #define QUICK       ((quick_t *)(STATE + 0x4f6))
 #define send_quick  FN(0x0002611c, void, uint32_t, uint32_t, uint32_t, uint32_t)
@@ -62,6 +67,8 @@
 #define MUTED       (*(volatile uint32_t *)0x2000621cu)
 #define SLOT        (*(volatile uint16_t *)(STATE + 0x1e6))   /* loaded patch */
 #define MILLIS      (*(volatile uint32_t *)(STATE + 0x5a4))
+#define SCREEN      (*(volatile uint32_t *)(STATE + 0x538))     /* 1: home */
+#define SAVE_SCREEN 3u
 #define HOME_EDIT   (*(volatile uint8_t *)(0x200053fc + 3))   /* home screen: value being edited */
 /* Number of effects of a module; a larger one stops the pedal. */
 #define EFFECTS(m)  (*(const volatile uint16_t *)(0x803655c0 + 2 * (m)))
@@ -73,6 +80,9 @@
 #define USER_PATCHES 99
 #define FLASH_SIZE 0x800000u
 #define SECTOR  4096u
+
+/* For the audio interrupt: the rest is compiled to be small. */
+#define FAST __attribute__((optimize("O2")))
 
 static uint32_t min(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
@@ -638,7 +648,10 @@ typedef struct {
 #define FILES 64
 _Static_assert(sizeof(file_t) == 64, "file_t");
 
-enum { USED = 1, MONO = 2, LOWPASS = 4, HIGHPASS = 8 };
+/* NEXT, only in a scene: when its audio ends, the pedal goes to the next
+ * number. Scenes that follow one another so are a sequence. */
+enum { USED = 1, MONO = 2, LOWPASS = 4, HIGHPASS = 8, NEXT = 16,
+       ONE_VOLUME = 32 };       /* only of the patch: Patch Volume, GLOBAL */
 typedef struct {
     uint8_t flags, file;        /* file: number + 1, 0 = none */
     uint8_t volume;
@@ -652,7 +665,7 @@ typedef struct {
     uint32_t magic;             /* CONFIG_MAGIC */
     uint8_t volume;             /* general volume */
     int8_t balance;             /* -100: only left, 100: only right */
-    uint16_t flags;             /* LOWPASS, HIGHPASS, MONO: for all of them */
+    uint16_t flags;             /* LOWPASS, HIGHPASS, MONO, ONE_VOLUME */
     scene_t scene[SCENES - 1];
     /* What is not as in the stored patch, scene after scene: a byte with
      * module << 4 | parameter (or THE_EFFECT), and the value, 7 bits per
@@ -697,12 +710,16 @@ typedef struct {
     uint8_t on[MODULES];
     exp_t exp;
     quick_t quick;
+    uint16_t volume;            /* Patch Volume */
 } modules_t;
 /* After the modules, in the place of a value: the order of the chain, if it
  * is not that of the patch, as a number under 9! (3 bytes). Versions before 26
  * skip it. */
 #define THE_ORDER (MODULES << 4)
 #define ORDERS    362880u
+/* The Patch Volume, if it is not that of the patch. Versions before 38 skip
+ * it. */
+#define THE_VOLUME (THE_ORDER + 1)
 /* And then each byte of exp_t that is not that of the patch. Versions before
  * 27 skip them. */
 #define THE_EXP   (THE_ORDER + 16)
@@ -736,7 +753,7 @@ static int config_write(uint32_t slot, config_t *c)
 /* --- Player --- */
 #define RING 65536u             /* stereo samples: 1.5 s */
 #define FRAME 960u
-#define PRIME 4                 /* frames ready before starting */
+#define PRIME 7                 /* frames ready, the first already sounding */
 #define STATE_SIZE 28672
 static int16_t ring[2 * RING] BIG;
 static uint8_t decoder[STATE_SIZE] BIG;
@@ -760,7 +777,14 @@ static uint32_t wanted_times;
 static volatile uint32_t written, read;         /* samples, not wrapped */
 static volatile uint32_t last;  /* where it ends; ~0: not known yet */
 static volatile int active, stop;
-static int muted;               /* with the encoder, until another scene */
+static volatile int complete;   /* decoded to its end: not a damaged file */
+static volatile int finished;   /* the audio has sounded all its times */
+/* The audio of the next scene of a sequence, behind this one in the ring. */
+static volatile int joined;     /* it is there, */
+static volatile uint32_t join_at; /* from here, */
+static volatile int crossed;    /* and it sounds: the scene has to follow */
+static int unjoinable;          /* it cannot be: with the end of this one */
+static int muted;               /* with the encoder, all the scenes */
 static volatile int32_t target[2];      /* gain, 65536 = 1: left, right */
 static int32_t gain[2];
 static uint32_t slowest, gaps_heard;            /* measurements */
@@ -769,18 +793,26 @@ static uint32_t slowest, gaps_heard;            /* measurements */
  * GLOBAL -> Scenes before STORE (version 33, asked by the user). */
 static const config_t *heard = &config;
 
-static void set_gain(void)
+static volatile int32_t target_after[2];        /* of the joined one */
+
+static void gain_of(uint32_t s, volatile int32_t *to)
 {
     /* Squares of both volumes, up to 12 dB: 70 and 70 is about 1. */
-    uint32_t g = general * general, l = levels[scene] * levels[scene];
+    uint32_t g = general * general, l = levels[s] * levels[s];
     uint32_t full = (uint32_t)(((uint64_t)g * l * 4 * 65536) / 100000000u);
     int32_t b = heard->balance;
     /* The balance only lowers the other side, squared as the volumes. */
     for (int c = 0; c < 2; c++) {
         uint32_t less = min(c ? (b < 0 ? -b : 0) : (b > 0 ? b : 0), 100);
-        target[c] = muted ? 0 : (int32_t)(
+        to[c] = muted ? 0 : (int32_t)(
             (uint64_t)full * (100 - less) * (100 - less) / 10000);
     }
+}
+
+static void set_gain(void)
+{
+    gain_of(scene, target);
+    gain_of(min(scene + 1, SCENES - 1), target_after);
 }
 
 /* --- Filters of the audio file ---
@@ -836,19 +868,29 @@ static void set_filter(filter_t *f, int high, uint32_t hz)
 }
 
 /* Main loop, with no audio sounding. */
-static void set_filters(void)
+static uint32_t new_filters(filter_t *to)
 {
     uint32_t n = 0;
-    filters = 0;
     for (uint32_t i = 0; i < FILTERS; i++)
         if (wanted_filter[i].on && wanted_filter[i].hz) {
-            set_filter(&filter[n], wanted_filter[i].high,
-                       wanted_filter[i].hz);
-            filter[n++].from = i;
+            set_filter(&to[n], wanted_filter[i].high, wanted_filter[i].hz);
+            to[n++].from = i;
         }
-    filters = n;
+    return n;
+}
+
+static void set_filters(void)
+{
+    filters = 0;
+    filters = new_filters(filter);
     mono_all = wanted_mono_all;
 }
+
+static struct {                 /* of the joined one */
+    filter_t filter[FILTERS];
+    uint32_t filters;
+    int mono_all;
+} after;
 
 /* The same while the audio sounds (version 33, asked by the user: a STORE
  * changed them only when the scene started again). A filter that stays
@@ -878,7 +920,7 @@ static void retune(void)
 
 /* Sample of a channel, with EXTRA bits more. What each division leaves is
  * added to the next one: without it, low cutoffs would not get to 0. */
-static int32_t filtered(filter_t *f, uint32_t channel, int32_t x)
+FAST static int32_t filtered(filter_t *f, uint32_t channel, int32_t x)
 {
     int32_t s1 = f->channel[channel].s1, s2 = f->channel[channel].s2;
     int32_t v = x - s2, v1, v2;
@@ -903,7 +945,9 @@ static void play(uint32_t f, int mono, uint32_t times)
     wanted = times ? f : 0;
     wanted_times = min(times, MOST_TIMES);
     wanted_mono = mono;
-    stop = 1;
+    stop = 1;                   /* first: then the interrupt cannot set it */
+    finished = joined = crossed = 0;
+    unjoinable = 0;
 }
 
 static int rewind_file(void)
@@ -1015,10 +1059,12 @@ static void decode_frame(void)
     }
 finish:
     file.decoding = 0;
+    complete = !file.left && !file.again;
     last = written;
 }
 
-static void open_file(uint32_t f)
+/* Gets a file ready to be decoded from its start. */
+static int find_file(uint32_t f, uint32_t times)
 {
     static file_t d;
     if (f >= FILES || !store_read(DIRECTORY * SECTOR + f * sizeof d, &d,
@@ -1026,20 +1072,26 @@ static void open_file(uint32_t f)
         d.crc != crc32(0, &d, sizeof d - 4) ||
         d.channels < 1 || d.channels > 2 || !d.samples ||
         opus_decoder_get_size(d.channels) > STATE_SIZE || !file_ok(&d))
-        return;
+        return 0;
     opened = d;
     file.end = d.bytes;
     file.first = d.skip;
     file.samples = d.samples;
     file.channels = d.channels;
-    if (!rewind_file())
+    file.again = times - 1;
+    return rewind_file();
+}
+
+/* It sounds with the first frame; scenes_tick decodes the others at once. */
+static void open_file(uint32_t f)
+{
+    if (!find_file(f, wanted_times))
         return;
     set_filters();
-    file.again = wanted_times - 1;
     file.decoding = 1;
     written = read = 0;
     last = ~0u;
-    for (int i = 0; i < PRIME && file.decoding; i++)
+    while (file.decoding && !written)
         decode_frame();
     gain[0] = target[0];
     gain[1] = target[1];
@@ -1052,12 +1104,24 @@ static void open_file(uint32_t f)
 /* Audio interrupt: adds a block to the stereo USB audio, which then goes
  * to the DSP. out is the block of the mono ARM voice. Returns 0 to let the
  * original voice run. */
-int scenes_audio(int32_t *out, uint32_t n)
+/* The joined audio starts to sound. */
+FAST static void cross(void)
+{
+    memcpy(filter, after.filter, sizeof filter);
+    filters = after.filters;
+    mono_all = after.mono_all;
+    for (uint32_t c = 0; c < 2; c++)
+        gain[c] = target[c] = target_after[c];
+    joined = 0;
+    crossed = 1;
+}
+
+FAST int scenes_audio(int32_t *out, uint32_t n)
 {
     uint32_t many = filters;
     int mono = mono_all;
     int32_t *usb = USB_BLOCK, g[2], goal[2], step[2];
-    uint32_t have, count;
+    uint32_t have, count, turn;
     int ending = stop;
 
     audio_calls++;
@@ -1072,10 +1136,20 @@ int scenes_audio(int32_t *out, uint32_t n)
     }
     have = min(written, last) - read;
     count = min(have, n);
+    turn = joined && !ending ? join_at - read : ~0u;
     for (uint32_t i = 0; i < n; i++) {
         out[i] = 0;
         if (i >= count)
             continue;
+        if (i == turn) {
+            cross();
+            many = filters;
+            mono = mono_all;
+            for (uint32_t c = 0; c < 2; c++) {
+                g[c] = gain[c];
+                step[c] = 0;
+            }
+        }
         int32_t v[2];
         for (uint32_t c = 0; c < 2; c++) {
             v[c] = ring[2 * ((read + i) % RING) + c] * (1 << EXTRA);
@@ -1093,8 +1167,13 @@ int scenes_audio(int32_t *out, uint32_t n)
         }
     }
     read += count;
-    if (ending || read == last)
+    if (turn <= count && joined)        /* right at the end of the block */
+        cross();
+    if (ending || read == last) {
         active = 0;
+        /* A damaged file is cut: a sequence stays there. */
+        finished = !ending && complete;
+    }
     else if (count < n)
         gaps_heard++;
     return 1;
@@ -1104,31 +1183,46 @@ int scenes_audio(int32_t *out, uint32_t n)
 static const scene_t *current(void) { return &config.scene[scene - 1]; }
 
 /* Filters and mono of the scene, for the next file or retune(). */
-static void choose_filters(void)
+static void choose_filters(uint32_t s)
 {
     const config_t *c = heard;
     wanted_mono_all = (c->flags & MONO) != 0;
     for (uint32_t i = 0; i < FILTERS; i++) {
         uint32_t high = !(i & 1), all = i >= 2;
         wanted_filter[i].high = high;
-        wanted_filter[i].on = (all ? c->flags : c->scene[scene - 1].flags) &
+        wanted_filter[i].on = (all ? c->flags : c->scene[s - 1].flags) &
             (high ? HIGHPASS : LOWPASS);
         wanted_filter[i].hz = all ? (high ? c->all_high : c->all_low) :
-            (high ? c->high : c->low)[scene - 1];
+            (high ? c->high : c->low)[s - 1];
     }
+}
+
+static uint32_t times_of(const scene_t *s)
+{
+    return s->times ? s->times - 1u : 1u;
 }
 
 static void start_audio(void)
 {
-    muted = 0;
     if (scene == 0) {
         play(0, 0, 0);
         return;
     }
     set_gain();
-    choose_filters();
+    choose_filters(scene);
     play(current()->file, (heard->scene[scene - 1].flags & MONO) != 0,
-         current()->times ? current()->times - 1u : 1);
+         times_of(current()));
+}
+
+/* The same audio with the settings of the scene as they are now. */
+static void sound_again(void)
+{
+    set_gain();
+    if (scene) {
+        choose_filters(scene);
+        wanted_mono = (heard->scene[scene - 1].flags & MONO) != 0;
+        retune();
+    }
 }
 
 /* Each digit, in base MODULES - i: which of the ones left goes in i. */
@@ -1191,6 +1285,7 @@ static int quick_ok(const quick_t *q)
 
 static void read_modules(modules_t *t)
 {
+    t->volume = PATCH_VOLUME;
     t->quick = *QUICK;
     t->exp = *EXP;
     memcpy(t->order, ORDER, sizeof t->order);
@@ -1208,6 +1303,7 @@ static void read_modules(modules_t *t)
 #define AFTER_SAVE  500u        /* the editor changes its copy after asking */
 static void tell_later(uint32_t wait);
 static uint32_t telling;
+static int one_volume;         /* ONE_VOLUME, as it sounds now */
 static int saved;               /* SAVE loads the patch again */
 
 static void refresh(void)
@@ -1217,7 +1313,8 @@ static void refresh(void)
         return;
     stale = 0;
     scene = 0;
-    muted = 0;
+    if (!saved)
+        muted = 0;
     play(0, 0, 0);
     if (loaded)
         read_modules(&stored);
@@ -1225,6 +1322,7 @@ static void refresh(void)
     enabled = slot < USER_PATCHES &&
         store_read(config_pos(slot), &config, sizeof config) &&
         config_ok(&config);
+    one_volume = enabled && (config.flags & ONE_VOLUME);
     telling = 0;
     if (enabled)
         tell_later(saved ? AFTER_SAVE : AFTER_SCENE);
@@ -1269,6 +1367,8 @@ static void scene_modules(uint32_t s, modules_t *t, int sounding)
         }
         if (where == THE_ORDER && value < ORDERS)
             number_order(value, t->order);
+        if (where == THE_VOLUME && value < 256)
+            t->volume = value;
         if (where >= THE_EXP && where - THE_EXP < sizeof t->exp)
             ((uint8_t *)&t->exp)[where - THE_EXP] = value;
         if (where >= THE_QUICK && where - THE_QUICK < QUICKS)
@@ -1333,6 +1433,8 @@ static void quick_in_use(void)
 
 static void apply(const modules_t *t)
 {
+    if (t->volume != PATCH_VOLUME)
+        set_volume(t->volume);
     if (memcmp(t->order, ORDER, sizeof t->order))
         set_order(t->order);
     for (uint32_t m = 0; m < MODULES; m++) {
@@ -1434,6 +1536,8 @@ static void tell_editor(void)
     if (telling == 1) {
         send_loaded(SLOT);
         send_order(ORDER);
+    } else if (telling == MODULES + 7) {
+        send_volume(PATCH_VOLUME);
     } else if (telling == MODULES + 6) {
         tell_quick();
     } else if (telling > MODULES + 1) {
@@ -1447,7 +1551,7 @@ static void tell_editor(void)
                 send_value(m, effect, i, PARAM(m, i));
         /* The editor has the others right: they come with the patch. */
     }
-    telling = telling > MODULES + 5 ? 0 : telling + 1;
+    telling = telling > MODULES + 6 ? 0 : telling + 1;
 }
 
 static uint32_t scene_state(void)
@@ -1456,17 +1560,106 @@ static uint32_t scene_state(void)
         telling << 16;
 }
 
-static void go_to(uint32_t s)
+static uint8_t automatic;       /* in a sequence, and CTRL has not cut it */
+
+static int goes_on(uint32_t s)
+{
+    return s && s < SCENES - 1 && (config.scene[s - 1].flags & NEXT) &&
+        (config.scene[s].flags & USED);
+}
+
+/* With ONE_VOLUME the Patch Volume is that of scene 0 in all of them, and
+ * changing it in any changes it for all; SAVE in any stores it. The scenes
+ * keep theirs, without using it. */
+static void share_volume(void)
+{
+    if (one_volume && scene)
+        zero.volume = PATCH_VOLUME;
+}
+
+/* A sequence only runs from its first scene: going to the next one with CTRL
+ * leaves the rest to the player. */
+static void take_effects(void)
 {
     static modules_t t;
+    if (scene) {
+        scene_modules(scene, &t, 1);
+        if (one_volume)
+            t.volume = zero.volume;
+    }
+    apply(scene ? &t : &zero);
+    tell_later(AFTER_SCENE);
+}
+
+static void go_to(uint32_t s)
+{
+    share_volume();
     if (scene == 0)
         read_modules(&zero);
     scene = s;
+    automatic = goes_on(s) && !goes_on(s - 1);
     start_audio();
-    if (s)
-        scene_modules(s, &t, 1);
-    apply(s ? &t : &zero);
-    tell_later(AFTER_SCENE);
+    take_effects();
+}
+
+/* The joined audio is not to follow: it is dropped from the ring. */
+static void unjoin(void)
+{
+    uint32_t masked;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(masked));
+    if (joined) {
+        joined = 0;
+        file.decoding = 0;
+        complete = 1;
+        written = last = join_at;
+    }
+    __asm__ volatile("msr primask, %0" : : "r"(masked));
+}
+
+/* If the next audio has begun to sound, its scene is the current one. */
+static void follow_audio(void)
+{
+    if (!crossed)
+        return;
+    crossed = unjoinable = 0;
+    share_volume();
+    scene++;
+    sound_again();              /* it could have been changed meanwhile */
+    take_effects();
+}
+
+/* A sequence: when the audio of a scene is all decoded, up to 1.5 s before
+ * its end, that of the next one goes behind it in the ring, and there is no
+ * gap. If it cannot be, follow_sequence() starts it at the end. */
+static void join_next(void)
+{
+    const scene_t *c = &config.scene[scene];    /* of the next one */
+    uint32_t masked;
+    if (!automatic || muted || SCREEN == SAVE_SCREEN || !goes_on(scene)) {
+        unjoin();
+        return;
+    }
+    if (joined || crossed || unjoinable || wanted || !active ||
+        file.decoding || !complete)
+        return;
+    if (!c->file || !times_of(c) || !find_file(c->file - 1u, times_of(c))) {
+        unjoinable = 1;
+        return;
+    }
+    choose_filters(scene + 1u);
+    wanted_mono = (heard->scene[scene].flags & MONO) != 0;
+    after.filters = new_filters(after.filter);
+    after.mono_all = wanted_mono_all;
+    set_gain();
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(masked));
+    if (active && !stop) {              /* not ended meanwhile */
+        join_at = written;
+        last = ~0u;
+        complete = 0;
+        file.decoding = 1;
+        joined = 1;
+    }
+    __asm__ volatile("msr primask, %0" : : "r"(masked));
 }
 
 /* The PC has changed the stored scenes: the pedal stays in the same one.
@@ -1474,12 +1667,19 @@ static void go_to(uint32_t s)
  * modules or parameters are others. */
 static void reread(void)
 {
-    static config_t old;
+    static config_t old BIG;
     static modules_t before, t;
-    uint32_t s = scene;
+    uint32_t s, was = 0;
+    int shared = one_volume;
+    follow_audio();             /* with the settings it was joined with */
+    unjoin();
+    share_volume();
+    s = scene;
     old = config;
-    if (s)
+    if (s) {
         scene_modules(s, &before, 1);
+        was = one_volume ? zero.volume : before.volume;
+    }
     stale = 1;
     if (!enabled) {
         refresh();
@@ -1490,9 +1690,12 @@ static void reread(void)
     stale = 0;
     if (!enabled || (s && !(config.scene[s - 1].flags & USED))) {
         go_to(0);
-        if (!enabled)
+        if (!enabled) {
+            one_volume = 0;
             return;
+        }
     }
+    one_volume = (config.flags & ONE_VOLUME) != 0;
     if (config.volume != old.volume)
         general = min(config.volume, FULL_VOLUME);
     for (uint32_t i = 1; i < SCENES; i++)
@@ -1500,16 +1703,20 @@ static void reread(void)
             levels[i] = min(config.scene[i - 1].volume, FULL_VOLUME);
     if (scene) {
         scene_modules(scene, &t, 1);
+        if (one_volume)
+            t.volume = zero.volume;
+        /* The other changes that are not saved stay; one of the volume too,
+         * if INDIVIDUAL or GLOBAL has not been changed. */
+        if (t.volume != (shared != one_volume ? PATCH_VOLUME : was)) {
+            set_volume(t.volume);
+            tell_later(AFTER_SCENE);
+        }
+        before.volume = t.volume;
         if (memcmp(&t, &before, sizeof t)) {
             apply(&t);
             tell_later(AFTER_SCENE);
         }
-        set_gain();
-        if (scene == s) {           /* filters and mono, while it sounds */
-            choose_filters();
-            wanted_mono = (heard->scene[scene - 1].flags & MONO) != 0;
-            retune();
-        }
+        sound_again();              /* filters and mono, while it sounds */
     }
 }
 
@@ -1520,6 +1727,21 @@ static void next_scene(void)
         if (config.scene[s - 1].flags & USED)
             break;
     go_to(s < SCENES ? s : 0);
+}
+
+/* The audio of a scene has ended. Not on the SAVE screen, which would store
+ * the changes in another scene: when it closes. Muted, nobody hears where
+ * the changes are: they are left to CTRL. */
+static void follow_sequence(void)
+{
+    follow_audio();
+    if (!finished || SCREEN == SAVE_SCREEN)
+        return;
+    finished = 0;
+    if (automatic && !muted && goes_on(scene)) {
+        go_to(scene + 1u);
+        automatic = 1;
+    }
 }
 
 /* Scenes being written, in order, and the bytes of values so far. */
@@ -1560,6 +1782,8 @@ static int put_scene(uint32_t s, const modules_t *t, const modules_t *patch)
     }
     if (memcmp(t->order, patch->order, sizeof t->order))
         fits &= add_value(THE_ORDER, order_number(t->order));
+    if (t->volume != patch->volume)
+        fits &= add_value(THE_VOLUME, t->volume);
     for (uint32_t i = 0; i < sizeof t->exp; i++) {
         uint32_t value = ((const uint8_t *)&t->exp)[i];
         if (value != ((const uint8_t *)&patch->exp)[i])
@@ -1601,6 +1825,10 @@ static int with_this_scene(void)
 {
     uint32_t at = 0;
     read_modules(&now);
+    if (one_volume && scene) {          /* its own one stays */
+        scene_modules(scene, &kept, 0);
+        now.volume = kept.volume;
+    }
     start_next();
     for (uint32_t s = 1; s < SCENES; s++) {
         uint32_t n = config.scene[s - 1].bytes;
@@ -1638,46 +1866,52 @@ static int keep_scenes(const modules_t *patch)
 
 /* --- Entries from the firmware --- */
 
-/* Mode of each CTRL, a bit each at STATE + 0x4d4: 0 its modules (the next
- * scene here), 1 tap tempo. Holding a CTRL changes it, as FUN_00009344
- * does; the presses of [0x20004d10 + 0xc] and the time of the last one at
- * + 0x10 start again with tap tempo. */
-#define ctrl_mode   FN(0x0001607c, void, uint16_t *, uint32_t)
+/* What a footswitch does when pressed (0-2): 8 is CTRL. In a patch, a CTRL
+ * can turn modules on and off (0), tap the tempo (1) or be the switch of the
+ * pedal (2); as the first, here it goes to the next scene. Holding it makes
+ * it tap the tempo, a bit each at STATE + 0x4d4, but not with scenes. */
+#define FOOT(n)     (*(volatile uint16_t *)(STATE + 0x1fa + 2 * (n)))
+#define FOOT_HELD(n) (*(volatile uint16_t *)(STATE + 0x202 + 2 * (n)))
+#define CTRL_USE(n) (*(volatile uint16_t *)(STATE + 0x4d6) >> 2 * (n) & 3)
+#define CTRL_TAPS(n) (*(volatile uint16_t *)(STATE + 0x4d4) >> (n) & 1)
+#define F_CTRL      8u
 #define set_mode    FN(0x00029c64, void, uint32_t, uint32_t)
-#define TAPS        ((volatile uint32_t *)0x20004d1cu)
 
-/* CTRL footswitch. Events 2-5 are a press of CTRL 1-4, 6-9 holding it.
- * Returns 1 if it has been handled. With scenes a press goes to the next
- * scene; held, the CTRL taps the tempo, as without them, until it is held
- * again (version 34). */
-int scenes_button(uint32_t event)
+/* Events of the footswitches, on every screen (version 36). Byte 7: 0x40 to
+ * 0x42 each one, 0x50 and 0x51 two at once; byte 6: 1 pressed, 0 released, 2
+ * held for half a second, 3 still held. The firmware does CTRL when it is
+ * released, to know if it is being held; with scenes it goes to the next one
+ * when it is pressed, and nothing else. Returns 1 if the firmware must not
+ * see the event. */
+int scenes_foot(const uint8_t *event)
 {
-    uint32_t ctrl = event - 2, held_down = event >= 6 && event <= 9;
-    uint16_t mode = 0;
-    if (held_down)
-        ctrl = event - 6;
-    if (ctrl > 3)
-        return 0;
+    static uint8_t before, was_automatic;       /* scene + 1; 0: none */
+    uint32_t n = event[7] & 15, what = event[6];
     refresh();
     if (!enabled)
         return 0;
-    ctrl_mode(&mode, ctrl);
-    if (held_down) {
-        if (mode) {
-            set_mode(0, ctrl);
-            set_ctrl(scene != 0, ctrl);         /* its light, as it was */
-        } else {
-            set_mode(1, ctrl);
-            TAPS[0] = 0;
-            TAPS[1] = 0;
+    if (event[7] >> 4 == 5) {   /* two at once: it was not a CTRL */
+        if (before) {
+            go_to(before - 1u);
+            automatic = was_automatic;
+            set_ctrl(scene != 0, n + 1);
+            before = 0;
         }
-        return 1;
+        return 0;
     }
-    if (mode)
-        return 0;               /* a tap: FUN_00009344 measures it */
-    next_scene();
-    set_ctrl(scene != 0, ctrl);
-    return 1;
+    if (event[7] >> 4 != 4 || n > 2 || FOOT(n) != F_CTRL || CTRL_USE(n))
+        return 0;
+    if (what == 1) {
+        before = scene + 1;
+        was_automatic = automatic;
+        if (CTRL_TAPS(n))       /* held in a patch without scenes */
+            set_mode(0, n);
+        next_scene();
+        set_ctrl(scene != 0, n);
+        return 0;               /* it does nothing more than take note */
+    }
+    before = 0;                 /* released or held: it was a CTRL */
+    return what == 0 || FOOT_HELD(n) == F_CTRL;
 }
 
 /* Before loading a patch, the firmware cuts its parameters to their range,
@@ -1719,12 +1953,57 @@ void scenes_patch(uint32_t slot, uint32_t caller)
 
 static void drop_scenes(uint32_t slot)
 {
-    static config_t old;
+    static config_t old BIG;
     if (store_read(config_pos(slot), &old, sizeof old) &&
         old.magic == CONFIG_MAGIC) {
         memset(&old, 0xff, sizeof old);
         config_write(slot, &old);
     }
+}
+
+/* Changes only the Patch Volume of the stored patch, whose last two bytes are
+ * the sum of the others. */
+static int store_volume(uint32_t slot, uint16_t volume)
+{
+    static uint8_t patch[RECORD] BIG;
+    uint32_t addr = PATCHES_START + slot * RECORD;
+    uint16_t sum = 0, was;
+    if (!flash_bytes(addr, patch, RECORD))
+        return 0;
+    memcpy(&was, patch + RECORD - 2, 2);
+    for (uint32_t i = 0; i < RECORD - 2; i++)
+        sum += patch[i];
+    if (sum != was)
+        return 0;
+    sum -= patch[0x14] + patch[0x15];
+    memcpy(patch + 0x14, &volume, 2);
+    sum += patch[0x14] + patch[0x15];
+    memcpy(patch + RECORD - 2, &sum, 2);
+    return flash_write(patch, addr, RECORD) == 0;
+}
+
+/* SAVE in a scene, with ONE_VOLUME: next has the scenes with this one as it
+ * is now, and the volume of all goes to the patch. The scenes that had that
+ * of the patch as their own have it apart from now on. */
+static int save_shared_volume(void)
+{
+    static config_t before BIG;
+    static modules_t patch;
+    int fits;
+    patch = stored;
+    patch.volume = zero.volume;
+    before = config;
+    config = next;
+    fits = keep_scenes(&patch);
+    config = before;
+    if (!fits)
+        return 0;
+    store_config(SLOT, &next);
+    if (memcmp(&config, &next, sizeof next) ||
+        !store_volume(SLOT, patch.volume))
+        return 0;
+    stored.volume = patch.volume;
+    return 1;
 }
 
 /* The patch is about to be stored in a user position. Returns 1 if the
@@ -1742,12 +2021,15 @@ int scenes_save(uint32_t slot, uint32_t caller)
     refresh();
     if (slot >= USER_PATCHES)
         return 0;
+    share_volume();
     if (enabled)
         quick_in_use();
     if (scene && slot == SLOT) {
-        if (with_this_scene())
+        if (!with_this_scene())
+            failed = 1;
+        else if (!one_volume || zero.volume == stored.volume)
             store_config(SLOT, &next);
-        else
+        else if (!save_shared_volume())
             failed = 1;
         tell_later(AFTER_SAVE);
         return 1;
@@ -1801,7 +2083,7 @@ typedef struct {
 
 static int loses_scenes(uint32_t slot)
 {
-    static config_t old;
+    static config_t old BIG;
     return slot < USER_PATCHES && slot != SLOT &&
         store_read(config_pos(slot), &old, sizeof old) && config_ok(&old);
 }
@@ -1828,10 +2110,11 @@ void scenes_save_screen(const message_t *m)
     save_screen(m);
 }
 
-/* Event on the home screen. In scenes 1-16 the encoder changes the volume
- * of their audio, and a click mutes it, except while a value chosen on the
- * screen is being edited. In scene 0, which has no audio, both do what they
- * did (asked by the user, version 31). */
+/* Event on the home screen, except while a value chosen on it is being
+ * edited. In scenes 1-16 the encoder changes the volume of their audio; in
+ * scene 0, which has none, it does what it did (asked by the user, version
+ * 31). A click, in any of them, mutes the audio of all the scenes, until
+ * another one or another patch (asked by the user, version 36). */
 int scenes_home(const uint8_t *event)
 {
     uint8_t *v = &levels[scene];
@@ -1839,11 +2122,9 @@ int scenes_home(const uint8_t *event)
     if ((event[7] != 0x30 && !pressed) || HOME_EDIT)
         return 0;
     refresh();
-    if (!enabled || !scene)
+    if (!enabled || (!scene && !pressed))
         return 0;
     if (pressed) {              /* the audio goes on, in silence */
-        if (!current()->file)
-            return 0;
         muted = !muted;
         set_gain();
         return 1;
@@ -1859,7 +2140,6 @@ int scenes_home(const uint8_t *event)
 /* --- Scene on the home screen: "E1 name" ---
  * Only in patches with scenes. "ERR" if the last SAVE could not be done. */
 #define HOME       0x200053fcu
-#define SCREEN     (*(volatile uint32_t *)(STATE + 0x538))      /* 1: home */
 #define HOME_WINDOW (*(volatile uint32_t *)(HOME + 0x40))
 #define HOME_PATCH (*(volatile uint16_t *)(HOME + 0x18))        /* chosen */
 #define HOME_SLOT  (*(volatile uint16_t *)(HOME + 0x1a))        /* loaded */
@@ -1987,6 +2267,7 @@ static void tell_monitor(void)
 /* Each turn of the main loop, on the decoder's stack. */
 void scenes_tick(void)
 {
+    int most = 4;               /* frames each time */
     idle = 0;
     no_stray_fetches();
     if (!started) {
@@ -2001,6 +2282,7 @@ void scenes_tick(void)
     restart_queue();
     store_fault();
     refresh();
+    follow_sequence();
     show_scene();
     tell_editor();
     tell_monitor();
@@ -2008,8 +2290,10 @@ void scenes_tick(void)
         uint32_t f = wanted - 1;
         wanted = 0;
         open_file(f);
+        most = PRIME;
     }
-    for (int i = 0; i < 4 && file.decoding; i++) {
+    join_next();
+    for (int i = 0; i < most && file.decoding; i++) {
         uint32_t ready = written - read;
         if (ready > RING - FRAME || (i && ready > RING / 2))
             break;

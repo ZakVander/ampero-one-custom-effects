@@ -231,17 +231,17 @@ A **scene** is another version of the same patch, and it can start an **audio
 file stored in the pedal**, such as a backing track, while you play live. The
 computer is only needed to set it up.
 
-> **Stable so far, still being tested.** The current version is 35, used on one
-> pedal only. Some early test versions hung the pedal, several times on
-> pressing SAVE, and needed a power cycle; nothing already saved was lost in
-> those hangs. That has not happened since version 25. An early version did
+> **Stable so far, still being tested.** The current version is 39, used on one
+> pedal only. Some early
+> test versions hung the pedal, several times on pressing SAVE, and needed a
+> power cycle; nothing already saved was lost in those hangs. That has not happened since version 25. An early version did
 > lose patches, which had to be put back from a backup: **always keep one**.
 > What is still open is in `docs/pending.md`.
 
 **In this section:** [What a scene has](#what-a-scene-has) ·
 [Install it](#install-it) ·
 [First scene, step by step](#first-scene-step-by-step) ·
-[On the pedal](#on-the-pedal) · [What SAVE stores](#what-save-stores) ·
+[On the pedal](#on-the-pedal) · [Sequences](#sequences) · [What SAVE stores](#what-save-stores) ·
 [The page](#the-page) · [Audio files](#audio-files) ·
 [What removes scenes](#what-removes-scenes) · [Save a copy](#save-a-copy) ·
 [Without the page](#without-the-page) · [Problems](#problems)
@@ -252,17 +252,23 @@ Scene 0 is the patch as always, without audio. Each of your 99 patches can have
 up to **16 more scenes**; factory patches cannot have any (copy them to one of
 yours first). Patches without scenes work as before.
 
-| Each scene has its own | The patch has, for the audio of all its scenes |
+| Each scene has its own | The patch has, for all its scenes |
 |---|---|
 | Blocks on and off, effects and knob values | General volume |
 | Order of the blocks in the chain | Balance between left and right |
 | Expression pedal: what it moves, its ranges, and whether it is on | High-pass and low-pass filter, added to those of each scene |
 | The three quick parameters of the home screen | Mono |
+| Patch Volume, if the patch has it as INDIVIDUAL | Patch Volume INDIVIDUAL, or GLOBAL: that of scene 0 for all |
 | Audio file, how many times it sounds, volume, mono, high-pass and low-pass filter | |
 
 Scenes are **independent**: what you save in one, also in scene 0, does not
 change the others. A new scene starts as a copy of the patch. The filters, the
 balance and the mono only change the audio file, never the guitar.
+
+With the Patch Volume in **GLOBAL** (GLOBAL > Scenes, button `>`, or the page),
+changing it in any scene changes it for all of them, and SAVE in any of them
+stores it. The scenes keep their own volumes for when you go back to
+**INDIVIDUAL**.
 
 ### Install it
 
@@ -323,10 +329,10 @@ In the patches that have scenes:
 
 | Control | What it does |
 |---|---|
-| **CTRL** | Next scene in use and, after the last one, scene 0. Every CTRL does this: it never turns an effect on or off by itself. An effect the scene does not turn on or off stays as it was in scene 0. Changing scene stops the audio and starts that of the new one |
-| **CTRL held** | Tap tempo, as without scenes (the light blinks blue): the presses that follow set the tempo of the patch and do not change the scene. Hold it again and it changes scenes again. The tempo is the patch's, the same in all its scenes; SAVE stores it, and also that the CTRL is in tap tempo |
+| **CTRL** | As soon as it is pressed: next scene in use and, after the last one, scene 0. Every CTRL does this: it never turns an effect on or off by itself. An effect the scene does not turn on or off stays as it was in scene 0. Changing scene stops the audio and starts that of the new one |
+| **CTRL held** | The same as one press: with scenes it does not tap the tempo. In patches without scenes, it does as always |
 | **MENU/VALUE**, turned on the home screen | Volume of the audio of the scene. In scene 0 it does what it does without scenes; the general volume is set on the page or in GLOBAL → Scenes |
-| **MENU/VALUE**, pressed on the home screen | In scenes 1-16, mutes the audio of the scene, or brings it back. It goes on in silence, so it does not lose its place. Changing scene also removes the mute |
+| **MENU/VALUE**, pressed on the home screen | Mutes the audio of **all** the scenes, also from scene 0 before going in, or brings it back. It goes on in silence, so it does not lose its place. Changing scene keeps the mute; loading a patch removes it. While muted, sequences do not change scene by themselves |
 
 The screen shows, before the name of the patch, `E` and the number of the scene
 (`E0`, `E1`...), `M` instead of `E` if it is muted, or `ERR` if the last SAVE
@@ -334,6 +340,25 @@ could not be done.
 
 When the audio has sounded the chosen number of times, only the guitar is left.
 There is no gap between one time and the next, so a loop must be cut exactly.
+
+### Sequences
+
+A **sequence** is two or more scenes in a row that follow one another by
+themselves: when the audio of one has played all its times, the pedal goes to
+the next without a gap in the audio, and it stays in the last one until you press CTRL. A patch can have
+up to 8, and scenes on their own between them.
+
+- They are made in the **SEQUENCES** tab of GLOBAL → Scenes (touch the first
+  scene and then the last one) or in the **Sequences** tab of the page, and
+  kept when you press STORE.
+- All their scenes are on and have audio. You can change that audio, but not
+  take it away, until you shorten or remove the sequence. Turning one of its
+  scenes off removes the sequence, after a question.
+- **CTRL in the middle** goes to the next scene and leaves the rest to you:
+  nothing changes by itself until you go into the first scene of a sequence,
+  be it another one or the same again.
+- A sequence waits while the SAVE screen is open, and stops at an audio file
+  that is damaged or missing.
 
 ### Settings on the pedal
 

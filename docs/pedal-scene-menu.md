@@ -110,3 +110,12 @@ by touch and encoder and through the page give the same 2048 bytes; also COPY
 FROM, REMOVE ALL, the questions and factory patches. `Pedal.png()` writes what
 the LCD shows.
 
+
+## The SEQUENCES tab (version 36)
+
+`V_SEQUENCES` is the list of scenes with another meaning: the two tabs are in
+the header. A touch on a scene chooses the first of a new sequence, and the
+next one the last; those that cannot be chosen are dim. Touching a sequence
+chooses it, for **REMOVE** (one); **ALL** removes them all. Nothing is
+stored until STORE, as in the rest of the screen. In the screen of a scene that
+is in a sequence, AUDIO skips "none" and TIMES stops at 1; SCENE ON/OFF asks.

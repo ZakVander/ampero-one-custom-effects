@@ -7,7 +7,7 @@ in the firmware is known to play, and detours nine functions:
 
 | Function | What for |
 |---|---|
-| FUN_00009344 | CTRL footswitches: next scene |
+| FUN_0000ed28 | Footswitches: CTRL goes to the next scene |
 | FUN_00023fb4 | patch load: back to scene 0 |
 | FUN_0002bc6c | SysEx read: state, flash and upload |
 | FUN_00034e78 | ARM voice, in the audio interrupt: plays the file |
@@ -62,7 +62,7 @@ JUMPS_TEXT = b"..\\..\\Drivers\\audio\\audio.c\0"
 JUMPS_AT = (0x96C8, 0x9688, 0xB330)         # where those texts start
 # Detoured functions, in the order of the table in entry.s, with the
 # bytes the detour replaces, and the literals the entries repeat.
-HOOKS = ((0x9344, bytes.fromhex("70b53d4c")),
+HOOKS = ((0xED28, bytes.fromhex("2de9ff41")),
          (0x23FB4, bytes.fromhex("2de9f04f")),
          (0x2BC6C, bytes.fromhex("2de9f84f")),
          (0x34E78, bytes.fromhex("2de9f05f")),
@@ -100,12 +100,13 @@ NOP_W = bytes.fromhex("aff30080")
 NAME_CALLS = ((0x22500, bytes.fromhex("f3f7e2fc")),
               (0x2254E, bytes.fromhex("f3f7bbfc")),
               (0x2257C, bytes.fromhex("f3f7a4fc")))
-LITERALS = ((0x943C, struct.pack("<I", 0x20004D10)),
-            (0x30960, struct.pack("<I", 0x20200000)))
+LITERALS = ((0x30960, struct.pack("<I", 0x20200000)),)
 
 CFLAGS = ("-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2",
           "-ffunction-sections", "-fdata-sections")
-OWN_FLAGS = ("-Wall", "-Wextra", "-Werror")
+# Small, as there is no more room (CODE_MAX); the audio interrupt is -O2
+# (FAST in scenes.c).
+OWN_FLAGS = ("-Os", "-Wall", "-Wextra", "-Werror")
 OPUS_FLAGS = ("-w", "-DOPUS_BUILD", "-DFIXED_POINT", "-DDISABLE_FLOAT_API",
               "-DVAR_ARRAYS", "-DOPUS_ARM_INLINE_ASM",
               "-DOPUS_ARM_INLINE_EDSP", '-DPACKAGE_VERSION="x"')

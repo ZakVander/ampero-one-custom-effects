@@ -7,7 +7,7 @@
     .section .entry, "ax"
 
     .word 0x364e4353            @ "SCN6"
-    .word on_button + 1
+    .word on_foot + 1
     .word on_patch + 1
     .word on_sysex + 1
     .word on_audio + 1
@@ -40,11 +40,17 @@
     bxne lr
     .endm
 
-on_button:                      @ FUN_00009344(event, time)
-    ask scenes_button
-    push {r4, r5, r6, lr}
-    ldr r4, =0x20004d10
-    ldr pc, =0x00009348 + 1
+on_foot:                        @ FUN_0000ed28(event): the footswitches
+    push {r0, r1, r2, lr}
+    bl scenes_foot
+    mov r12, r0
+    pop {r0, r1, r2, lr}
+    cmp r12, #0
+    itt ne
+    movne r0, #1
+    bxne lr
+    push {r0, r1, r2, r3, r4, r5, r6, r7, r8, lr}
+    ldr pc, =0x0000ed2c + 1
 
 on_patch:                       @ FUN_00023fb4(patch)
     push {r0, r1, r2, lr}

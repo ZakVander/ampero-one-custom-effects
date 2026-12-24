@@ -116,6 +116,31 @@ output { color: var(--ink); display: inline-block; min-width: 1.8em; }
 .filter input[type=number] { width: 5rem; }
 .small { font-size: .85em; color: #a9a498; }
 tr.now .small { color: var(--text); }
+.tabs { display: flex; gap: .3rem; padding: .9rem 1.4rem 0;
+        border-bottom: 1px solid var(--dim); }
+.tabs button { border-radius: 6px 6px 0 0; border-color: var(--dim);
+  border-bottom: 0; box-shadow: none; background: none; color: var(--text);
+  padding: .5rem 1.3rem; }
+.tabs button[aria-selected=true] { background: var(--main);
+  color: var(--on); font-weight: 600; }
+/* The 16 scenes, with an arrow from each one that goes on by itself. */
+.strip { display: grid; grid-template-columns: repeat(8, 1fr);
+         gap: .7rem .6rem; margin: .6rem 0 1rem; }
+.strip > div { position: relative; min-height: 3.6rem; min-width: 0;
+  padding: .4rem .6rem; background: var(--key); border-radius: 5px;
+  border: 1px solid var(--dim); }
+.strip b { color: #fff; }
+.strip .off { opacity: .35; }
+.strip .in { border-color: var(--main); background: var(--warm); }
+.strip .now { outline: 2px solid #fff; }
+.strip i { position: absolute; right: .4rem; top: .4rem; font-style: normal;
+  font-size: .8em; font-weight: 700; background: var(--main);
+  color: var(--on); border-radius: 3px; padding: 0 .4em; }
+.strip p { margin: 0; font-size: .85em; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.strip .go::after { content: ""; position: absolute; z-index: 1;
+  right: -.68rem; top: 50%; translate: 0 -50%; border: solid transparent;
+  border-width: .42rem 0 .42rem .6rem; border-left-color: #fff; }
 #message { position: sticky; top: 0; z-index: 1; padding: .5rem 1.4rem;
            background: var(--soft); border-bottom: 1px solid var(--dim);
            min-height: 2.4em; }
@@ -175,6 +200,33 @@ goes to the computer over USB, but the pedal does not send it to its outputs"><i
 <div id="factory" hidden>A factory patch is loaded, and it cannot have
   scenes. Copy it to one of yours and load it.</div>
 <div id="editor">
+<div class="tabs" role="tablist" aria-label="Scenes or sequences">
+  <button role="tab" id="tabScenes" aria-controls="paneScenes"
+    aria-selected="true">Scenes</button>
+  <button role="tab" id="tabSequences" aria-controls="paneSequences"
+    aria-selected="false">Sequences</button>
+</div>
+<div id="paneSequences" role="tabpanel" aria-labelledby="tabSequences" hidden>
+<div class="strip" id="strip"></div>
+<table>
+  <thead><tr><th>Sequence</th><th>From</th><th>To</th><th>Lasts</th>
+    <th>At the end</th><th></th></tr></thead>
+  <tbody id="sequences"></tbody>
+</table>
+<div class="row">
+  <button id="addSequence">Add a sequence</button>
+  <button id="noSequences">Remove all the sequences</button>
+  <span id="noRoom" class="small"></span>
+</div>
+<p class="small">A sequence takes scenes in a row, all of them on and with
+audio. Each one goes on to the next one by itself when its audio has played all
+its times, and the pedal stays in the last one. Pressing CTRL in the middle goes
+to the next scene and stops the automatic changes, until the first scene of a
+sequence comes. On the pedal's home screen, pressing the MENU/VALUE knob mutes
+the audio of all the scenes, also from scene 0, and then no scene changes by
+itself.</p>
+</div>
+<div id="paneScenes" role="tabpanel" aria-labelledby="tabScenes">
 <div class="row">
   <label>General volume of the audio
     <input id="volume" type="range" min="0" max="100" step="2">
@@ -185,6 +237,9 @@ goes to the computer over USB, but the pedal does not send it to its outputs"><i
     <output id="balanceText"></output></label>
   <datalist id="centre"><option value="0"></option></datalist>
   <button id="balanceCentre">Centre</button>
+  <label>Patch Volume of the scenes
+    <select id="patchVolume"><option value="">Individual</option>
+      <option value="1">Global (that of E0)</option></select></label>
 </div>
 <div class="row"><span>Audio filters of all the scenes:</span>
   <div id="master"></div>
@@ -195,6 +250,7 @@ goes to the computer over USB, but the pedal does not send it to its outputs"><i
     <th>Mono</th><th>Volume</th><th>Audio filters</th><th>Effects saved with SAVE</th><th></th></tr></thead>
   <tbody id="scenes"></tbody>
 </table>
+</div>
 <div class="row">
   <button id="save">Store in the pedal</button>
   <button id="remove">Remove the scenes of this patch</button>
@@ -202,8 +258,11 @@ goes to the computer over USB, but the pedal does not send it to its outputs"><i
 </div>
 <p class="small">The effects of each scene are set on the pedal: go to the
 scene, change what you want, also the order of the modules, the expression
-pedal and the quick parameters, and press SAVE. On the home screen, the knob
-changes the volume of the audio, and pressing it mutes it. Storing here does not
+pedal, the quick parameters and the Patch Volume, and press SAVE. With "Global",
+all the scenes use the Patch Volume of E0: changing it in any of them changes it
+for all, and SAVE in any of them stores it; their own ones are kept for "Individual". On
+the home screen, the knob changes the volume of the audio, and pressing it mutes that of all the scenes,
+until it is pressed again or another patch is loaded. Storing here does not
 erase those changes. "Times" is how many times in a row the audio plays when
 the scene starts; after that only the guitar is left. "HPF" removes from the
 audio the lows below that frequency and "LPF" the highs above it, 12 dB per
@@ -290,7 +349,8 @@ function nameOf(e) {
   const row = e.closest("#scenes tr"), file = e.closest("#files tr");
   const text = e.tagName === "BUTTON" ? e.textContent :
     {file: "File", volume: "General volume", balance: "Balance", kbps: "Quality",
-     copy: "Copy", monoAll: "Mono in all the scenes", theme: "Colours", fileMono: "Store in mono"}[e.id] || e.ariaLabel || "Audio";
+     copy: "Copy", monoAll: "Mono in all the scenes",
+     patchVolume: "Patch Volume of the scenes", theme: "Colours", fileMono: "Store in mono"}[e.id] || e.ariaLabel || "Audio";
   return (row ? "scene " + row.cells[0].textContent + ", " : "") +
     (file ? "«" + file.cells[0].textContent + "», " : "") +
     text.replace(/ (of )?scene \d+$/, "").replace(/^Scene \d+ /, "");
@@ -411,6 +471,7 @@ function drawBalance() {
   $("master").replaceChildren(...drawFilters(patch.master,
     "of all the scenes"));
   $("monoAll").checked = patch.master.mono;
+  $("patchVolume").value = patch.master.one_volume ? "1" : "";
   const b = patch.balance, side = b < 0 ? "left" : "right";
   $("balance").value = b;
   $("balanceText").textContent = !b ? "centre" : Math.abs(b) === 100 ?
@@ -473,7 +534,103 @@ function copyFrom(scene) {
     ...sources.map(n => make("option", {value: n, textContent: n ?
       "Scene " + n : "Scene 0 (the patch)"})));
 }
+// --- Sequences: runs of scenes in which each one, but the last, goes on.
+// The number of a scene is its place + 1. The program checks them again.
+const goesOn = n => n > 0 && n < 16 && patch.scenes[n - 1].goes_on;
+const inSequence = n => goesOn(n) || goesOn(n - 1);
+const canJoin = n => n >= 1 && n <= 16 && patch.scenes[n - 1].used &&
+  patch.scenes[n - 1].file !== null && patch.scenes[n - 1].times > 0;
+function sequences() {
+  const out = [];
+  for (let n = 1; n <= 16; n++)
+    if (goesOn(n) && !goesOn(n - 1)) out.push([n, n]);
+  for (const q of out) while (goesOn(q[1])) q[1]++;
+  return out;
+}
+function setSequence(from, to, on) {
+  for (let n = from; n < to; n++) patch.scenes[n - 1].goes_on = on;
+}
+function freeRun() {                // the first two or more, or null
+  for (let n = 1, from = 0; n <= 17; n++) {
+    const free = canJoin(n) && !inSequence(n);
+    if (free) from = from || n;
+    else if (from && n - from > 1) return [from, n - 1];
+    else from = 0;
+  }
+  return null;
+}
+function sequenceOf(n) {            // its number, 0 if none
+  return sequences().findIndex(([a, b]) => a <= n && n <= b) + 1;
+}
+const nextScene = n =>
+  patch.scenes.findIndex((s, i) => i >= n && s.used) + 1;
+function drawSequences() {
+  const all = sequences(), here = info.state.patch === slot;
+  const file = s => info.files.find(f => f.id === s.file);
+  $("strip").replaceChildren(...patch.scenes.map((s, i) => {
+    const n = i + 1, k = sequenceOf(n);
+    const box = make("div", {className: (s.used ? "" : "off ") +
+      (k ? "in " : "") + (goesOn(n) ? "go " : "") +
+      (here && info.state.scene === n ? "now" : "")},
+      make("b", {textContent: "E" + n}),
+      make("p", {textContent: !s.used ? "off" : canJoin(n) ?
+        (file(s) ? file(s).name : "?") + " x" + s.times : "no audio"}));
+    if (k) box.append(make("i", {textContent: "S" + k}));
+    return box;
+  }));
+  $("sequences").replaceChildren(...all.map(([a, b], k) => {
+    const pick = end => {           // where it can start, or end
+      const s = make("select", {ariaLabel: (end ? "Last" : "First") +
+        " scene of sequence " + (k + 1), onchange: e => {
+          setSequence(a, b, false);
+          setSequence(end ? a : +e.target.value, end ? +e.target.value : b,
+                      true);
+          touched(); drawScenes(); }});
+      const low = k ? all[k - 1][1] + 1 : 1;
+      const high = k + 1 < all.length ? all[k + 1][0] - 1 : 16;
+      let from = end ? a : b, to = from;
+      while (from > low && canJoin(from - 1)) from--;
+      while (to < high && canJoin(to + 1)) to++;
+      for (let n = end ? a + 1 : from; n <= (end ? to : b - 1); n++)
+        s.append(make("option", {value: n, textContent: "E" + n}));
+      s.value = end ? b : a;
+      return s;
+    };
+    const seconds = patch.scenes.slice(a - 1, b).reduce((t, s) =>
+      t + (file(s) ? file(s).seconds * s.times : 0), 0);
+    return make("tr", {}, make("td", {textContent: "S" + (k + 1)}),
+      make("td", {}, pick(false)), make("td", {}, pick(true)),
+      make("td", {textContent: time(seconds)}),
+      make("td", {textContent: "Stays in E" + b + "; CTRL goes to E" +
+        nextScene(b)}),
+      make("td", {}, make("button", {textContent: "Remove",
+        ariaLabel: "Remove sequence " + (k + 1), onclick: () => {
+          setSequence(a, b, false); touched(); drawScenes(); }})));
+  }));
+  $("noRoom").textContent = freeRun() ? "" :
+    "To add one there have to be two or more free scenes in a row, on and " +
+    "with audio.";
+}
+function showTab(name) {
+  for (const t of ["Scenes", "Sequences"]) {
+    $("pane" + t).hidden = t !== name;
+    $("tab" + t).ariaSelected = String(t === name);
+  }
+}
+$("tabScenes").onclick = () => showTab("Scenes");
+$("tabSequences").onclick = () => showTab("Sequences");
+$("addSequence").onclick = () => {
+  const run = freeRun();
+  if (!run) return say("There are not two free scenes in a row, on and with " +
+                       "audio", true);
+  setSequence(...run, true); touched(); drawScenes();
+};
+$("noSequences").onclick = () => {
+  if (!sequences().length) return;
+  setSequence(1, 16, false); touched(); drawScenes();
+};
 function drawScenes() {
+  drawSequences();
   if (slot === null) return;
   $("volume").value = patch.volume;
   $("volumeText").textContent = patch.volume;
@@ -482,18 +639,23 @@ function drawScenes() {
   $("scenes").replaceChildren(...patch.scenes.map((s, i) => {
     const row = make("tr", {className: (s.used ? "" : "off") +
       (here && info.state.scene === i + 1 ? " now" : "")});
+    const k = sequenceOf(i + 1);    // it can change its audio, not lose it
     const file = make("select", {onchange: e => {
-      s.file = e.target.value === "" ? null : +e.target.value; touched(); }},
-      make("option", {value: "", textContent: "(no audio)"}),
+      s.file = e.target.value === "" ? null : +e.target.value; touched();
+      drawSequences(); }},
+      make("option", {value: "", disabled: !!k, textContent: "(no audio)" +
+        (k ? ": it is in sequence " + k : "")}),
       ...info.files.map(f => make("option",
         {value: f.id, textContent: f.name})));
     file.value = s.file ?? "";
     const times = make("select", {className: "times",
       ariaLabel: "Times it plays",
       title: "Times the audio plays before only the guitar is left",
-      onchange: e => { s.times = +e.target.value; touched(); }},
+      onchange: e => { s.times = +e.target.value; touched();
+                       drawSequences(); }},
       ...Array.from({length: 33}, (_, n) => make("option",
-        {value: n, textContent: n || "0 (does not play)"})));
+        {value: n, disabled: !n && !!k,
+         textContent: n || "0 (does not play)"})));
     times.value = s.times;
     const text = make("output", {textContent: s.volume});
     const changes = [];
@@ -503,12 +665,21 @@ function drawScenes() {
     if (s.order) changes.push("another order in the chain");
     if (s.pedal) changes.push("another expression pedal");
     if (s.quick) changes.push("other quick parameters");
+    if (s.patch_volume) changes.push("another Patch Volume" +
+      (patch.master.one_volume ? " (not in use: Global)" : ""));
     if (s.parameters) changes.push(s.parameters + " different parameters");
     row.append(
-      make("td", {textContent: i + 1}),
+      make("td", {textContent: i + 1 + (k ? " · S" + k : "")}),
       make("td", {}, make("input", {type: "checkbox", checked: s.used,
         className: "lamp",
         ariaLabel: "Use scene " + (i + 1), onchange: e => {
+          const [a, b] = k ? sequences()[k - 1] : [];
+          if (k && !e.target.checked) {
+            if (!sure("Turn scene " + (i + 1) + " off? It is in sequence " +
+                      k + " (E" + a + " to E" + b + "), which will be " +
+                      "removed.")) { e.target.checked = true; return; }
+            setSequence(a, b, false);
+          }
           s.used = e.target.checked; touched(); drawScenes(); }})),
       make("td", {}, file),
       make("td", {}, times),
@@ -583,6 +754,17 @@ $("volume").oninput = e => { patch.volume = +e.target.value;
   $("volumeText").textContent = patch.volume; touched(); };
 $("monoAll").onchange = e => { patch.master.mono = e.target.checked;
   touched(); };
+$("patchVolume").onchange = e => {
+  const one = e.target.value === "1";
+  if (one && !sure("Switch to global volume? All scenes will use the Patch " +
+      "Volume of E0. To restore their own volumes, go back to Individual."))
+    e.target.value = "";
+  else {
+    patch.master.one_volume = one;
+    draw();
+    touched();
+  }
+};
 $("balance").oninput = e => { patch.balance = +e.target.value;
   drawBalance(); touched(); };
 $("balanceCentre").onclick = () => { patch.balance = 0;
@@ -708,7 +890,7 @@ async function follow() {
     patch.name = fresh.name;
     fresh.scenes.forEach((s, i) => {
       for (const k of ["own", "modules", "parameters", "effects", "order",
-                       "pedal", "quick"])
+                       "pedal", "quick", "patch_volume"])
         patch.scenes[i][k] = s[k];
     });
   } else if (fresh) patch = fresh;

@@ -1167,3 +1167,124 @@ box in the screen of a scene, and STORE when it lights up. In the emulator a
 step of the knob went from 8.8 to 2.0 million instructions. Test:
 `PedalMenu.test_only_what_changes_is_painted_again` (the screen is the same
 as painted whole).
+
+## Version 36: sequences, a mute for all, and CTRL at once (2026-12-23)
+
+Asked by the user, with previews approved before the code. On the device since
+version 37.
+
+- **Sequences.** Flag 16 of a scene (`NEXT`): when its audio ends, the pedal
+  goes to the next number. A run of scenes with it, and the one after them, is
+  a sequence, so nothing else is stored and they cannot overlap. Older
+  versions ignore the flag. `check_sequences` (`scene_store.py`) and `ui.c`
+  only let scenes that are on, with a file and times over 0.
+- The audio interrupt says when a file has sounded whole (`finished`), not
+  when it is stopped or cut by a damaged packet; the main loop
+  (`follow_sequence`) then changes the scene. `automatic` is set on going into
+  the first scene of a sequence, by any means, and cleared by any other change:
+  so CTRL in the middle leaves the rest to the player. On screen 3 (SAVE) it
+  waits, or the changes would be stored in another scene.
+- **Mute.** A click of MENU/VALUE on the home screen mutes the audio of all
+  the scenes, also in scene 0 (`M0`), where the click no longer does what the
+  firmware did. It lasts until another click or another patch; SAVE keeps it.
+  The end of an audio while muted is not used: CTRL decides.
+- **CTRL at once.** The firmware runs a CTRL when it is *released* (byte 6 of
+  the event 0), to know if it is being held (2, after half a second). The hook
+  is now at `FUN_0000ed28`, which gets the events of the footswitches on all
+  the screens, instead of `FUN_00009344`: with scenes, the next one starts at
+  the press (byte 6 = 1) and the rest of that press is dropped, so holding is
+  one press and there is no tap tempo. Only for a CTRL whose use is modules
+  (0 at `STATE + 0x4D6`); patches without scenes are as they were.
+- Two footswitches at once (byte 7 = `0x50`, `0x51`) come after the press of
+  the first: if it was a CTRL, the scene goes back, and its audio starts again.
+- **Room:** our code is compiled with `-Os`, and the audio interrupt with
+  `-O2` (`FAST`); libopus stays as it was.
+
+Tests: `Emulated` (sequences, mute, footswitches) and `PedalMenu` (the tab, also
+with touches at random) in `test_arm_scenes.py`; `Page.test_sequences` in
+`test_scenes.py`.
+
+## Version 37: no gap between the scenes of a sequence (2026-12-23)
+
+Asked by the user: with version 36 the next file was opened when the last one
+had ended (its check, and four frames decoded: 15-25 ms by calculation).
+Tried on the device by the user on 2026-12-23: it works.
+
+- **Joined audio.** The ring holds 1.5 s. When the audio of a scene is all
+  decoded, `join_next` opens that of the next one and decodes it behind, from
+  the sample `join_at`. The audio interrupt changes volume, filters and mono
+  at that sample (`cross`), and the main loop then follows with the scene and
+  its effects (`follow_audio`). As the times of a file already did, there is no
+  gap; silence inside the files is still heard, and the effects of the guitar
+  change just after.
+- What stops a sequence (CTRL, the mute, the SAVE screen, a change of the
+  scenes from the page or in GLOBAL) drops the joined audio from the ring
+  (`unjoin`), up to the last sample. When it can go on, it is joined again.
+- If the next file cannot be opened, or there is no time, it is as in version
+  36: `follow_sequence` starts the scene at the end.
+- A file started by hand sounds with its first frame decoded, not with four;
+  the others are decoded at once (`PRIME`).
+- **Room:** three copies of the scenes of a patch, 2 KB each, went out of
+  scenes.bin to `.big`, which has no initial value. 125696 bytes.
+
+Tests: `test_there_is_no_gap_between_the_scenes_of_a_sequence` (it fails with
+version 36), `test_each_joined_audio_has_its_own_settings`,
+`test_what_stops_a_sequence_also_drops_the_joined_audio` and
+`test_what_sounds_is_the_scene_shown` (buttons at random).
+
+## Version 38: each scene has its Patch Volume (2026-12-23)
+
+Asked by the user: it was of the patch, the same in all its scenes, and SAVE in
+a scene did not store it. Works on the pedal (user, 2026-12-23).
+
+- Live at `STATE + 0x2F4`, 0 to 255 (0 to 100 on the screens).
+  `FUN_0002b15c(value)` sets it and sends it to the DSP (`FUN_00003d80`) and to
+  the editor (`FUN_00026250`).
+- It is one more of the values of a scene (`modules_t`): stored if it is not as
+  in the patch, in place 9, 1. The format is the same: scenes stored before
+  have the volume of the patch, and older versions skip the value.
+- As the others: SAVE in a scene stores it only there, SAVE in scene 0 does not
+  change that of the scenes, and what is not saved is lost on leaving.
+
+INDIVIDUAL or GLOBAL, one choice for each patch, INDIVIDUAL if nothing is
+chosen (GLOBAL > Scenes, button `>`, and the Scenes tab of the page). In GLOBAL:
+
+- All the scenes sound with the Patch Volume of scene 0. Changing it in any of
+  them changes it for all, also for scene 0.
+- SAVE in scene 0 stores it. SAVE in another scene stores its effects, but not
+  that volume (changed in version 39: SAVE in any scene stores it).
+- The scenes keep the volumes of their own without using them, and have them
+  again on going back to INDIVIDUAL. So only the change to GLOBAL asks first.
+- The choice is applied and stored with STORE. If it changes while a scene
+  sounds, the volume changes at once, also if it had been moved without SAVE.
+- Stored as 32 in the flags of the patch (`ONE_VOLUME`), which older
+  versions ignore.
+
+Tests: `patch_volume` in `test_arm_scenes.py`; three of them compare random
+actions with a model of these rules.
+
+## Version 39: SAVE in any scene stores the GLOBAL volume, switches (2026-12-23)
+
+Works on the pedal (user, 2026-12-24).
+
+**The volume was lost.** In version 38 only SAVE in scene 0 stored the volume in
+GLOBAL. The user changed it from 40 to 27 in scene 1 with the editor, saved
+there and in scene 3, loaded another patch, and had 40 again: seen in the MIDI
+messages (`00 02 06 07` is the editor's save). Nothing said it was not stored.
+
+- Now, in GLOBAL, SAVE in any scene stores it, from the pedal or the editor. Of
+  the patch only the volume changes (record `+0x14`) and the sum at its end:
+  other changes of scene 0 without SAVE stay so.
+- The scenes that had no volume of their own had that of the patch: they get it
+  as their own first, so INDIVIDUAL is as it was.
+- The scenes are written first and then the patch, each with the write that a
+  power cut does not spoil. As in any SAVE, a patch that lies in two sectors
+  (one of each seven or so) takes two of them.
+
+**Switches.** PATCH VOLUME and MONO, of the patch and of a scene, only changed
+with the knob; a touch just chose them. Now a touch changes them, and so does
+sliding: to the right GLOBAL or ON, to the left INDIVIDUAL or OFF, once each
+time. GLOBAL still asks, and nothing is stored without STORE.
+
+Tests: `shared_volume`, `the_editor_saves_the_shared_volume` (what the user did,
+with the messages of the editor) and `with_the_finger`.

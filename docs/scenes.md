@@ -1291,7 +1291,7 @@ with the messages of the editor) and `with_the_finger`.
 
 ## Version 40: FS TARGET, the external footswitches in each scene (2026-12-24)
 
-Not tested on the pedal yet. Asked by the user: in each scene, scene 0
+Works on the pedal (user, 2026-12-24). Asked by the user: in each scene, scene 0
 included, the external footswitches 4 and 5 turn on and off the chosen modules,
 up to the nine. Each press changes each one by itself.
 

@@ -21,8 +21,8 @@ tests fail.
 
 Screamood and the Sound Clones are left as shipped (`docs/slots.md`).
 
-Tested on the pedal: version 39 of the scene mode on 2026-12-24, in a build
-that also had Sustain+ (version 40, not yet); version 35 and the Leslie on 2026-12-21. The five effects in FX1 and FX2 were tested on 2026-12-17,
+Tested on the pedal: version 40 of the scene mode on 2026-12-24, in a build
+that also had Sustain+; version 35 and the Leslie on 2026-12-21. The five effects in FX1 and FX2 were tested on 2026-12-17,
 from the pedal and from the editor (Screamood and the Sound Clones as
 shipped: a clone imported earlier stays in its position); the pedal change
 on 2026-12-05.

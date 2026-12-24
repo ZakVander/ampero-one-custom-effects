@@ -35,7 +35,7 @@ import alsa_midi
 import scene_probe
 import scene_store as st
 
-VERSION = 39                     # arm/scenes/scenes.c
+VERSION = 40                     # arm/scenes/scenes.c
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "scenes.html")
 LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work",
@@ -369,12 +369,13 @@ class App:
 
         return dict(mark=mark, name=self.link.name(slot),
                     exists=c is not None, volume=shown.volume,
-                    balance=shown.balance,
+                    balance=shown.balance, targets=shown.targets,
+                    blocks=st.MODULES,
                     master=dataclasses.asdict(shown.master), scenes=[
             dict(used=s.used, file=s.file, mono=s.mono, volume=s.volume,
                  times=s.times, lowpass=s.lowpass, cutoff=s.cutoff,
                  highpass=s.highpass, high_cutoff=s.high_cutoff,
-                 goes_on=s.goes_on,
+                 goes_on=s.goes_on, targets=s.targets,
                  parameters=len(s.places()) - effects(s) - s.own_order
                  - s.own_pedal - s.own_quick - s.own_volume,
                  effects=effects(s),
@@ -391,10 +392,11 @@ class App:
              bool(s["mono"]), int(s["volume"]), int(s["times"]),
              bool(s["lowpass"]), int(s["cutoff"]),
              bool(s["highpass"]), int(s["high_cutoff"]),
-             bool(s.get("goes_on"))) for s in data["scenes"]]
+             bool(s.get("goes_on")), targets_of(s)) for s in data["scenes"]]
         self.store.set_config(slot, data and int(data["volume"]), scenes,
                               data and int(data["balance"]),
-                              data and filters_of(data["master"]))
+                              data and filters_of(data["master"]),
+                              data and targets_of(data))
         return self.patch(slot)
 
     def add(self, name, path, mono, kbps):
@@ -437,6 +439,17 @@ def filters_of(d):
     return st.Master(bool(d["highpass"]), int(d["high_cutoff"]),
                      bool(d["lowpass"]), int(d["cutoff"]), bool(d["mono"]),
                      bool(d.get("one_volume")))
+
+
+def targets_of(d):
+    """(FS4, FS5), or None from a page of before: they stay."""
+    return tuple(map(int, d["targets"])) if "targets" in d else None
+
+
+def targets_text(d):
+    return "".join(f", FS{n}: " + " ".join(
+        name for m, name in enumerate(st.MODULES) if v >> m & 1)
+        for n, v in enumerate(targets_of(d) or (), 4) if v)
 
 
 def filters_text(d):
@@ -489,11 +502,12 @@ def describe(app, path, q, body):
                 ", all in mono" * bool(data["master"]["mono"]) + \
                 ", global Patch Volume" * bool(
                     data["master"].get("one_volume")) + \
+                targets_text(data) + \
                 "".join(f"; scene {i + 1}: " + (
                     "no audio" if s["file"] is None else audio(s["file"])) +
                     f", {s['times']} {'time' if s['times'] == 1 else 'times'}"
                     f", volume {s['volume']}" + ", mono" * bool(s["mono"])
-                    + filters_text(s) +
+                    + filters_text(s) + targets_text(s) +
                     ", goes on to the next one" * bool(s.get("goes_on"))
                     for i, s in enumerate(data["scenes"]) if s["used"])
         if path == "/copy":

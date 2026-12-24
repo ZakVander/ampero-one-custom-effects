@@ -1,9 +1,9 @@
 # Pending work
 
 What is still open in the scene mode (`docs/scenes.md`,
-`build_firmware.py --scenes`). Last review: 2026-12-21, firmware version 39
-(on the pedal, released in v1.1.0): stable in use so far, still being
-tested.
+`build_firmware.py --scenes`). Last review: 2026-12-24, firmware version 40
+(not yet confirmed on the pedal). Version 39 works on the pedal and version 35
+is the one released in v1.1.0: stable in use so far, still being tested.
 
 ## 1. The hang, not seen since version 25
 

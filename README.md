@@ -360,6 +360,22 @@ up to 8, and scenes on their own between them.
 - A sequence waits while the SAVE screen is open, and stops at an audio file
   that is damaged or missing.
 
+### External footswitches 4 and 5
+
+In each scene, and in the patch as scene 0, each of the two external
+footswitches can turn on and off the blocks you choose, from none to all nine.
+They are chosen in the **FS TARGET** tab of GLOBAL → Scenes (touch the scene,
+and then the blocks of FS4 and FS5) or in the **FS target** tab of the page, and
+kept with STORE.
+
+- Each press changes each block by itself: one that is on goes off, and one that
+  is off goes on.
+- In a patch with scenes only this counts: the function that FS4 and FS5 have in
+  the settings of the pedal is ignored, and with no block chosen they do
+  nothing. In a patch without scenes they work as always.
+- What a press changes is not stored: coming back to a scene, its blocks are as
+  saved. **COPY FROM...** also copies the blocks of the footswitches.
+
 ### Settings on the pedal
 
 **GLOBAL → Scenes** (the ninth icon) opens the scene settings of the loaded

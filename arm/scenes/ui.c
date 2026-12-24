@@ -179,7 +179,8 @@ void scenes_global_update(void)
 
 /* --- What the screens change --- */
 
-enum { V_LIST, V_SCENE, V_COPY_FROM, V_FACTORY, V_SEQUENCES };
+enum { V_LIST, V_SCENE, V_COPY_FROM, V_FACTORY, V_SEQUENCES,
+       V_PICK, V_TARGETS };     /* FS TARGET: the scenes, and one of them */
 enum { NO_QUESTION, ASK_REMOVE, ASK_COPY, ASK_BACK, TOLD_FULL, ASK_OFF,
        ASK_SAME };
 #define NONE 0xffu
@@ -269,21 +270,21 @@ static void tidy(config_t *c)
     uint32_t sum = 0, at = 0, n = 0;
     for (uint32_t s = 0; s < SCENES - 1; s++)
         sum += c->scene[s].bytes;
-    if (sum > VALUES) {         /* versions 24 to 28 */
+    if (sum > room(c)) {        /* versions 24 to 28 */
         c->all_high = c->all_low = 0;
         memset(c->high, 0, sizeof c->high);
     }
     for (uint32_t s = 0; s < SCENES - 1; s++) {
         uint32_t len = c->scene[s].bytes;
-        if (len > VALUES - at)
-            len = VALUES - at;
+        if (len > room(c) - at)
+            len = room(c) - at;
         c->scene[s].bytes = whole(c->value + at, len);
         memcpy(values + n, c->value + at, c->scene[s].bytes);
         n += c->scene[s].bytes;
         at += len;
     }
     memset(values + n, 0, VALUES - n);
-    memcpy(c->value, values, VALUES);
+    memcpy(c->value, values, room(c));
     c->all_high = cutoff(c->all_high, c->flags & HIGHPASS, USUAL_HIGH);
     c->all_low = cutoff(c->all_low, c->flags & LOWPASS, USUAL_LOW);
     for (uint32_t s = 0; s < SCENES - 1; s++) {
@@ -351,6 +352,31 @@ static void remove_all(void)
     put_config(&edit);
 }
 
+/* Returns 0 if the values of the scenes leave no room for the targets. */
+static int set_targets(uint32_t s, uint32_t v)
+{
+    uint8_t *all = edit.value + VALUES - TARGET_BYTES;
+    uint32_t some = 0;
+    if (!(edit.flags & TARGETS)) {
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < SCENES - 1; i++)
+            sum += edit.scene[i].bytes;
+        if (!v)
+            return 1;
+        if (sum > VALUES - TARGET_BYTES)
+            return 0;
+        memset(all, 0, TARGET_BYTES);
+        edit.flags |= TARGETS;
+    }
+    for (uint32_t k = 0; k < 3; k++)
+        all[3 * s + k] = v >> 8 * k;
+    for (uint32_t i = 0; i < TARGET_BYTES; i++)
+        some |= all[i];
+    if (!some)
+        edit.flags &= ~TARGETS;
+    return 1;
+}
+
 /* Gives scene `to` the effects stored in `from` (0: the patch), as
  * "Copy from" (copy_effects of the side). 0 if they do not fit. */
 static int copy_effects(uint32_t to, uint32_t from)
@@ -365,7 +391,7 @@ static int copy_effects(uint32_t to, uint32_t from)
     for (uint32_t s = 1; s < SCENES; s++) {
         uint32_t k = s == to ? from : s;
         uint32_t len = k ? edit.scene[k - 1].bytes : 0;
-        if (n + len > VALUES)
+        if (n + len > room(&edit))
             return 0;
         memcpy(values + n, edit.value + at[k ? k : 1], len);
         n += len;
@@ -373,8 +399,9 @@ static int copy_effects(uint32_t to, uint32_t from)
     t->power_mask = from ? edit.scene[from - 1].power_mask : 0;
     t->power = from ? edit.scene[from - 1].power : 0;
     t->bytes = from ? edit.scene[from - 1].bytes : 0;
-    memset(edit.value, 0, VALUES);
+    memset(edit.value, 0, room(&edit));
     memcpy(edit.value, values, n);
+    set_targets(to, targets(&edit, from));
     return put_config(&edit);
 }
 
@@ -708,10 +735,12 @@ static void button(int x, int y, int w, int h, const char *label, int lit,
 
 /* Places that can be touched. */
 enum {
-    T_BACK = 1, T_STORE, T_REMOVE, T_REMOVE_ONE, T_TAB0, T_TAB1, T_LEFT, T_RIGHT, T_ON_OFF, T_COPY, T_TEST,
+    T_BACK = 1, T_STORE, T_REMOVE, T_REMOVE_ONE, T_TAB0, T_TAB1, T_TAB2,
+    T_LEFT, T_RIGHT, T_ON_OFF, T_COPY, T_TEST,
     T_VALUE0, T_VALUE1, T_VALUE2,         /* the row below */
     T_SETTING0 = 16,                  /* 6 boxes of a scene */
-    T_TILE0 = 32,                     /* E0 is T_TILE0, E1-E16 after it */
+    T_TILE0 = 32,                     /* E0 is T_TILE0, E1-E16 after it; or
+                                       * 9 blocks of FS4 and 9 of FS5 */
     T_ANSWER0 = 64                    /* buttons of a question */
 };
 
@@ -751,6 +780,18 @@ static int usable_source(uint32_t i)
     return i == 0 || (i != chosen && (edit.scene[i - 1].flags & USED));
 }
 
+static int has_tabs(void)
+{
+    return view == V_LIST || view == V_SEQUENCES || view == V_PICK;
+}
+
+/* Higher than tile_place: each scene has two more lines. */
+static int pick_y(uint32_t i) { return 92 + (i - 1) / 4 * 96; }
+
+/* The blocks of FS4, 0-8, and of FS5. */
+static int block_x(uint32_t i) { return 114 + i % MODULES * 75; }
+static int block_y(uint32_t i) { return 98 + i / MODULES * 128; }
+
 static uint32_t hit(int x, int y)
 {
     if (question) {
@@ -765,12 +806,25 @@ static uint32_t hit(int x, int y)
         return NONE;
     if (view != V_COPY_FROM && inside(x, y, 633, 4, 146, 70))
         return T_STORE;
-    if (view == V_LIST || view == V_SEQUENCES) {
-        if (inside(x, y, 10, 228, 96, 126))
-            return T_REMOVE;
-        if (inside(x, y, 176, 0, 448, 82))
-            return x < 400 ? T_TAB0 : T_TAB1;
+    if (has_tabs() && inside(x, y, 174, 0, 456, 82))
+        return T_TAB0 + (x - 174) / 152;
+    if (view == V_PICK) {
+        if (inside(x, y, 10, 92, 96, 378))
+            return T_TILE0;
+        for (uint32_t i = 1; i < SCENES; i++)
+            if (inside(x, y, 114 + (i - 1) % 4 * 170, pick_y(i), 164, 90))
+                return T_TILE0 + i;
+        return NONE;
     }
+    if (view == V_TARGETS) {
+        for (uint32_t i = 0; i < 2 * MODULES; i++)
+            if (inside(x, y, block_x(i), block_y(i), 72, 116))
+                return T_TILE0 + i;
+        return NONE;
+    }
+    if ((view == V_LIST || view == V_SEQUENCES) &&
+        inside(x, y, 10, 228, 96, 126))
+        return T_REMOVE;
     if (view == V_SEQUENCES && inside(x, y, 10, 92, 96, 126))
         return T_REMOVE_ONE;
     if (view == V_COPY_FROM && inside(x, y, 10, 92, 96, 262))
@@ -810,12 +864,14 @@ static void header(const char *title, const char *sub, int store)
 {
     char line[40];
     if (!title) {
-        for (int i = 0; i < 2; i++) {
-            int on = i == (view == V_SEQUENCES), x = 178 + 224 * i;
-            text(x, 4, 220, 38, i ? "SEQUENCES" : "SCENES", F30, on ? WHITE :
-                 GREY, CENTRE);
+        static const char *const tabs[] = {"SCENES", "SEQUENCES",
+                                           "FS TARGET"};
+        for (int i = 0; i < 3; i++) {
+            int on = i == (view == V_PICK ? 2 : view == V_SEQUENCES);
+            int x = 174 + 152 * i;
+            text(x, 4, 148, 38, tabs[i], F24, on ? WHITE : GREY, CENTRE);
             gui_color(on ? MAIN : DIM);
-            gui_fill(x + 10, 42, x + 209, on ? 45 : 42);
+            gui_fill(x + 6, 42, x + 141, on ? 45 : 42);
         }
         title = "";
     }
@@ -1064,6 +1120,104 @@ static void paint_sequences(void)
          "Scenes in a row, on and with audio.", F24, GREY, CENTRE);
 }
 
+/* --- FS TARGET --- */
+
+static const char *const block_names[MODULES] = {
+    "FX1", "FX2", "AMP", "NR", "CAB", "EQ", "FX3", "DLY", "RVB"};
+
+/* The modules of FS4 (f 0) or FS5 (1) in a scene, and how many. */
+static uint32_t blocks_of(uint32_t s, uint32_t f, uint32_t *n)
+{
+    uint32_t v = targets(&edit, s) >> 9 * f & 0x1ff;
+    *n = 0;
+    for (uint32_t m = 0; m < MODULES; m++)
+        *n += v >> m & 1;
+    return v;
+}
+
+static const char *how_many(char *t, uint32_t n)
+{
+    join(num(t, n), n == 1 ? " block" : " blocks");
+    return !n ? "none" : n == MODULES ? "ALL" : t;
+}
+
+/* Up to 3 by their names; dx, dy: from one to the next. */
+static void write_blocks(uint32_t s, uint32_t f, int x, int y, int w, int dx,
+                         int dy, int align)
+{
+    char t[16];
+    uint32_t n, v = blocks_of(s, f, &n);
+    if (!n || n > 3)
+        text(x, y, w + 2 * dx, 24, how_many(t, n), F20, n ? MAIN : GREY,
+             align);
+    else
+        for (uint32_t m = 0; m < MODULES; m++)
+            if (v >> m & 1) {
+                text(x, y, w, 24, block_names[m], F20, MAIN, align);
+                x += dx, y += dy;
+            }
+}
+
+static void paint_pick(void)
+{
+    char t[8];
+    header(0, "", 1);
+    for (uint32_t i = 0; i < SCENES; i++) {
+        int on = !i || edit.scene[i - 1].flags & USED;
+        int lit = (i == scene && edit_slot == SLOT) ||
+            (on && held == T_TILE0 + i);
+        int x = i ? 114 + (i - 1) % 4 * 170 : 10, y = i ? pick_y(i) : 92;
+        box(x, y, i ? 164 : 96, i ? 90 : 378, on ? PANEL : BG, lit ? MAIN :
+            EDGE, 2);
+        num(join(t, "E"), i);
+        if (i)
+            text(x + 7, y + 3, 60, 32, t, F30, on ? WHITE : DIM,
+                 LEFT | VCENTRE);
+        for (uint32_t f = 0; on && f < 2; f++) {
+            const char *fs = f ? "FS5" : "FS4";
+            if (i) {
+                text(x + 7, y + 36 + 25 * f, 36, 24, fs, F20, WHITE,
+                     LEFT | VCENTRE);
+                write_blocks(i, f, x + 43, y + 36 + 25 * f, 38, 39, 0,
+                             LEFT | VCENTRE);
+            } else {
+                text(10, 190 + 138 * f, 96, 30, fs, F24, WHITE, CENTRE);
+                write_blocks(0, f, 10, 222 + 138 * f, 96, 0, 28, CENTRE);
+            }
+        }
+    }
+    text(10, 100, 96, 50, "E0", F42, WHITE, CENTRE);
+    text(10, 146, 96, 28, "patch", F20, GREY, CENTRE);
+}
+
+static void paint_targets(void)
+{
+    char t[24];
+    num(join(t, "FS TARGET E"), chosen);
+    header(t, "", 1);
+    for (uint32_t i = 0; i < 2 * MODULES; i++) {
+        uint32_t f = i / MODULES, m = i % MODULES, n;
+        int on = blocks_of(chosen, f, &n) >> m & 1;
+        int x = block_x(i), y = block_y(i);
+        if (!m) {
+            box(10, y, 96, 116, PANEL, n ? MAIN : EDGE, 2);
+            text(10, y + 12, 96, 50, f ? "FS5" : "FS4", F34, WHITE, CENTRE);
+            text(10, y + 66, 96, 34, how_many(t, n), F20, n ? MAIN : GREY,
+                 CENTRE);
+        }
+        box(x, y, 72, 116, on ? MAIN : PANEL, on || held == T_TILE0 + i ?
+            MAIN : EDGE, 2);
+        text(x, y, 72, 116, block_names[m], F24, on ? 0 : WHITE, CENTRE);
+    }
+    gui_color(EDGE);
+    gui_fill(0, 362, 799, 363);
+    text(20, 376, 760, 44, "Each press turns its blocks on or off", F30,
+         WHITE, CENTRE);
+    text(20, 422, 760, 40,
+         "One that is on goes off, and one that is off goes on.", F24, GREY,
+         CENTRE);
+}
+
 static void paint(void)
 {
     static const char *const list_labels[] = {
@@ -1095,6 +1249,10 @@ static void paint(void)
         remove_box(228, T_REMOVE, "ALL", 1);
         tiles();
         values_row(list_labels);
+    } else if (view == V_PICK) {
+        paint_pick();
+    } else if (view == V_TARGETS) {
+        paint_targets();
     } else if (view == V_SEQUENCES) {
         paint_sequences();
     } else if (view == V_SCENE) {
@@ -1170,6 +1328,8 @@ static void act(uint32_t what)
     case T_BACK:
         if (view == V_SCENE)
             view = V_LIST, side = 0, focus = 0;
+        else if (view == V_TARGETS)
+            view = V_PICK;
         else if (view == V_COPY_FROM)
             view = V_SCENE;
         else if (dirty)
@@ -1195,7 +1355,9 @@ static void act(uint32_t what)
         break;
     case T_TAB0:
     case T_TAB1:
-        view = what == T_TAB0 ? V_LIST : V_SEQUENCES;
+    case T_TAB2:
+        view = what == T_TAB0 ? V_LIST : what == T_TAB1 ? V_SEQUENCES :
+            V_PICK;
         first = picked = 0;
         break;
     case T_LEFT:
@@ -1229,7 +1391,17 @@ static void act(uint32_t what)
         }
         break;
     default:
-        if (what > T_TILE0 && view == V_SEQUENCES) {
+        if (what >= T_TILE0 && view == V_PICK) {
+            uint32_t s = what - T_TILE0;
+            if (!s || edit.scene[s - 1].flags & USED)
+                chosen = s, view = V_TARGETS;
+        } else if (what >= T_TILE0 && view == V_TARGETS) {
+            if (set_targets(chosen, targets(&edit, chosen) ^
+                            1u << (what - T_TILE0)))
+                dirty = 1;
+            else
+                question = TOLD_FULL;
+        } else if (what > T_TILE0 && view == V_SEQUENCES) {
             touch_sequence(what - T_TILE0);
         } else if (what >= T_TILE0 && view == V_COPY_FROM) {
             if (usable_source(what - T_TILE0)) {
@@ -1367,6 +1539,8 @@ void scenes_ui_update(void)
                 chosen = scene;
             else
                 view = V_LIST, side = 0, focus = 0;
+        } else if (view == V_TARGETS && !question) {
+            chosen = scene;
         }
         redraw = 1;
     }

@@ -113,9 +113,16 @@ the LCD shows.
 
 ## The SEQUENCES tab (version 36)
 
-`V_SEQUENCES` is the list of scenes with another meaning: the two tabs are in
+`V_SEQUENCES` is the list of scenes with another meaning: the tabs are in
 the header. A touch on a scene chooses the first of a new sequence, and the
 next one the last; those that cannot be chosen are dim. Touching a sequence
 chooses it, for **REMOVE** (one); **ALL** removes them all. Nothing is
 stored until STORE, as in the rest of the screen. In the screen of a scene that
 is in a sequence, AUDIO skips "none" and TIMES stops at 1; SCENE ON/OFF asks.
+
+## The FS TARGET tab (version 40)
+
+`V_PICK` lists the scenes with the blocks of FS4 and FS5: by name up to three,
+"n blocks" for more, "ALL" for nine. A touch opens a scene (`V_TARGETS`), if it
+is on, with nine blocks for each footswitch; a touch on a block chooses it or
+takes it away, and BACK returns to the list. Nothing is stored until STORE.

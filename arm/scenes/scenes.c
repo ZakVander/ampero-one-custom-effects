@@ -13,7 +13,7 @@
 #include <string.h>
 #include "opus.h"
 
-#define VERSION 39
+#define VERSION 40
 
 /* --- Firmware functions and data (docs/scenes.md) --- */
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))((addr) | 1))
@@ -651,7 +651,8 @@ _Static_assert(sizeof(file_t) == 64, "file_t");
 /* NEXT, only in a scene: when its audio ends, the pedal goes to the next
  * number. Scenes that follow one another so are a sequence. */
 enum { USED = 1, MONO = 2, LOWPASS = 4, HIGHPASS = 8, NEXT = 16,
-       ONE_VOLUME = 32 };       /* only of the patch: Patch Volume, GLOBAL */
+       ONE_VOLUME = 32,         /* only of the patch: Patch Volume, GLOBAL */
+       TARGETS = 64 };          /* and this: some footswitch has targets */
 typedef struct {
     uint8_t flags, file;        /* file: number + 1, 0 = none */
     uint8_t volume;
@@ -665,7 +666,7 @@ typedef struct {
     uint32_t magic;             /* CONFIG_MAGIC */
     uint8_t volume;             /* general volume */
     int8_t balance;             /* -100: only left, 100: only right */
-    uint16_t flags;             /* LOWPASS, HIGHPASS, MONO, ONE_VOLUME */
+    uint16_t flags;             /* all of them but USED and NEXT */
     scene_t scene[SCENES - 1];
     /* What is not as in the stored patch, scene after scene: a byte with
      * module << 4 | parameter (or THE_EFFECT), and the value, 7 bits per
@@ -734,6 +735,23 @@ static modules_t zero;          /* scene 0, as it was on leaving it */
 static uint32_t config_pos(uint32_t slot)
 {
     return CONFIGS * SECTOR + slot * CONFIG_SIZE;
+}
+
+/* What the external footswitches 4 and 5 turn on and off in each scene, 0
+ * included: a bit for each module, 9 for each footswitch. With TARGETS they
+ * are at the end of value, 3 bytes for each scene; without it nobody has any
+ * and the values have all the room. */
+#define TARGET_BYTES (3 * SCENES)
+
+static uint32_t room(const config_t *c)
+{
+    return c->flags & TARGETS ? VALUES - TARGET_BYTES : VALUES;
+}
+
+static uint32_t targets(const config_t *c, uint32_t s)
+{
+    const uint8_t *t = c->value + VALUES - TARGET_BYTES + 3 * s;
+    return c->flags & TARGETS ? t[0] | t[1] << 8 | (t[2] & 3u) << 16 : 0;
 }
 
 static int config_ok(const config_t *c)
@@ -1354,7 +1372,7 @@ static void scene_modules(uint32_t s, modules_t *t, int sounding)
             t->on[m] = zero.on[m];
     for (uint32_t i = 1; i < s; i++)
         at += config.scene[i - 1].bytes;
-    end = min(at + c->bytes, VALUES);
+    end = min(at + c->bytes, room(&config));
     while (at < end) {
         uint32_t where = config.value[at++], value = 0, shift = 0;
         uint32_t m = where >> 4, p = where & 15;
@@ -1752,7 +1770,7 @@ static uint32_t used;
 static int add_value(uint32_t where, uint32_t value)
 {
     uint32_t n = value < 0x80 ? 2 : value < 0x4000 ? 3 : 4;
-    if (used + n > VALUES)
+    if (used + n > room(&next))
         return 0;
     next.value[used++] = where;
     for (; value >= 0x80; value >>= 7)
@@ -1804,7 +1822,7 @@ static void start_next(void)
     next.volume = general;
     for (uint32_t s = 1; s < SCENES; s++)
         next.scene[s - 1].volume = levels[s];
-    memset(next.value, 0, sizeof next.value);
+    memset(next.value, 0, room(&next));         /* the targets stay */
     used = 0;
 }
 
@@ -1836,7 +1854,7 @@ static int with_this_scene(void)
             if (!put_scene(s, &now, &stored))
                 return 0;
         } else {
-            if (at + n > VALUES || used + n > VALUES)
+            if (at + n > room(&config) || used + n > room(&next))
                 return 0;
             memcpy(next.value + used, config.value + at, n);
             used += n;
@@ -1877,6 +1895,26 @@ static int keep_scenes(const modules_t *patch)
 #define F_CTRL      8u
 #define set_mode    FN(0x00029c64, void, uint32_t, uint32_t)
 
+/* The external footswitches: each press turns on the modules chosen in this
+ * scene that are off, and off those that are on, as the CTRL of the patch
+ * does. In a patch with scenes the function they have in the settings of the
+ * pedal does not count, also if none is chosen. Returns 0 if it does. */
+#define FS4 5u                  /* its number in the events; FS5 is the next */
+
+static int targets_foot(uint32_t n, uint32_t what)
+{
+    int some = config.flags & TARGETS;
+    for (uint32_t s = 1; s < SCENES; s++)
+        some |= config.scene[s - 1].flags & USED;
+    if (!some)
+        return 0;
+    if (what == 1)
+        for (uint32_t m = 0; m < MODULES; m++)
+            if (targets(&config, scene) >> (9 * (n - FS4) + m) & 1)
+                set_module(m, EFFECT(m), !IS_ON(m));
+    return 1;
+}
+
 /* Events of the footswitches, on every screen (version 36). Byte 7: 0x40 to
  * 0x42 each one, 0x50 and 0x51 two at once; byte 6: 1 pressed, 0 released, 2
  * held for half a second, 3 still held. The firmware does CTRL when it is
@@ -1899,6 +1937,8 @@ int scenes_foot(const uint8_t *event)
         }
         return 0;
     }
+    if (event[7] >> 4 == 4 && (n == FS4 || n == FS4 + 1))
+        return targets_foot(n, what);
     if (event[7] >> 4 != 4 || n > 2 || FOOT(n) != F_CTRL || CTRL_USE(n))
         return 0;
     if (what == 1) {

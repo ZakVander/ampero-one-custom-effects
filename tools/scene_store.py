@@ -58,10 +58,16 @@ THE_PEDAL = 10                  # to 13: the expression pedals
 THE_QUICK = 14                  # the parameters on the home screen
 USED, MONO, LOWPASS, HIGHPASS = 1, 2, 4, 8
 ONE_VOLUME = 32                 # of the patch: the Patch Volume of scene 0 for all
+TARGETS = 64                    # of the patch: some footswitch has targets
 NEXT = 16                       # of a scene: a sequence goes on to the next one
 LOWEST, HIGHEST = 20, 20000     # of the filters, Hz
 CUTOFF, HIGH_CUTOFF = 5000, 100 # if not chosen: low-pass, high-pass
 MODULES = ("FX1", "FX2", "AMP", "NR", "CAB", "EQ", "FX3", "DLY", "RVB")
+
+# Modules the external footswitches 4 and 5 turn on and off in each scene, 0
+# included: at the end of the values, if there are any (arm/scenes/scenes.c).
+TARGET_BYTES = 3 * (SCENES + 1)
+NO_TARGETS = 0, 0               # of FS4 and FS5: a bit for each module
 
 RATE = 44100
 FRAME = 960
@@ -175,6 +181,7 @@ class Scene:
     highpass: bool = False      # the same, before the low-pass
     high_cutoff: int = HIGH_CUTOFF
     goes_on: bool = False       # to the next number, when its audio ends
+    targets: tuple = NO_TARGETS
 
     def places(self):
         """[(module, parameter or THE_EFFECT)] of its values."""
@@ -250,12 +257,18 @@ class Config:
     master: Master = field(default_factory=Master)
     scenes: list = field(
         default_factory=lambda: [Scene() for _ in range(SCENES)])
+    targets: tuple = NO_TARGETS     # those of scene 0
 
     def pack(self):
         m = self.master
+        targets = b"".join((a | b << 9).to_bytes(3, "little") for a, b in (
+            self.targets, *(s.targets for s in self.scenes)))
+        if not any(targets):
+            targets = b""
         data = struct.pack("<4sBbH", CONFIG_MAGIC, self.volume, self.balance,
                            m.lowpass * LOWPASS | m.highpass * HIGHPASS |
-                           m.mono * MONO | m.one_volume * ONE_VOLUME)
+                           m.mono * MONO | m.one_volume * ONE_VOLUME |
+                           bool(targets) * TARGETS)
         for s in self.scenes:
             data += struct.pack(
                 "<4B3H",
@@ -265,10 +278,10 @@ class Config:
                 0 if s.times == 1 else s.times + 1,     # 0: as before 22
                 s.power_mask, s.power, len(s.values))
         data += b"".join(s.values for s in self.scenes)
-        end = 8 + 10 * SCENES + VALUES
+        end = 8 + 10 * SCENES + VALUES - len(targets)
         if len(data) > end:
             raise ValueError("the scenes do not fit")
-        data = data.ljust(end, b"\0") + struct.pack(
+        data = data.ljust(end, b"\0") + targets + struct.pack(
             f"<{2 + 2 * SCENES}H",
             stored(m.high_cutoff, m.highpass, HIGH_CUTOFF),
             stored(m.cutoff, m.lowpass, CUTOFF),
@@ -293,7 +306,12 @@ def unpack_config(data):
     master = Master(bool(all_ & HIGHPASS), chosen(high, HIGH_CUTOFF),
                     bool(all_ & LOWPASS), chosen(low, CUTOFF),
                     bool(all_ & MONO), bool(all_ & ONE_VOLUME))
-    end = at + VALUES
+    end, targets = at + VALUES, [NO_TARGETS] * (SCENES + 1)
+    if all_ & TARGETS:
+        end -= TARGET_BYTES
+        both = [int.from_bytes(data[end + i:end + i + 3], "little")
+                for i in range(0, TARGET_BYTES, 3)]
+        targets = [(v & 0x1ff, v >> 9 & 0x1ff) for v in both]
     for i in range(SCENES):
         flags, file, level, times, mask, power, n = struct.unpack_from(
             "<4B3H", data, 8 + 10 * i)
@@ -305,9 +323,9 @@ def unpack_config(data):
                             chosen(cutoffs[SCENES + i], CUTOFF),
                             bool(flags & HIGHPASS),
                             chosen(cutoffs[i], HIGH_CUTOFF),
-                            bool(flags & NEXT)))
+                            bool(flags & NEXT), targets[i + 1]))
         at = min(at + n, end)
-    return Config(volume, balance, master, scenes)
+    return Config(volume, balance, master, scenes, targets[0])
 
 
 def sequences(scenes):
@@ -339,6 +357,13 @@ def check_cutoffs(*hz):
     if not all(LOWEST <= n <= HIGHEST for n in hz):
         raise StoreError("The cutoff of the filters goes from "
                          f"{LOWEST} to {HIGHEST} Hz")
+
+
+def check_targets(*of_scenes):
+    for t in of_scenes:
+        if len(t) != 2 or not all(type(v) is int and 0 <= v < 1 << len(MODULES)
+                                  for v in t):
+            raise StoreError("Wrong targets of the footswitches")
 
 
 class Store:
@@ -421,13 +446,13 @@ class Store:
                     for a in range(0, SECTOR, CONFIG_SIZE)]
         return out[:USER_PATCHES]
 
-    def set_config(self, slot, volume, scenes, balance=None, master=None):
+    def set_config(self, slot, volume, scenes, balance=None, master=None,
+                   targets=None):
         """Changes what is chosen on the PC; what SAVE stored on the pedal
         (modules and parameters) stays. scenes: [(used, file, mono,
-        volume[, times[, lowpass, cutoff[, highpass, cutoff[, goes on]]]])],
-        or None to
-        remove the scenes of the patch. balance, master: None leaves them as
-        they are."""
+        volume[, times[, lowpass, cutoff[, highpass, cutoff[, goes on[,
+        targets]]]]])], or None to remove the scenes of the patch. balance,
+        master, targets (of scene 0): None leaves them as they are."""
         if not 0 <= slot < USER_PATCHES:
             raise StoreError("That patch does not exist")
         if scenes is None:
@@ -441,6 +466,8 @@ class Store:
                 if not 0 <= level <= 100:
                     raise StoreError("The volume goes from 0 to 100")
                 check_cutoffs(*times[2:5:2])
+                if times[6:] not in ([], [None]):
+                    check_targets(times[6])
                 if times and not 0 <= times[0] <= MOST_TIMES:
                     raise StoreError("The audio can play from 0 to "
                                      f"{MOST_TIMES} times")
@@ -452,15 +479,25 @@ class Store:
                 raise StoreError("The balance goes from -100 to 100")
             master = master or old.master
             check_cutoffs(master.high_cutoff, master.cutoff)
+            targets = old.targets if targets is None else targets
+            check_targets(targets)
+            names = ("times", "lowpass", "cutoff", "highpass", "high_cutoff",
+                     "goes_on", "targets")
             scenes = [
                 replace(s, used=used, file=file, mono=mono, volume=level,
-                        **dict(zip(("times", "lowpass", "cutoff", "highpass",
-                                    "high_cutoff", "goes_on"), times)))
+                        **{k: v for k, v in zip(names, times)
+                           if v is not None})
                 for s, (used, file, mono, level, *times)
                 in zip(old.scenes, scenes)]
             check_sequences(scenes)
-            new = replace(old, volume=volume, balance=balance, master=master,
-                          scenes=scenes).pack()
+            try:
+                new = replace(old, volume=volume, balance=balance,
+                              master=master, scenes=scenes,
+                              targets=targets).pack()
+            except ValueError:
+                raise StoreError(
+                    "The scenes of this patch have so many different effects "
+                    "that the targets of the footswitches do not fit") from None
         self._write_config(slot, new)
         self.link.reload()
 
@@ -471,10 +508,10 @@ class Store:
         if c is None or not 1 <= scene <= SCENES or \
                 not 0 <= source <= SCENES or source == scene:
             raise StoreError("That patch does not have that scene")
-        of = c.scenes[source - 1] if source else Scene()
+        of = c.scenes[source - 1] if source else Scene(targets=c.targets)
         c.scenes[scene - 1] = replace(
             c.scenes[scene - 1], power_mask=of.power_mask, power=of.power,
-            values=of.values)
+            values=of.values, targets=of.targets)
         try:
             data = c.pack()
         except ValueError:

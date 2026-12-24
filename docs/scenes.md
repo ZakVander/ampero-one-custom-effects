@@ -1288,3 +1288,31 @@ time. GLOBAL still asks, and nothing is stored without STORE.
 
 Tests: `shared_volume`, `the_editor_saves_the_shared_volume` (what the user did,
 with the messages of the editor) and `with_the_finger`.
+
+## Version 40: FS TARGET, the external footswitches in each scene (2026-12-24)
+
+Not tested on the pedal yet. Asked by the user: in each scene, scene 0
+included, the external footswitches 4 and 5 turn on and off the chosen modules,
+up to the nine. Each press changes each one by itself.
+
+- The events are `0x45` (FS4) and `0x46` (FS5) in byte 7, 1 in byte 6 when
+  pressed. The original function (`FUN_0000ec9c`, with the function chosen in
+  the settings) runs only in patches without scenes: `scenes_foot` keeps all
+  the events of the two if a scene is on or some footswitch has modules.
+- A module changes with `FUN_00004b54`, as the CTRL of a patch does: it sends
+  one message to the DSP and one to the editor.
+- **Stored** as 64 in the flags of the patch (`TARGETS`) and, only then, in the
+  last 51 bytes of the values: 3 for each scene, scene 0 first, 9 bits for FS4
+  and 9 for FS5. A patch without any is stored as before, byte by byte, and
+  keeps all the room for the values. If they do not fit, the pedal and the page
+  say so and nothing changes.
+- Versions before 40 ignore the flag, but a SAVE or STORE there can spoil the
+  targets: do not go back with patches that have them.
+- COPY FROM copies them, also from scene 0. A scene that is turned off keeps
+  its own. SAVE does not touch them.
+
+The list of the tab is another view, `V_PICK`, and the nine blocks of a scene
+`V_TARGETS`. CTRL changes the scene also there, and the screen follows it.
+
+Tests: those with `target` in `test_arm_scenes.py` and `test_scenes.py`; three of
+them compare random actions with a model of these rules.

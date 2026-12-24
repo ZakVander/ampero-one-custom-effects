@@ -129,6 +129,11 @@ tr.now .small { color: var(--text); }
 .strip > div { position: relative; min-height: 3.6rem; min-width: 0;
   padding: .4rem .6rem; background: var(--key); border-radius: 5px;
   border: 1px solid var(--dim); }
+#pick { grid-template-columns: repeat(5, 1fr); }
+#pick button { min-width: 0; padding: .4rem .6rem; text-align: left;
+  background: var(--key); border: 1px solid var(--dim); border-radius: 5px;
+  box-shadow: none; color: var(--text); font-weight: 400; }
+#pick button.now { outline: 2px solid #fff; }
 .strip b { color: #fff; }
 .strip .off { opacity: .35; }
 .strip .in { border-color: var(--main); background: var(--warm); }
@@ -200,11 +205,27 @@ goes to the computer over USB, but the pedal does not send it to its outputs"><i
 <div id="factory" hidden>A factory patch is loaded, and it cannot have
   scenes. Copy it to one of yours and load it.</div>
 <div id="editor">
-<div class="tabs" role="tablist" aria-label="Scenes or sequences">
+<div class="tabs" role="tablist" aria-label="Scenes, sequences or footswitches">
   <button role="tab" id="tabScenes" aria-controls="paneScenes"
     aria-selected="true">Scenes</button>
   <button role="tab" id="tabSequences" aria-controls="paneSequences"
     aria-selected="false">Sequences</button>
+  <button role="tab" id="tabTargets" aria-controls="paneTargets"
+    aria-selected="false">FS target</button>
+</div>
+<div id="paneTargets" role="tabpanel" aria-labelledby="tabTargets" hidden>
+<p class="small">Choose the scene to set up:</p>
+<div class="strip" id="pick"></div>
+<h3 id="pickTitle"></h3>
+<table>
+  <thead id="blocks"></thead>
+  <tbody id="targets"></tbody>
+</table>
+<p class="small">Each scene has its own. Each press of the external footswitches
+4 and 5 turns the chosen blocks on or off: one that is on goes off, and one that
+is off goes on. In patches with scenes only this counts, not the function these
+footswitches have in the settings of the pedal: with no block chosen, they do
+nothing.</p>
 </div>
 <div id="paneSequences" role="tabpanel" aria-labelledby="tabSequences" hidden>
 <div class="strip" id="strip"></div>
@@ -387,7 +408,8 @@ async function run(work) {          // one action at a time, errors shown
         true);
   }
   busy = false;
-  document.querySelectorAll("button").forEach(b => b.disabled = false);
+  document.querySelectorAll("button").forEach(
+    b => b.disabled = b.matches("#pick .off"));    // a scene that is off
 }
 function make(tag, props = {}, ...children) {
   const e = Object.assign(document.createElement(tag), props);
@@ -612,13 +634,51 @@ function drawSequences() {
     "with audio.";
 }
 function showTab(name) {
-  for (const t of ["Scenes", "Sequences"]) {
+  for (const t of ["Scenes", "Sequences", "Targets"]) {
     $("pane" + t).hidden = t !== name;
     $("tab" + t).ariaSelected = String(t === name);
   }
 }
 $("tabScenes").onclick = () => showTab("Scenes");
 $("tabSequences").onclick = () => showTab("Sequences");
+$("tabTargets").onclick = () => showTab("Targets");
+// FS target: of a scene, or of the patch, which is scene 0.
+let picked = 0;
+const withTargets = n => n ? patch.scenes[n - 1] : patch;
+function drawTargets() {
+  if (picked && !patch.scenes[picked - 1].used) picked = 0;
+  const names = v => patch.blocks.filter((_, m) => v >> m & 1);
+  $("pick").replaceChildren(...Array.from({length: 17}, (_, n) => {
+    const on = !n || patch.scenes[n - 1].used;
+    return make("button", {disabled: !on, className: (on ? "" : "off ") +
+      (n === picked ? "now" : ""), ariaPressed: String(n === picked),
+      onclick: () => { picked = n; drawTargets(); }},
+      make("b", {textContent: "E" + n}),
+      ...(on ? withTargets(n).targets.map((v, f) => make("p", {
+        textContent: "FS" + (4 + f) + ": " + (!v ? "none" :
+          names(v).length === patch.blocks.length ? "all" :
+          names(v).join(" "))})) : [make("p", {textContent: "off"})]));
+  }));
+  $("pickTitle").textContent = picked ? "Scene " + picked :
+    "Scene 0 (the patch)";
+  $("blocks").replaceChildren(make("tr", {},
+    ...["Footswitch", ...patch.blocks, "Chosen"].map(t =>
+      make("th", {textContent: t}))));
+  const own = withTargets(picked);
+  $("targets").replaceChildren(...own.targets.map((v, f) => make("tr", {},
+    make("td", {textContent: "FS" + (4 + f)}),
+    ...patch.blocks.map((name, m) => make("td", {}, make("input", {
+      type: "checkbox", checked: !!(v >> m & 1),
+      ariaLabel: "FS" + (4 + f) + " " + name + ", scene " + picked,
+      onchange: () => {
+        own.targets[f] ^= 1 << m;
+        touched();
+        drawTargets();
+        $("targets").rows[f].cells[m + 1].firstChild.focus();
+      }}))),
+    make("td", {textContent: names(v).length + " of " +
+      patch.blocks.length}))));
+}
 $("addSequence").onclick = () => {
   const run = freeRun();
   if (!run) return say("There are not two free scenes in a row, on and with " +
@@ -632,6 +692,7 @@ $("noSequences").onclick = () => {
 function drawScenes() {
   drawSequences();
   if (slot === null) return;
+  drawTargets();
   $("volume").value = patch.volume;
   $("volumeText").textContent = patch.volume;
   drawBalance();

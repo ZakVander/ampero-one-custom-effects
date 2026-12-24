@@ -5,6 +5,7 @@ import array
 import contextlib
 import dataclasses
 import io
+import json
 import math
 import os
 import random
@@ -1476,6 +1477,210 @@ class Emulated(unittest.TestCase):
 
     def values(self):
         return sum(len(s.values) for s in self.store.config(0).scenes)
+
+    # --- FS TARGET: the external footswitches 4 and 5 ---
+
+    def targets(self, of, used=(1, 2, 3), slot=0, **more):
+        """of: {scene: (FS4, FS5)}, a bit for each module."""
+        c = st.Config(targets=of.get(0, (0, 0)), **more)
+        c.scenes = [dataclasses.replace(
+            s, used=n in used, targets=of.get(n, (0, 0)))
+            for n, s in enumerate(c.scenes, 1)]
+        self.store.write_configs({slot: c})
+        self.reload(self.scenes, slot)
+        return c
+
+    def lit(self, p=None):
+        return sum(on << m for m, (_, on, _) in
+                   enumerate((p or self.scenes).live()))
+
+    def external(self, fs, p=None):
+        """A whole press of FS4 or FS5, and what changed."""
+        p, before = p or self.scenes, self.lit(p)
+        for what in (1, 2, 3, 0):               # pressed, held and released
+            foot(p, what, fs + 1)
+            if what == 1:
+                pressed = self.lit(p)
+        self.assertEqual(self.lit(p), pressed)  # only when it is pressed
+        return before ^ pressed
+
+    def test_targets_change_each_chosen_module_by_itself(self):
+        p, r = self.scenes, random.Random(40)
+        self.load(p, 3)
+        of = {n: (r.randrange(512), r.randrange(512)) for n in range(4)}
+        of[2] = 0x1FF, 0
+        self.targets(of)
+        for scene in (0, 1, 2, 3, 0):
+            self.link.go_to(scene)
+            parameters = [(e, v) for e, _, v in p.live()]
+            for fs in (4, 5, 5, 4, 4):
+                for m in range(9):              # mixed, on and off
+                    if r.random() < .5:
+                        e, on, _ = p.live()[m]
+                        p.call(0x4B54, m, e, 1 - on)
+                self.assertEqual(self.external(fs), of[scene][fs - 4])
+            self.assertEqual(self.link.state()["scene"], scene)
+            self.assertEqual([(e, v) for e, _, v in p.live()], parameters)
+
+    def test_targets_change_what_sounds_and_tell_the_editor(self):
+        p = self.scenes
+        self.load(p, 3)
+        self.targets({1: (0x1FF, 0b101)})
+        self.link.go_to(1)
+        self.told(p, 1000, 40)
+        for fs, chosen in ((4, 0x1FF), (5, 0b101)):
+            sent, said = [], []
+            p.stub(0x3328, lambda m, e, on, *_: sent.append((m, on)) or 1)
+            p.stub(0x25DB8, lambda m, e, on, *_: said.append((m, on)) or 0)
+            self.external(fs)
+            for a in (0x3328, 0x25DB8):
+                p.stubs.pop(a)
+            want = [(m, on) for m, (_, on, _) in enumerate(p.live())
+                    if chosen >> m & 1]
+            self.assertEqual(sent, want)        # once each, as it is now
+            self.assertEqual(said, want)
+
+    def function_of_external(self, p, function):
+        """FS4 and FS5 have this function in the settings of the pedal."""
+        seen = []
+        p.stub(0xEC9C, lambda a, n, what, *_: seen.append(n) or 0)
+        self.addCleanup(p.stubs.pop, 0xEC9C, None)
+        return seen
+
+    def test_the_setting_of_the_pedal_only_counts_without_scenes(self):
+        p = self.scenes
+        self.load(p, 3)
+        seen = self.function_of_external(p, 0)
+        self.use()                              # stored, but all off
+        self.reload(p)
+        for fs, n in ((4, 0xB), (5, 0xD)):
+            self.assertEqual(self.external(fs), 0)
+            self.assertEqual(seen, [n])
+            seen.clear()
+        self.store.set_config(0, 0, None)       # never had any
+        self.reload(p)
+        self.external(4), self.external(5)
+        self.assertEqual(seen, [0xB, 0xD])
+        seen.clear()
+        self.assertEqual(p.call(0x25878, 99, 1, emu.PATCH), 0)  # factory
+        p.loop()
+        self.external(4), self.external(5)
+        self.assertEqual(seen, [0xB, 0xD])
+        seen.clear()
+        self.use(2)                             # scenes and nothing chosen
+        self.reload(p)
+        for scene in (0, 2):
+            self.link.go_to(scene)
+            self.assertEqual((self.external(4), self.external(5)), (0, 0))
+        self.targets({0: (1, 2)}, used=())      # only of the patch
+        self.assertEqual((self.external(4), self.external(5)), (1, 2))
+        self.assertEqual(seen, [])
+
+    def test_other_footswitches_are_as_before_with_targets(self):
+        p = self.scenes
+        self.load(p, 3)
+        self.targets({n: (0x1FF, 0x1FF) for n in range(4)})
+        for want in (1, 2, 3, 0):
+            before = self.lit()
+            ctrl(p)
+            p.loop()
+            self.assertEqual(self.link.state()["scene"], want)
+            self.assertEqual(self.lit(), before)
+
+    def test_save_keeps_the_targets_and_what_they_changed(self):
+        p = self.scenes
+        self.load(p, 3)
+        of = {n: (1 << n, 0x100 >> n) for n in range(4)}
+        self.targets(of)
+
+        def stored():
+            c = self.store.config(0)
+            return [c.targets, *(s.targets for s in c.scenes[:3])]
+        lit = {}
+        for scene in (2, 0, 1):
+            self.link.go_to(scene)
+            self.assertEqual(self.external(4), of[scene][0])
+            lit[scene] = self.lit()
+            self.save()
+            self.assertEqual(stored(), [of[n] for n in range(4)])
+        self.reload(p)
+        for scene, want in lit.items():
+            self.link.go_to(scene)
+            self.assertEqual(self.lit(), want)
+            self.assertEqual(self.external(5), of[scene][1])
+
+    def test_targets_go_with_the_patch_to_another_slot(self):
+        p = self.scenes
+        self.load(p, 3)
+        of = {n: (n + 1, 0x1FF - n) for n in range(4)}
+        self.targets(of)
+        self.link.go_to(1)
+        self.save(5)
+        self.reload(p, 5)
+        c = self.store.config(5)
+        self.assertEqual([c.targets, *(s.targets for s in c.scenes[:3])],
+                         [of[n] for n in range(4)])
+
+    def test_random_targets_saves_and_changes(self):
+        """Against a model of the rules, with SAVE in any scene."""
+        p = self.scenes
+        for seed in (1, 2):
+            r = random.Random(400 + seed)
+            self.load(p, 1 + seed)
+            of = {n: (r.randrange(512), r.randrange(512)) for n in range(17)}
+            self.targets(of, used=range(1, 17))
+            scene, lit = 0, self.lit()
+            stored = {0: lit}           # never saved: as the patch now
+            for step in range(60):
+                what = r.random()
+                if what < .5:
+                    fs = r.choice((4, 5))
+                    self.external(fs)
+                    lit ^= of[scene][fs - 4]
+                elif what < .8:
+                    if scene == 0:
+                        patch = lit             # E0 stays as it was left
+                    scene = r.randrange(17)
+                    self.link.go_to(scene)
+                    lit = stored.get(scene, patch) if scene else patch
+                elif what < .9:
+                    self.save()
+                    if scene == 0:          # the others stay as they were
+                        stored = {n: stored.get(n, stored[0])
+                                  for n in range(17)}
+                    stored[scene] = lit
+                    self.assertEqual(self.link.state()["scene"], scene)
+                    if scene:
+                        patch = stored[0]
+                else:
+                    self.reload(p)
+                    scene, lit = 0, stored[0]
+                self.assertEqual(self.lit(), lit, (seed, step))
+            c = self.store.config(0)
+            self.assertEqual([c.targets, *(s.targets for s in c.scenes)],
+                             [of[n] for n in range(17)])
+
+    def test_effects_that_do_not_fit_with_targets_keep_the_scene(self):
+        """The targets take 51 bytes: SAVE says it does not fit and leaves
+        everything as it was, targets too."""
+        p = self.scenes
+        self.load(p, 3)
+        c = st.Config(targets=(3, 5))
+        n = st.VALUES - st.TARGET_BYTES
+        value = b"\x00\x01"
+        c.scenes = [dataclasses.replace(s, used=i < 3, targets=(i, 1))
+                    for i, s in enumerate(c.scenes)]
+        c.scenes[0] = dataclasses.replace(
+            c.scenes[0], values=value * (n // 2 - 1))
+        self.store.write_configs({0: c})
+        self.reload(p)
+        self.assertEqual(self.store.config(0), c)
+        before = self.store.mark(0)
+        self.link.go_to(2)
+        self.biggest(p)
+        self.save()
+        self.assertTrue(self.title().startswith("ERR"), self.title())
+        self.assertEqual(self.store.mark(0), before)
 
     def random_saves(self, seed, scenes, saves, everything):
         """SAVE in any scene, also in 0, changes that one and no other."""
@@ -3608,8 +3813,181 @@ class PedalMenu(unittest.TestCase):
                                delta=0.3)
         self.assertFalse(self.store.config(0).scenes[0].highpass)
 
+    # --- FS TARGET ---
+    @staticmethod
+    def target(n):
+        """A scene in the list."""
+        return (58, 280) if not n else (196 + (n - 1) % 4 * 170,
+                                        137 + (n - 1) // 4 * 96)
+
+    @staticmethod
+    def block(fs, m):
+        return 150 + 75 * m, 156 + 128 * (fs - 4)
+
+    def test_targets_are_chosen_as_on_the_page(self):
+        self.with_audio(used=(1, 2, 7))
+        before = bytes(self.p.flash)
+        self.open_menu()
+        self.touch(self.TARGETS_TAB)
+        self.touch(self.target(3))              # off: it does not open
+        self.touch(self.block(4, 8))
+        want = {0: (0b1, 0b100000000), 2: (0x1FF, 0), 7: (0, 0b10100)}
+        for n, chosen in want.items():
+            self.touch(self.target(n))
+            for fs, v in enumerate(chosen, 4):
+                for m in range(9):
+                    if v >> m & 1:
+                        self.touch(self.block(fs, m))
+            self.touch(self.block(5, 0))        # and taken away
+            self.touch(self.block(5, 0))
+            self.touch(self.BACK)
+        self.assertEqual(self.store.config(0).targets, (0, 0))  # not yet
+        self.touch(self.STORE)
+        c = self.store.config(0)
+        self.assertEqual({n: t for n, t in enumerate(
+            [c.targets, *(s.targets for s in c.scenes)]) if any(t)}, want)
+
+        def page():
+            app = scenes.App(self.link, self.store)
+            data = app.patch(0)
+            data["targets"] = want[0]
+            for n in (2, 7):
+                data["scenes"][n - 1]["targets"] = want[n]
+            app.save(0, json.loads(json.dumps(data)))
+        self.assertEqual(self.raw(), self.by_page(before, page))
+        self.touch(self.TARGETS_TAB)            # and none again
+        for n, chosen in want.items():
+            self.touch(self.target(n))
+            for fs, v in enumerate(chosen, 4):
+                for m in range(9):
+                    if v >> m & 1:
+                        self.touch(self.block(fs, m))
+            self.touch(self.BACK)
+        self.touch(self.STORE)
+        self.link.reload()
+
+        def nothing():
+            app = scenes.App(self.link, self.store)
+            app.save(0, json.loads(json.dumps(app.patch(0))))
+        self.assertEqual(self.raw(), self.by_page(before, nothing))
+
+    def test_stored_targets_work_at_once(self):
+        p = self.p
+        self.with_audio(used=(1,))
+        self.assertEqual(p.call(0x25878, 0, 1, emu.PATCH), 0)
+        p.loop()
+        self.open_menu()
+        self.touch(self.TARGETS_TAB)
+        self.touch(self.target(0))
+        self.touch(self.block(5, 3))
+
+        def press():
+            before = [on for _, on, _ in p.live()]
+            foot(p, 1, 6)
+            foot(p, 0, 6)
+            return [m for m, (_, on, _) in enumerate(p.live())
+                    if on != before[m]]
+        self.assertEqual(press(), [])           # not stored
+        self.touch(self.STORE)
+        self.assertEqual(press(), [3])
+
+    def test_the_screen_of_the_targets_follows_ctrl(self):
+        p = self.p
+        self.with_audio(used=(1, 2))
+        self.assertEqual(p.call(0x25878, 0, 1, emu.PATCH), 0)
+        p.loop()
+        self.open_menu()
+        self.touch(self.TARGETS_TAB)
+        self.touch(self.target(0))
+        for n in (1, 2, 0):
+            ctrl(p)
+            p.draw()
+            self.touch(self.block(4, n))
+        self.touch(self.STORE)
+        c = self.store.config(0)
+        self.assertEqual([c.targets, *(s.targets for s in c.scenes[:3])],
+                         [(1, 0), (2, 0), (4, 0), (0, 0)])
+
+    def test_copy_from_takes_the_targets(self):
+        self.with_audio(used=(1, 2, 3))
+        c = self.store.config(0)
+        c.targets = 5, 6
+        c.scenes[1] = dataclasses.replace(c.scenes[1], targets=(7, 8))
+        self.store.write_configs({0: c})
+        self.link.reload()
+        for source, want in ((2, (7, 8)), (0, (5, 6)), (3, (0, 0))):
+            before = bytes(self.p.flash)
+            self.open_menu()
+            self.touch(self.tile(1))
+            self.touch(self.COPY)
+            self.touch(self.tile(source) if source else (58, 160))
+            self.touch(self.answer(1, 2))
+            got = self.store.config(0)
+            self.assertEqual(got.scenes[0].targets, want)
+            self.assertEqual((got.targets, got.scenes[1].targets),
+                             ((5, 6), (7, 8)))
+            self.assertEqual(self.raw(), self.by_page(
+                before, lambda: self.store.copy_effects(0, 1, source)))
+            self.p.go_screen(1)
+            self.p.draw()
+
+    def test_targets_that_do_not_fit_are_told(self):
+        c = st.Config()
+        c.scenes[0] = dataclasses.replace(
+            c.scenes[0], used=True,
+            values=b"\x00\x01" * ((st.VALUES - st.TARGET_BYTES) // 2 + 1))
+        self.start(c)
+        before = bytes(self.p.flash)
+        self.open_menu()
+        self.touch(self.TARGETS_TAB)
+        self.touch(self.target(1))
+        self.touch(self.block(4, 0))
+        self.touch(self.answer(0, 1))           # OK
+        self.touch(self.STORE)
+        self.assertEqual(self.store.config(0), c)
+        with self.assertRaisesRegex(st.StoreError, "do not fit"):
+            self.store.set_config(
+                0, 70, [(s.used, s.file, s.mono, s.volume)
+                        for s in c.scenes], targets=(1, 0))
+        self.assertEqual(self.store.config(0), c)
+        self.assertEqual(len(before), len(self.p.flash))
+
+    def test_any_touch_in_the_targets(self):
+        self.touches_in_the_targets(random.Random(40))
+
+    def test_any_other_touch_in_the_targets(self):
+        self.touches_in_the_targets(random.Random(41))
+
+    def touches_in_the_targets(self, r):
+        """At random against a model: scenes, blocks, and STORE."""
+        used = [n for n in range(1, 17) if n % 5]
+        self.with_audio(used=used)
+        self.open_menu()
+        self.touch(self.TARGETS_TAB)
+        want, inside = {n: [0, 0] for n in range(17)}, None
+        for step in range(75):
+            if inside is None:
+                n = r.randrange(17)
+                self.touch(self.target(n))
+                if n == 0 or n in used:
+                    inside = n
+            elif r.random() < .7:
+                fs, m = r.choice((4, 5)), r.randrange(9)
+                self.touch(self.block(fs, m))
+                want[inside][fs - 4] ^= 1 << m
+            else:
+                self.touch(self.BACK)
+                inside = None
+            if step % 25 == 24:
+                self.touch(self.STORE)
+                c = self.store.config(0)
+                self.assertEqual(
+                    [list(t) for t in (c.targets, *(
+                        s.targets for s in c.scenes))],
+                    [want[n] for n in range(17)], step)
+
     # --- Sequences ---
-    SCENES_TAB, SEQUENCES_TAB = (288, 25), (512, 25)
+    SCENES_TAB, SEQUENCES_TAB, TARGETS_TAB = (248, 25), (400, 25), (552, 25)
     REMOVE_ONE = (58, 155)
 
     def with_audio(self, used=range(1, 17), silent=()):

@@ -2,6 +2,7 @@
 with a pedal made of a byte array."""
 
 import contextlib
+import dataclasses
 import http.client
 import json
 import os
@@ -608,6 +609,76 @@ class Page(unittest.TestCase):
             del s["goes_on"]
         self.assertEqual(save()[0], 200)
         self.assertEqual(st.sequences(self.app.store.config(3).scenes), [])
+
+    def test_targets(self):
+        """Version 40: the external footswitches in each scene."""
+        def ask(path, body=""):
+            status, data = self.ask("POST", path, body)
+            return status, json.loads(data)
+        patch = ask("/patch?slot=3")[1]
+        self.assertEqual(patch["blocks"], list(st.MODULES))
+        self.assertEqual(patch["targets"], [0, 0])
+        patch["scenes"][1].update(used=True, targets=[0x1FF, 0x101])
+        patch["targets"] = [1, 2]
+        status, got = ask("/save?slot=3", json.dumps(patch))
+        self.assertEqual((status, got["targets"]), (200, [1, 2]))
+        self.assertEqual(got["scenes"][1]["targets"], [0x1FF, 0x101])
+        self.assertEqual(got["scenes"][0]["targets"], [0, 0])
+        c = self.app.store.config(3)
+        self.assertEqual((c.targets, c.scenes[1].targets),
+                         ((1, 2), (0x1FF, 0x101)))
+        for wrong in ([512, 0], [0, -1], [1], [1, 2, 3]):
+            for where in (patch, patch["scenes"][0]):
+                good, where["targets"] = where["targets"], wrong
+                self.assertEqual(ask("/save?slot=3", json.dumps(patch))[0],
+                                 400)
+                where["targets"] = good
+        self.assertEqual(self.app.store.config(3), c)
+        for d in (patch, *patch["scenes"]):     # a page of before
+            del d["targets"]
+        self.assertEqual(ask("/save?slot=3", json.dumps(patch))[0], 200)
+        self.assertEqual(self.app.store.config(3), c)
+        for source, want in ((2, (0x1FF, 0x101)), (0, (1, 2)), (5, (0, 0))):
+            self.assertEqual(
+                ask(f"/copy?slot=3&scene=1&source={source}")[0], 200)
+            self.assertEqual(self.app.store.config(3).scenes[0].targets, want)
+
+    def test_targets_in_the_flash(self):
+        """At the end of the values, only if there are any."""
+        plain = st.Config(scenes=[st.Scene(True, values=b"\x01\x02")] * 16)
+        before = plain.pack()
+        self.assertFalse(before[6] & st.TARGETS)
+        c = dataclasses.replace(plain, targets=(0x1FF, 0x155))
+        c.scenes = [dataclasses.replace(s, targets=(i, 511 - i))
+                    for i, s in enumerate(c.scenes)]
+        data = c.pack()
+        self.assertEqual(st.unpack_config(data), c)
+        at = 8 + 10 * st.SCENES + st.VALUES - st.TARGET_BYTES
+        self.assertEqual(data[8:at], before[8:at])
+        self.assertEqual(data[at:at + 3], bytes((0xFF, 0xAB, 0x02)))
+        full = b"\x01\x02" * ((st.VALUES - st.TARGET_BYTES) // 2)
+        for more, fits in ((b"", True), (b"\x01\x02", False)):
+            one = st.Config(targets=(1, 0))
+            one.scenes[0] = st.Scene(True, values=full + more)
+            if fits:
+                self.assertEqual(st.unpack_config(one.pack()), one)
+            else:
+                self.assertRaises(ValueError, one.pack)
+            one.targets = st.NO_TARGETS         # then there is room
+            self.assertEqual(st.unpack_config(one.pack()), one)
+
+    def test_targets_in_a_copy(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.scenes")
+            s = st.Store(FakeLink())
+            s.set_config(4, 50, [(i < 3, None, False, 50) for i in range(16)],
+                         targets=(3, 0x100))
+            want = s.config(4)
+            st.save_copy(s, path)
+            s.set_config(4, 50, None)
+            st.restore_copy(s, path)
+            self.assertEqual(s.config(4), want)
+            self.assertEqual(s.config(4).targets, (3, 0x100))
 
     def test_watch_notices_a_save(self):
         def ask(path):
